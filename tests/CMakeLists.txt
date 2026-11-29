@@ -4,11 +4,13 @@
 include(FetchContent)
 
 if(NOT TARGET GTest::gtest)
+    # Commit-SHA pin (issue #141): a movable tag would be the one unpinned
+    # fetch in an otherwise SHA-pinned dependency set. SHA = tag v1.14.0.
+    # GIT_SHALLOW dropped — shallow fetch of a raw commit is unreliable.
     FetchContent_Declare(
         googletest
         GIT_REPOSITORY https://github.com/google/googletest.git
-        GIT_TAG v1.14.0
-        GIT_SHALLOW TRUE
+        GIT_TAG f8d7d77c06936315286eb55f8de22cd23c188571 # v1.14.0
     )
     set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
@@ -105,11 +107,13 @@ add_custom_command(
 # Phase 3b-2b: the coupled-Newton generated code includes <Eigen/Dense>. The CI
 # runners don't ship libeigen3-dev, so fetch Eigen (header-only — DOWNLOAD_ONLY,
 # no Eigen CMake configure) and expose just its include dir to the driver.
+# Commit-SHA pin (issue #141); SHA = tag 3.4.0. CPM auto-disables shallow
+# clones for commit-hash tags (see the numsim-cas pin comment in the
+# top-level CMakeLists.txt), so no GIT_SHALLOW here.
 CPMAddPackage(
     NAME eigen3
     GITLAB_REPOSITORY libeigen/eigen
-    GIT_TAG 3.4.0
-    GIT_SHALLOW TRUE
+    GIT_TAG 3147391d946bb4b6c68edd901f2add6ac1f31f8c # 3.4.0
     DOWNLOAD_ONLY YES)
 
 add_executable(compile_check_driver
@@ -266,6 +270,49 @@ target_link_libraries(svk_check_driver
 
 gtest_discover_tests(svk_check_driver)
 
+# ─── #108 material-compiler front-end end-to-end gate ────────────────────────
+# Emit the ENERGY-DERIVED St. Venant–Kirchhoff material (S=∂ψ/∂E, tangent
+# ∂²ψ/∂E², both derived by cas::diff of the potential), compile it, and verify
+# the derived stress against the independently hand-written closed form plus the
+# derived tangent against FD. Proves the material compiler produces the material
+# a human would have written by hand.
+add_executable(generate_energy_check
+    generated/generate_energy_check.cpp)
+target_include_directories(generate_energy_check
+    PRIVATE ${CMAKE_SOURCE_DIR}/examples)
+target_link_libraries(generate_energy_check
+    PRIVATE numsim::codegen numsim_codegen_warnings)
+
+set(GENERATED_SVK_ENERGY_HEADER
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/SvkEnergyCheck.h)
+set(GENERATED_NL_ENERGY_HEADER
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/NlEnergyCheck.h)
+set(GENERATED_NS_ENERGY_HEADER
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/NsEnergyCheck.h)
+add_custom_command(
+    OUTPUT ${GENERATED_SVK_ENERGY_HEADER} ${GENERATED_NL_ENERGY_HEADER}
+           ${GENERATED_NS_ENERGY_HEADER}
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+            ${CMAKE_CURRENT_BINARY_DIR}/generated
+    COMMAND $<TARGET_FILE:generate_energy_check>
+            ${GENERATED_SVK_ENERGY_HEADER} ${GENERATED_NL_ENERGY_HEADER}
+            ${GENERATED_NS_ENERGY_HEADER}
+    DEPENDS generate_energy_check
+    COMMENT "Generating energy-derived material headers via numsim-codegen"
+    VERBATIM)
+
+add_executable(energy_check_driver
+    generated/energy_check_driver.cpp
+    ${GENERATED_SVK_ENERGY_HEADER} ${GENERATED_NL_ENERGY_HEADER}
+    ${GENERATED_NS_ENERGY_HEADER})
+target_include_directories(energy_check_driver
+    PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_link_libraries(energy_check_driver
+    PRIVATE numsim::codegen numsim_codegen_warnings_light
+            GTest::gtest GTest::gtest_main)
+
+gtest_discover_tests(energy_check_driver)
+
 # ─── numsim-materials end-to-end gate (Phase B) ──────────────────────────────
 #
 # The string-asserting NumSimMaterialTargetTest proves the emitted TEXT matches
@@ -307,6 +354,20 @@ if(EXISTS "${NUMSIM_MATERIALS_DIR}/include/numsim-materials/solvers/rk_integrato
     set(_ncg_core_inc "${NUMSIM_CORE_DIR}/include")
     message(STATUS "Phase B e2e gate: using local checkouts "
                    "(${NUMSIM_MATERIALS_DIR})")
+    # issue #140: a local checkout SILENTLY overrides the CI pins, so local
+    # ctest and CI can disagree about the same commit (observed live: a J2
+    # unload-retention failure against a numsim-materials feature branch
+    # while the pinned contract passes). Warn loudly when the checkout's
+    # HEAD is not the pinned SHA so a red/green divergence is explainable
+    # at configure time rather than after a confusing test failure.
+    find_package(Git QUIET)
+    if(Git_FOUND)
+        include(${CMAKE_SOURCE_DIR}/cmake/ncg_pin_drift.cmake)
+        _ncg_warn_on_pin_drift("${NUMSIM_MATERIALS_DIR}"
+            "${_ncg_materials_pin}" "numsim-materials")
+        _ncg_warn_on_pin_drift("${NUMSIM_CORE_DIR}"
+            "${_ncg_core_pin}" "numsim-core")
+    endif()
 elseif(NUMSIM_CODEGEN_FETCH_MATERIALS)
     # DOWNLOAD_ONLY: fetch sources without running their CMake (header-only use).
     CPMAddPackage(NAME numsim_materials_e2e
@@ -472,3 +533,13 @@ add_test(
 # so even a future non-fatal `message(WARNING ...)` still trips ctest.
 set_tests_properties(HeaderPurity PROPERTIES
     FAIL_REGULAR_EXPRESSION "HeaderPurity violation")
+
+# Sibling-drift warning logic (issue #140), exercised against real git
+# checkouts: clean / drifted / dirty / untracked-only / worktree / non-git /
+# non-git nested in another repo / missing.
+add_test(
+    NAME PinDriftWarning
+    COMMAND ${CMAKE_COMMAND}
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/cmake/check_pin_drift.cmake
+)
