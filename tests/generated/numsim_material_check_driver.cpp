@@ -217,7 +217,7 @@ TEST(NumSimMaterialEndToEnd, NonlinearEmittedValuesAreCorrect) {
   EXPECT_NEAR(drate, T{2} * kK * T{3}, 1e-12); // 2·K·α
 }
 
-// ── Tensor stress (GCC-only — see the NCG_TENSOR_E2E note at the top) ─────────
+// ── Tensor stress (gcc and clang; see the NCG_TENSOR_E2E note at the top) ──
 #ifdef NCG_TENSOR_E2E
 
 // Read a plain tensor property (stress/strain are add_output properties).
