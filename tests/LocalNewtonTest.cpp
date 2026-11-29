@@ -166,6 +166,19 @@ TEST(LocalNewton, ScalarScaffoldingAvoidsCollisionWithUserSymbol) {
   EXPECT_NE(src.find("alpha__converged"), std::string::npos) << src; // mangled
 }
 
+// MOOSE only recovers from MooseException; a std::runtime_error from a failed
+// solve would abort the run, so the MOOSE target refuses the Throw policy.
+TEST(LocalNewton, MooseRejectsThrowFailurePolicy) {
+  auto const m = build_hardening_newton(
+      NewtonOptions{.on_failure = NewtonOptions::OnFailure::Throw});
+  EXPECT_THROW([[maybe_unused]] auto const files = MooseMaterialTarget{}.emit(m),
+               std::runtime_error);
+  // Default (NaN) policy is accepted.
+  EXPECT_NO_THROW(
+      [[maybe_unused]] auto const files =
+          MooseMaterialTarget{}.emit(build_hardening_newton()));
+}
+
 TEST(LocalNewton, DefaultPipelineStillEmitsResidualJacobianOutputs) {
   // Without enable_local_newton, the external-driver shape is unchanged:
   // R/J outputs present, no loop.
