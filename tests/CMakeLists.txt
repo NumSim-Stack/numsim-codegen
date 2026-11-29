@@ -4,11 +4,13 @@
 include(FetchContent)
 
 if(NOT TARGET GTest::gtest)
+    # Commit-SHA pin (issue #141): a movable tag would be the one unpinned
+    # fetch in an otherwise SHA-pinned dependency set. SHA = tag v1.14.0.
+    # GIT_SHALLOW dropped — shallow fetch of a raw commit is unreliable.
     FetchContent_Declare(
         googletest
         GIT_REPOSITORY https://github.com/google/googletest.git
-        GIT_TAG v1.14.0
-        GIT_SHALLOW TRUE
+        GIT_TAG f8d7d77c06936315286eb55f8de22cd23c188571 # v1.14.0
     )
     set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
     FetchContent_MakeAvailable(googletest)
@@ -35,6 +37,7 @@ add_executable(numsim_codegen_tests
     LinearAlgebraEmitterTest.cpp
     NumSimMaterialTargetTest.cpp
     TargetFactoryTest.cpp
+    CalculiXTargetTest.cpp
 )
 
 target_link_libraries(numsim_codegen_tests
@@ -104,11 +107,13 @@ add_custom_command(
 # Phase 3b-2b: the coupled-Newton generated code includes <Eigen/Dense>. The CI
 # runners don't ship libeigen3-dev, so fetch Eigen (header-only — DOWNLOAD_ONLY,
 # no Eigen CMake configure) and expose just its include dir to the driver.
+# Commit-SHA pin (issue #141); SHA = tag 3.4.0. CPM auto-disables shallow
+# clones for commit-hash tags (see the numsim-cas pin comment in the
+# top-level CMakeLists.txt), so no GIT_SHALLOW here.
 CPMAddPackage(
     NAME eigen3
     GITLAB_REPOSITORY libeigen/eigen
-    GIT_TAG 3.4.0
-    GIT_SHALLOW TRUE
+    GIT_TAG 3147391d946bb4b6c68edd901f2add6ac1f31f8c # 3.4.0
     DOWNLOAD_ONLY YES)
 
 add_executable(compile_check_driver
@@ -349,6 +354,20 @@ if(EXISTS "${NUMSIM_MATERIALS_DIR}/include/numsim-materials/solvers/rk_integrato
     set(_ncg_core_inc "${NUMSIM_CORE_DIR}/include")
     message(STATUS "Phase B e2e gate: using local checkouts "
                    "(${NUMSIM_MATERIALS_DIR})")
+    # issue #140: a local checkout SILENTLY overrides the CI pins, so local
+    # ctest and CI can disagree about the same commit (observed live: a J2
+    # unload-retention failure against a numsim-materials feature branch
+    # while the pinned contract passes). Warn loudly when the checkout's
+    # HEAD is not the pinned SHA so a red/green divergence is explainable
+    # at configure time rather than after a confusing test failure.
+    find_package(Git QUIET)
+    if(Git_FOUND)
+        include(${CMAKE_SOURCE_DIR}/cmake/ncg_pin_drift.cmake)
+        _ncg_warn_on_pin_drift("${NUMSIM_MATERIALS_DIR}"
+            "${_ncg_materials_pin}" "numsim-materials")
+        _ncg_warn_on_pin_drift("${NUMSIM_CORE_DIR}"
+            "${_ncg_core_pin}" "numsim-core")
+    endif()
 elseif(NUMSIM_CODEGEN_FETCH_MATERIALS)
     # DOWNLOAD_ONLY: fetch sources without running their CMake (header-only use).
     CPMAddPackage(NAME numsim_materials_e2e
@@ -432,6 +451,127 @@ else()
                    "NUMSIM_CODEGEN_FETCH_MATERIALS=OFF")
 endif()
 
+# ─── MOOSE-stub compile gate (#132) ──────────────────────────────────────────
+#
+# MooseMaterialTarget's emitted .h/.C pairs were never compiled anywhere — the
+# string-asserting MooseTargetTest cannot catch emitted code that is not valid
+# C++. This gate generates representative materials (see
+# generated/generate_moose_check.cpp for the recipe list) and compiles every
+# emitted .C as its own TU against the minimal MOOSE API stubs in
+# tests/moose_stub/ (Material, InputParameters, MaterialProperty,
+# RankTwoTensor/RankFourTensor (contiguous Real storage, element accessor only,
+# like the real classes),
+# libmesh warning brackets). The driver additionally runs one quadrature-point
+# evaluation through the stubs and value-checks the results (issue #12).
+add_executable(generate_moose_check generated/generate_moose_check.cpp)
+target_link_libraries(generate_moose_check
+    PRIVATE numsim::codegen numsim_codegen_warnings)
+
+set(_ncg_moose_gen_dir ${CMAKE_CURRENT_BINARY_DIR}/generated/moose)
+# One entry per recipe emitted by generate_moose_check — keep in sync.
+set(_ncg_moose_units
+    MooseShearCheck
+    MooseTangentCheck
+    MooseSpectralCheck
+    MooseNewtonCheck
+    MooseCoupledCheck
+    MooseMixedCheck)
+set(_ncg_moose_sources "")
+set(_ncg_moose_headers "")
+foreach(_ncg_moose_unit IN LISTS _ncg_moose_units)
+    list(APPEND _ncg_moose_sources ${_ncg_moose_gen_dir}/${_ncg_moose_unit}.C)
+    list(APPEND _ncg_moose_headers ${_ncg_moose_gen_dir}/${_ncg_moose_unit}.h)
+endforeach()
+
+add_custom_command(
+    OUTPUT ${_ncg_moose_sources} ${_ncg_moose_headers}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${_ncg_moose_gen_dir}
+    COMMAND $<TARGET_FILE:generate_moose_check> ${_ncg_moose_gen_dir}
+    DEPENDS generate_moose_check
+    COMMENT "Generating MOOSE materials via MooseMaterialTarget"
+    VERBATIM)
+
+# Every emitted .C is a real compiled TU of this target — that compilation is
+# the gate. numsim::codegen provides tmech + the shipped spectral runtime
+# header (same as the other generated-code drivers); Eigen is SYSTEM for the
+# coupled recipe's dense solve.
+add_executable(moose_check_driver
+    generated/moose_check_driver.cpp
+    ${_ncg_moose_sources}
+    ${_ncg_moose_headers})
+target_include_directories(moose_check_driver PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/moose_stub
+    ${_ncg_moose_gen_dir})
+target_include_directories(moose_check_driver SYSTEM PRIVATE
+    ${eigen3_SOURCE_DIR})
+target_link_libraries(moose_check_driver
+    PRIVATE numsim::codegen numsim_codegen_warnings_light
+            GTest::gtest GTest::gtest_main)
+
+gtest_discover_tests(moose_check_driver)
+
+# ─── CalculiX external-behaviour end-to-end gate ─────────────────────────────
+#
+# Emit full isotropic linear elasticity as (a) a StandaloneCxx header (for the
+# FD tangent + stress oracle) and (b) a CalculiXExternal `NCG_UMAT` .cpp, then
+# compile a driver that calls the emitted `NCG_UMAT` exactly as `ccx` would
+# (via its external/dlopen ABI) and checks stre(6)/stiff(21) against an
+# INDEPENDENT isotropic oracle. Proves the abq_std Voigt boundary + column-major
+# stiff packing with zero external deps — the correctness lock behind the real
+# `ccx` run (examples/calculix/).
+add_executable(generate_calculix_check
+    generated/generate_calculix_check.cpp)
+target_link_libraries(generate_calculix_check
+    PRIVATE numsim::codegen numsim_codegen_warnings)
+
+set(GENERATED_ELASTIC_HEADER
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/LinearElastic.h)
+set(GENERATED_ELASTIC_EXT
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/LinearElastic_ext.cpp)
+set(GENERATED_ELASTIC_THROW_EXT
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/LinearElasticThrow_ext.cpp)
+set(GENERATED_SHADOW_EXT
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/ShadowNames_ext.cpp)
+add_custom_command(
+    OUTPUT ${GENERATED_ELASTIC_HEADER} ${GENERATED_ELASTIC_EXT}
+           ${GENERATED_ELASTIC_THROW_EXT} ${GENERATED_SHADOW_EXT}
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+            ${CMAKE_CURRENT_BINARY_DIR}/generated
+    COMMAND $<TARGET_FILE:generate_calculix_check>
+            ${GENERATED_ELASTIC_HEADER} ${GENERATED_ELASTIC_EXT}
+            ${GENERATED_ELASTIC_THROW_EXT} ${GENERATED_SHADOW_EXT}
+    DEPENDS generate_calculix_check
+    COMMENT "Generating CalculiX external material + standalone header"
+    VERBATIM)
+
+add_executable(calculix_check_driver
+    generated/calculix_check_driver.cpp
+    ${GENERATED_ELASTIC_HEADER}
+    ${GENERATED_ELASTIC_EXT})
+target_include_directories(calculix_check_driver
+    PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated
+            ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(calculix_check_driver
+    PRIVATE numsim::codegen numsim_codegen_warnings_light
+            GTest::gtest GTest::gtest_main)
+gtest_discover_tests(calculix_check_driver)
+
+# The extern "C" entry must not let an exception reach ccx: a plugin whose
+# recipe call throws has to answer with zeroed outputs and PNEWDT = 0.25.
+add_executable(calculix_throw_driver
+    generated/calculix_throw_driver.cpp
+    ${GENERATED_ELASTIC_THROW_EXT})
+target_link_libraries(calculix_throw_driver
+    PRIVATE numsim::codegen numsim_codegen_warnings_light
+            GTest::gtest GTest::gtest_main)
+gtest_discover_tests(calculix_throw_driver)
+
+# Compile-only: recipe parameters named like the plugin's own locals must not
+# collide with them.
+add_library(calculix_shadow_names OBJECT ${GENERATED_SHADOW_EXT})
+target_link_libraries(calculix_shadow_names
+    PRIVATE numsim::codegen numsim_codegen_warnings_light)
+
 # ─── Header-purity guard ───────────────────────────────────────────────────
 #
 # Public headers under include/ must never #include heavy template libraries
@@ -452,3 +592,21 @@ add_test(
 # so even a future non-fatal `message(WARNING ...)` still trips ctest.
 set_tests_properties(HeaderPurity PROPERTIES
     FAIL_REGULAR_EXPRESSION "HeaderPurity violation")
+
+# ─── Harness self-tests (no ccx needed) ──────────────────────────────────────
+find_program(NUMSIM_PYTHON3 python3)
+if(NUMSIM_PYTHON3)
+  add_test(NAME calculix_harness_selftest
+           COMMAND ${NUMSIM_PYTHON3} -I
+                   ${CMAKE_CURRENT_SOURCE_DIR}/calculix/test_harness_selftest.py)
+endif()
+
+# Sibling-drift warning logic (issue #140), exercised against real git
+# checkouts: clean / drifted / dirty / untracked-only / worktree / non-git /
+# non-git nested in another repo / missing.
+add_test(
+    NAME PinDriftWarning
+    COMMAND ${CMAKE_COMMAND}
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/cmake/check_pin_drift.cmake
+)
