@@ -687,6 +687,213 @@ TEST(NumSimMaterialEndToEnd, J2DerivedFromYieldReproducesHandWrittenGolden) {
   }
 }
 
+// Strain producer that increments a component AND its transpose partner, so an
+// off-diagonal path stays a valid SYMMETRIC strain (tensor_component_stepper only
+// touches (i,j), which for i != j yields a non-symmetric tensor that the symmetric
+// strain role does not model).
+template <typename Traits>
+class symmetric_component_stepper
+    : public numsim::materials::material_base<symmetric_component_stepper<Traits>,
+                                              Traits> {
+public:
+  using base = numsim::materials::material_base<symmetric_component_stepper<Traits>,
+                                                Traits>;
+  using value_type = typename base::value_type;
+  using input_parameter_controller = typename base::input_parameter_controller;
+  using tensor = tmech::tensor<value_type, base::Dim, 2>;
+  using indices = std::vector<std::size_t>;
+
+  template <typename... Args>
+  explicit symmetric_component_stepper(Args &&...args)
+      : base(std::forward<Args>(args)...),
+        m_tensor(base::template add_output<tensor>(
+            "strain", &symmetric_component_stepper::update)),
+        m_inc(base::template get_parameter<value_type>("increment")),
+        m_indices(base::template get_parameter<indices>("indices")) {}
+
+  static input_parameter_controller parameters() {
+    input_parameter_controller para{base::parameters()};
+    para.template insert<value_type>("increment")
+        .template add<numsim_core::is_required>();
+    para.template insert<indices>("indices")
+        .template add<numsim_core::is_required>();
+    return para;
+  }
+
+  void update() override {
+    m_tensor(m_indices[0], m_indices[1]) += m_inc;
+    if (m_indices[0] != m_indices[1])
+      m_tensor(m_indices[1], m_indices[0]) += m_inc;
+  }
+
+private:
+  tensor &m_tensor;
+  const value_type &m_inc;
+  const indices &m_indices;
+};
+
+// ── Clamped-root (elastic) steps: consistent tangent of Mode-B residual materials ──
+//
+// backward_euler::solve() clamps its result to >= 0 and still reports converged()
+// when the UNCLAMPED root was negative (trial state inside the yield surface). The
+// state then does not react to ε, so dz/dε = 0 and the consistent tangent must be
+// the explicit ∂σ/∂ε only; the implicit coupling term is valid only where R = 0 at
+// the accepted increment. These tests drive real solves through elastic steps, the
+// elastic->plastic transition and a legitimate root at 0, each against the
+// finite-difference tangent_checker.
+struct J2Step { T dgamma; tensor2 stress; tensor2 strain; T tangent_rel; };
+
+template <class Material>
+std::vector<J2Step> run_j2_path(const char* mat_name,
+                                std::vector<std::size_t> indices, T increment,
+                                int nsteps) {
+  ctx_type ctx;
+  param_type p;
+  p.insert<std::string>("name", "stepper");
+  p.insert<T>("increment", increment);
+  p.insert<std::vector<std::size_t>>("indices", indices);
+  ctx.create<symmetric_component_stepper<policy>>(p);
+  p.clear();
+  p.insert<std::string>("name", "solver");
+  p.insert<T>("tolerance", T{1e-13});
+  p.insert<int>("max_iter", 50);
+  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  p.clear();
+  p.insert<std::string>("name", mat_name);
+  p.insert<T>("G", T{80.0});
+  p.insert<T>("sy", T{1.0});
+  p.insert<T>("H", T{10.0});
+  p.insert<std::string>("solver_source", "solver");
+  p.insert<std::string>("strain_source", "stepper");
+  ctx.create<Material>(p);
+  p.clear();
+  p.insert<std::string>("name", "checker");
+  p.insert<ctx_type*>("context", &ctx);
+  p.insert<std::string>("output_source", std::string(mat_name) + "::stress");
+  p.insert<std::string>("input_source", "stepper::strain");
+  p.insert<std::string>("analytical_source",
+                        std::string(mat_name) + "::dstress_dstrain");
+  p.insert<std::vector<std::string>>("history_sources",
+                                     {std::string(mat_name) + "::dgamma"});
+  p.insert<T>("epsilon", T{1e-7});
+  ctx.create<numsim::materials::tangent_checker<policy>>(p);
+  ctx.finalize();
+  std::vector<J2Step> trace;
+  for (int i = 0; i < nsteps; ++i) {
+    ctx.update();
+    trace.push_back({ctx.get<T>(mat_name, "dgamma"),
+                     read_tensor(ctx, mat_name, "stress"),
+                     read_tensor(ctx, "stepper", "strain"),
+                     ctx.get<T>("checker", "rel_error")});
+    ctx.commit();
+  }
+  return trace;
+}
+
+// Elastic step (strain 1e-3: ‖s_trial‖ = 0.1 < σy = 1): stress is the elastic
+// 2G·dev(ε) and the tangent must be the elastic one (FD-consistent), for BOTH the
+// derived and the hand-written J2 return map.
+TEST(NumSimMaterialEndToEnd, J2ElasticStepTangentMatchesNumericalDiff) {
+  auto check = [&](auto const& trace, const char* name) {
+    ASSERT_EQ(trace.size(), 1u);
+    const auto& s = trace[0];
+    EXPECT_NEAR(s.dgamma, T{0}, 1e-14) << name;
+    const T tr = s.strain(0, 0) + s.strain(1, 1) + s.strain(2, 2);
+    const tensor2 el = T{2} * T{80.0} *
+                       (s.strain - tr / T{3} * tmech::eye<T, 3, 2>());
+    const tensor2 d = s.stress - el;
+    EXPECT_LT(std::sqrt(tmech::dcontract(d, d)), 1e-12)
+        << name << ": elastic step must return the elastic stress";
+    EXPECT_LT(s.tangent_rel, 1e-6)
+        << name << ": elastic-step tangent must equal the elastic tangent (FD)";
+  };
+  check(run_j2_path<J2ReturnDerived>("J2ReturnDerived", {0, 0}, T{0.001}, 1),
+        "J2ReturnDerived");
+  check(run_j2_path<J2Return>("J2Return", {0, 0}, T{0.001}, 1), "J2Return");
+}
+
+// Elastic steps, then the first plastic step after them (the clamp releases): the
+// tangent must stay FD-consistent on every step, and the plastic steps must still
+// match the closed-form oracle.
+TEST(NumSimMaterialEndToEnd, J2TangentConsistentAcrossElasticToPlasticTransition) {
+  const T G = T{80.0}, sy = T{1.0}, H = T{10.0};
+  auto check = [&](auto const& trace, const char* name) {
+    int plastic = 0, elastic = 0;
+    for (std::size_t i = 0; i < trace.size(); ++i) {
+      const T q = T{2} * G * trace[i].strain(0, 0) * std::sqrt(T{2} / T{3});
+      const T expect = std::max(T{0}, (q - sy) / (T{2} * G + H));
+      EXPECT_NEAR(trace[i].dgamma, expect, 1e-10) << name << " step " << i;
+      EXPECT_LT(trace[i].tangent_rel, 1e-6) << name << " step " << i;
+      (expect > T{0} ? plastic : elastic)++;
+    }
+    EXPECT_GE(elastic, 2) << name << ": path must contain elastic steps";
+    EXPECT_GE(plastic, 2) << name << ": path must contain plastic steps";
+  };
+  check(run_j2_path<J2ReturnDerived>("J2ReturnDerived", {0, 0}, T{0.002}, 8),
+        "J2ReturnDerived");
+  check(run_j2_path<J2Return>("J2Return", {0, 0}, T{0.002}, 8), "J2Return");
+}
+
+// Shear-containing path (symmetric component pair (0,1)/(1,0)): derived vs hand-written golden,
+// closed-form oracle (‖dev ε‖ = √2·ε₀₁ for the symmetric shear) and FD tangent, elastic then plastic.
+TEST(NumSimMaterialEndToEnd, J2DerivedShearPathMatchesGoldenAndOracle) {
+  const T G = T{80.0}, sy = T{1.0}, H = T{10.0};
+  const auto hand = run_j2_path<J2Return>("J2Return", {0, 1}, T{0.004}, 8);
+  const auto derived =
+      run_j2_path<J2ReturnDerived>("J2ReturnDerived", {0, 1}, T{0.004}, 8);
+  ASSERT_EQ(hand.size(), derived.size());
+  int plastic = 0;
+  for (std::size_t i = 0; i < hand.size(); ++i) {
+    const T q = T{2} * G * derived[i].strain(0, 1) * std::sqrt(T{2});
+    const T expect = std::max(T{0}, (q - sy) / (T{2} * G + H));
+    plastic += expect > T{0} ? 1 : 0;
+    EXPECT_NEAR(derived[i].dgamma, expect, 1e-10) << "step " << i;
+    EXPECT_NEAR(derived[i].dgamma, hand[i].dgamma, 1e-12) << "step " << i;
+    const tensor2 d = derived[i].stress - hand[i].stress;
+    EXPECT_LT(std::sqrt(tmech::dcontract(d, d)), 1e-10) << "step " << i;
+    EXPECT_LT(derived[i].tangent_rel, 1e-6) << "step " << i;
+    EXPECT_LT(hand[i].tangent_rel, 1e-6) << "step " << i;
+  }
+  EXPECT_GE(plastic, 2);
+}
+
+// Legitimate root at ZERO must KEEP the coupling term: R = z − c·tr(ε) with a pure
+// shear strain has tr(ε) = 0, so the solve returns z = 0 as a true root (not a
+// clamp), and dσ/dε = z·I + ε ⊗ c·I still has the non-zero off-block c·ε₀₁.
+// Keying the gate on "increment == 0" would wrongly drop it.
+TEST(NumSimMaterialEndToEnd, ResidualReturnMapRootAtZeroKeepsCouplingTerm) {
+  ctx_type ctx;
+  param_type p;
+  p.insert<std::string>("name", "stepper");
+  p.insert<T>("increment", T{0.02});
+  p.insert<std::vector<std::size_t>>("indices", {0, 1});
+  ctx.create<symmetric_component_stepper<policy>>(p);
+  p.clear();
+  p.insert<std::string>("name", "solver");
+  p.insert<T>("tolerance", T{1e-12});
+  p.insert<int>("max_iter", 50);
+  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  p.clear();
+  p.insert<std::string>("name", "ReturnMap");
+  p.insert<T>("c", T{2.0});
+  p.insert<std::string>("solver_source", "solver");
+  p.insert<std::string>("strain_source", "stepper");
+  ctx.create<ReturnMap>(p);
+  ctx.finalize();
+  ctx.update();
+  EXPECT_NEAR(ctx.get<T>("ReturnMap", "z"), T{0}, 1e-14); // genuine root at 0
+  const auto eps = read_tensor(ctx, "stepper", "strain");
+  using tensor4 = tmech::tensor<T, 3, 4>;
+  auto* cp = dynamic_cast<
+      numsim_core::property<tensor4, numsim::materials::property_traits>*>(
+      ctx.find_property("ReturnMap", "dstress_dstrain"));
+  ASSERT_NE(cp, nullptr);
+  const auto C = cp->get();
+  // Off-block coupling: C_{01,kk} = c·ε₀₁ for k = 0,1,2.
+  for (std::size_t k = 0; k < 3; ++k)
+    EXPECT_NEAR(C(0, 1, k, k), T{2.0} * eps(0, 1), 1e-12) << "k=" << k;
+}
+
 // Same J2 golden with NONLINEAR isotropic hardening. Now σ_y(Δγ) is nonlinear, so
 // ∂R/∂Δγ is Δγ-dependent — the emitted jacobian AND the dΔγ/dε = −∂R/∂ε/∂R/∂Δγ
 // division in the tangent both exercise cas::diff of the hardening law (exp / pow).

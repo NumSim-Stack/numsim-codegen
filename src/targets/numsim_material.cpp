@@ -167,8 +167,10 @@ void check_scope(ConstitutiveModel const &model) {
 // ⚠ backward_euler::solve() CLAMPS its result with std::max(x, 0) — a
 // plasticity convention (a plastic-multiplier increment is physically ≥0). A
 // generated residual material therefore correctly models only states whose
-// solved INCREMENT is non-negative. This is surfaced in the emitted header;
-// lifting it needs an unclamped solver mode upstream (numsim-materials).
+// solved INCREMENT is non-negative; on the elastic branch (unclamped root < 0)
+// the state is 0 and the consistent tangent drops its implicit coupling term
+// (probe in compute()). Negative-increment physics needs an unclamped solver
+// mode upstream (numsim-materials).
 std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) {
   // ── Scope validation (residual contract) ──
   auto const reqs = model.residual_equations();
@@ -418,7 +420,12 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     std::string name, decls, rhs;
     bool is_tensor = false;
     std::size_t dim = 0, rank = 0;
+    // Consistent tangent only: the implicit-function coupling term
+    // ∂σ/∂z ⊗ dz/dε, applied ONLY when the accepted increment is a root of R
+    // (see the `ncg_at_root` probe in compute()). Empty = no gating.
+    std::string coupling_rhs;
   };
+  bool has_coupled_tangent = false;
   std::vector<EmittedOutput> outputs;
   for (auto const &o : model.outputs()) {
     if (is_reserved_residual(o.name) || o.name == cur_name ||
@@ -616,16 +623,19 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     auto const dR_dz = cas::diff(req.residual, cur_expr);            // scalar
     auto const neg1 = cas::make_expression<cas::scalar_constant>(-1.0);
     auto const dz_deps = (neg1 / dR_dz) * dR_deps;                   // rank-2
-    auto const tangent = dsig_deps + cas::otimes(dsig_dz, dz_deps);  // rank-4
+    // The coupling term is gated at runtime (clamped non-root => dz/dε = 0).
+    auto const coupling = cas::otimes(dsig_dz, dz_deps);             // rank-4
 
     CodeGenContext tc;
     CodeEmitPipeline tp(tc);
     register_all(tc);
     tc.reset();
-    auto const trhs = tp.tensor().apply(tangent);
+    auto const explicit_rhs = tp.tensor().apply(dsig_deps);
+    auto const coupling_rhs = tp.tensor().apply(coupling);
     // dim from the operands (checked equal); rank = rank(σ) + rank(ε).
-    outputs.push_back({t.name, tc.render_statements("    "), trhs, true,
-                       src->dim, src->rank + arg->rank});
+    outputs.push_back({t.name, tc.render_statements("    "), explicit_rhs, true,
+                       src->dim, src->rank + arg->rank, coupling_rhs});
+    has_coupled_tangent = true;
   }
 
   // Emitted-member uniqueness guard (same hazard as the rate path: synthesized
@@ -669,16 +679,15 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   h << "//\n";
   h << "// CONTRACT: pull the '" << driver
     << "' output to drive the solve. NOTE backward_euler::solve()\n";
-  h << "// clamps its increment to >= 0 (a plasticity convention), so this "
-       "material\n";
-  h << "// models only states whose solved increment is non-negative. This "
-       "caveat\n";
-  h << "// applies to the CONSISTENT TANGENT dσ/dε too (if emitted): it is\n";
-  h << "// evaluated at the solved state via the implicit-function theorem, so "
-       "on a\n";
-  h << "// clamped (elastic) increment where the raw root is negative the "
-       "tangent is\n";
-  h << "// outside its domain of validity — the correct value there is ∂σ/∂ε "
+  h << "// clamps its increment to >= 0 (a plasticity convention), so a state "
+       "whose\n";
+  h << "// unclamped root is negative (elastic branch) is returned as 0 and "
+       "still\n";
+  h << "// reported converged. The STRESS then is the explicit elastic one; the\n";
+  h << "// CONSISTENT TANGENT (if emitted) adds the implicit coupling term only "
+       "where\n";
+  h << "// the accepted increment is a root of R (decided with the solver's own\n";
+  h << "// tolerance); on a clamped non-root it is the explicit dsigma/deps "
        "alone.\n";
   h << "#pragma once\n";
   h << "#include \"" << contract::material_base_include << "\"\n";
@@ -807,14 +816,34 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     << " = m_solver.get().solve(eval);\n";
   // Reject loudly if the Newton solve did not converge: every output (stress AND
   // the consistent tangent) is evaluated at this state, so a non-converged root
-  // would silently feed a wrong stress / wrong stiffness into the graph. (Note:
-  // this does NOT catch backward_euler's std::max(x,0) clamp returning a
-  // non-root on the elastic branch — see the header caveat; that needs an
-  // upstream was_clamped() accessor, numsim-materials follow-up.)
+  // would silently feed a wrong stress / wrong stiffness into the graph. (The
+  // std::max(x,0) clamp returning a converged non-root on the elastic branch is
+  // not a failure; the tangent handles it via the ncg_at_root probe below.)
   h << "    if (!m_solver.get().converged())\n";
   h << "      throw std::runtime_error(\"" << cls
     << "::compute: backward_euler did not converge solving R(" << cur_name
     << ", inputs)=0; stress/tangent would be evaluated at a non-root state.\");\n";
+  if (has_coupled_tangent) {
+    // backward_euler::solve() returns std::max(x, 0) and still reports
+    // converged() when the UNCLAMPED root was negative (elastic branch), so the
+    // accepted increment need not be a root of R. The consistent tangent's
+    // implicit coupling dz/dε = −(∂R/∂ε)/(∂R/∂z) holds only where R = 0 at the
+    // accepted increment (implicit function theorem); on a clamped non-root the
+    // state does not react to ε (dz/dε = 0) and the tangent is the explicit
+    // ∂σ/∂ε. Decide with the solver's OWN tolerance semantics: solve() a probe
+    // whose residual is frozen at the accepted value (jacobian 1); it reports
+    // converged() iff |R| < the solver tolerance. (Do not key on the increment
+    // being 0: a legitimate root at 0 keeps the coupling.)
+    h << "    const value_type ncg_accepted_residual = eval(d" << cur_name
+      << ").first;\n";
+    h << "    [[maybe_unused]] const value_type ncg_probe_discarded = "
+         "m_solver.get().solve(\n"
+         "        [ncg_accepted_residual](value_type) -> "
+         "std::pair<value_type, value_type> {\n"
+         "          return {ncg_accepted_residual, value_type{1}};\n"
+         "        });\n";
+    h << "    const bool ncg_at_root = m_solver.get().converged();\n";
+  }
   h << "    m_" << cur_name << ".new_value() = m_" << cur_name
     << ".old_value() + d" << cur_name << ";\n";
   h << "    [[maybe_unused]] const value_type " << cur_name << " = m_"
@@ -843,7 +872,16 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     // harmless empty-ish block.)
     h << "    {\n";
     if (!o.decls.empty()) h << o.decls; // rendered at 4-space; nested is fine
-    h << "      m_out_" << o.name << " = " << o.rhs << ";\n";
+    if (o.coupling_rhs.empty()) {
+      h << "      m_out_" << o.name << " = " << o.rhs << ";\n";
+    } else {
+      h << "      if (ncg_at_root) {\n";
+      h << "        m_out_" << o.name << " = " << o.rhs << " + "
+        << o.coupling_rhs << ";\n";
+      h << "      } else {\n";
+      h << "        m_out_" << o.name << " = " << o.rhs << ";\n";
+      h << "      }\n";
+    }
     h << "    }\n";
   }
   h << "  }\n\n";

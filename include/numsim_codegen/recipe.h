@@ -1063,14 +1063,14 @@ public:
   // SCOPE (MVP): the plastic branch only — no elastic/plastic KKT switch
   // (deferred, gated on cas piecewise #241) and no εᵖ tensor history. Also note
   // `n = dev σ/‖dev σ‖` is singular (0/0 → NaN) at a purely volumetric trial
-  // state; the loading must have a non-zero deviatoric trial stress. Because
-  // there is no elastic branch, a step whose trial state is INSIDE the yield
-  // surface (f(s_trial) < 0) has no plastic root: backward_euler::solve() clamps
-  // Δγ to 0, so the STRESS is the (correct) elastic one, but the emitted
-  // consistent tangent still carries the plastic-correction term and is WRONG
-  // there (observed: relative error 0.47 vs finite differences at ε₀₀ = 1e-3,
-  // G = 80, σy = 1). Use the tangent only on plastic steps. This is the exact
-  // shape of the `J2Return` golden; the front-end derives it.
+  // state; the loading must have a non-zero deviatoric trial stress. There is
+  // no elastic/plastic KKT switch in the recipe: on a step whose trial state is
+  // INSIDE the yield surface (f(s_trial) < 0) backward_euler::solve() clamps
+  // Δγ to 0, so the stress is the elastic one, and NumSimMaterialTarget emits
+  // the consistent tangent with its implicit coupling term gated on the
+  // accepted increment being a root of R (solver tolerance), i.e. the elastic
+  // tangent there. This is the exact shape of the `J2Return` golden; the
+  // front-end derives it.
   void add_j2_radial_return(
       ScalarStateVariableHandle const &plastic_multiplier,
       cas::expression_holder<cas::tensor_expression> const &trial_stress,
