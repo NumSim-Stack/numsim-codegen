@@ -397,7 +397,8 @@ endif()
 # generated/generate_moose_check.cpp for the recipe list) and compiles every
 # emitted .C as its own TU against the minimal MOOSE API stubs in
 # tests/moose_stub/ (Material, InputParameters, MaterialProperty,
-# RankTwoTensor/RankFourTensor with contiguous-Real dataPointer() storage,
+# RankTwoTensor/RankFourTensor (contiguous Real storage, element accessor only,
+# like the real classes),
 # libmesh warning brackets). The driver additionally runs one quadrature-point
 # evaluation through the stubs and value-checks the results (issue #12).
 add_executable(generate_moose_check generated/generate_moose_check.cpp)
@@ -411,7 +412,8 @@ set(_ncg_moose_units
     MooseTangentCheck
     MooseSpectralCheck
     MooseNewtonCheck
-    MooseCoupledCheck)
+    MooseCoupledCheck
+    MooseMixedCheck)
 set(_ncg_moose_sources "")
 set(_ncg_moose_headers "")
 foreach(_ncg_moose_unit IN LISTS _ncg_moose_units)

@@ -133,7 +133,7 @@ TEST(AlgorithmicTangent, MooseWiresTangentToJacobianMult) {
   EXPECT_NE(source.find("declareProperty<RankFourTensor>(\"Jacobian_mult\")"),
             std::string::npos)
       << source;
-  EXPECT_NE(source.find("Jacobian_mult_ad(_Jacobian_mult[_qp].dataPointer())"),
+  EXPECT_NE(source.find("Jacobian_mult_ad(&_Jacobian_mult[_qp](0, 0, 0, 0))"),
             std::string::npos)
       << source;
   EXPECT_NE(source.find("      Jacobian_mult_ad"), std::string::npos) << source;

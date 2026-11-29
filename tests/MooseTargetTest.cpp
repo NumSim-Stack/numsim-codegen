@@ -171,6 +171,20 @@ TEST(MooseTarget, SpectralSourceIncludesRuntimeHeader) {
             std::string::npos);
 }
 
+// MOOSE's RankTwoTensor (libMesh::TensorValue) / RankFourTensor have no
+// raw-pointer accessor: the adaptor boundary must take the address of element
+// (0,...,0) through the public operator(), never a `dataPointer()`.
+TEST(MooseTarget, TensorBoundaryUsesElementAddressNotDataPointer) {
+  MooseMaterialTarget target;
+  auto files = target.emit(build_linear_elastic_shear());
+  auto const &source = files[1].contents;
+  EXPECT_EQ(source.find("dataPointer"), std::string::npos) << source;
+  EXPECT_NE(source.find("eps_ad(&_eps[_qp](0, 0))"), std::string::npos)
+      << source;
+  EXPECT_NE(source.find("stress_ad(&_stress[_qp](0, 0))"), std::string::npos)
+      << source;
+}
+
 // A non-spectral material must NOT drag in the spectral header.
 TEST(MooseTarget, NonSpectralSourceOmitsRuntimeHeader) {
   MooseMaterialTarget target;

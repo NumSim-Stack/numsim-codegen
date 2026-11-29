@@ -11,7 +11,8 @@
 #include <string>
 
 // MOOSE's floating-point scalar. Must be `double`: the emitted boundary wraps
-// tensor storage in `tmech::adaptor<double, ...>` over `dataPointer()`.
+// tensor storage in `tmech::adaptor<double, ...>` over the address of the
+// tensor's first element.
 using Real = double;
 
 // In real MOOSE this is a distinct string-derived type used for parameter

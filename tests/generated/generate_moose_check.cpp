@@ -19,7 +19,11 @@
 //                           → stateful properties, _dt, initQpStatefulProperties
 //                           (value-checked in the driver)
 //   5. MooseCoupledCheck  — coupled 2x2 Newton → Eigen dense solve wrapped in
-//                           libmesh/ignore_warnings.h
+//                           libmesh/ignore_warnings.h (value-checked)
+//   6. MooseMixedCheck    — scalar INPUT (MaterialProperty<Real> read) +
+//                           tensor input + scalar OUTPUT (value-checked)
+// Shear, tangent, spectral, Newton and coupled are all run and value-checked
+// by the driver, not just compiled.
 
 #include <numsim_codegen/numsim_codegen.h>
 
@@ -155,6 +159,22 @@ int main(int argc, char *argv[]) {
     model.add_scalar_evolution_equation(a, K1 * b.current);
     model.add_scalar_evolution_equation(b, K2 * a.current);
     model.enable_local_newton();
+    if (int rc = write_material(model, out_dir); rc != 0)
+      return rc;
+  }
+
+  // ── Recipe 6: scalar input + scalar output ───────────────────────────
+  //
+  // The only recipe that reads a scalar coupled property
+  // (getMaterialProperty<Real>) and writes a scalar output; stress = T·eps
+  // mixes it with the tensor boundary.
+  {
+    ConstitutiveModel model("MooseMixedCheck");
+    auto mu = model.add_parameter("mu", 0.7, "Shear modulus");
+    auto T = model.add_scalar_input("T");
+    auto eps = model.add_tensor_input("eps", 3, 2, roles::Strain);
+    model.add_output("stress", T * eps, roles::Stress);
+    model.add_output("scaled", mu * T);
     if (int rc = write_material(model, out_dir); rc != 0)
       return rc;
   }
