@@ -7,7 +7,7 @@ on the fly, run through `ccx`, and diffed field-by-field against a committed gol
 self-derived oracle. A per-material `tests.json` manifest declares the cases.
 
 > Status: **WIP** for issue #128. `linear_elastic` works end-to-end (uniaxial,
-> shear, and a negative control). CMake/ctest integration and more materials are
+> shear, negative controls and the plugin's refusal cases). CMake/ctest integration and more materials are
 > the issue's remaining scope.
 
 ## Layout
@@ -49,7 +49,13 @@ generated material via its input deck and compare to gold.
 
 Per case: `deck` (the @-material input deck), `gold` (committed reference),
 `gold_deck` (the built-in deck that produced the gold — run by `--regen-gold`),
-and optional `abs_tol`/`rel_tol`. Tolerances **default** to the harness values
+and optional `abs_tol`/`rel_tol`. Optional `constants` replaces the deck's
+`*USER MATERIAL` values (its length must equal `CONSTANTS=n`). Optional `expect`:
+`"pass"` (default), `"mismatch"` (negative control: the diff must report a genuine
+mismatch) or `"refuse"` (no gold needed: the plugin must stop ccx with a nonzero
+exit and `refuse_message` in the output, e.g. `*ORIENTATION`, an initial stress,
+or a wrong constant count). Each case runs in a clean directory state: leftover
+`job.*` files are deleted before every ccx run. Tolerances **default** to the harness values
 (`DEFAULT_ABS_TOL=1e-8`, `DEFAULT_REL_TOL=1e-6`); set `abs_tol`/`rel_tol` at the
 manifest level to override for a whole material, or per case to override that. A
 declared case that can't run (missing deck/gold) is a **failure**, not a silent

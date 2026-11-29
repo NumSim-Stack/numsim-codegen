@@ -21,7 +21,9 @@ and each test defines its own tolerance parameter set (abs_tol, rel_tol):
 
 Per case: `deck` (the @-material input deck), `gold` (committed reference),
 `gold_deck` (the built-in deck that produced the gold — run by --regen-gold), and
-optional `abs_tol`/`rel_tol`. Tolerances default to DEFAULT_ABS_TOL /
+optional `abs_tol`/`rel_tol`. Optional `constants` replaces the deck's *USER
+MATERIAL values; `expect` is "pass" (default), "mismatch" (negative control: the
+diff must fail) or "refuse" (the plugin must stop ccx with `refuse_message`). Tolerances default to DEFAULT_ABS_TOL /
 DEFAULT_REL_TOL; a manifest-level `abs_tol`/`rel_tol` overrides them for a whole
 material, and a per-case value overrides that.
 
@@ -75,32 +77,63 @@ class Tally:
 
 
 def sh(cmd: list[str], timeout: int = 900, **kw) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, **kw)
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True,
+                              timeout=timeout, **kw)
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(cmd, 124, "", f"timed out after {timeout}s")
 
 
 def have(exe: str) -> bool:
     return shutil.which(exe) is not None or Path(exe).is_file()
 
 
-def ccx_run(ccx: str, work: Path, deck_text: str, so_dir: Path | None) -> str | None:
-    """Run ccx on `deck_text` in `work`. Returns None on success, else an error."""
+def ccx_exec(ccx: str, work: Path, deck_text: str,
+             so_dir: Path | None) -> tuple[int, str]:
+    """Run ccx on `deck_text` in `work`; return (exit code, stdout+stderr).
+
+    Every job.* file left by an earlier case is removed first: a run that dies
+    before writing job.dat must not be able to pass on the previous case's output.
+    """
+    for stale in work.glob("job.*"):
+        stale.unlink()
     (work / "job.inp").write_text(deck_text)
     env = dict(os.environ)
     if so_dir is not None:
         env["LD_LIBRARY_PATH"] = os.pathsep.join(
             filter(None, [str(so_dir), os.environ.get("LD_LIBRARY_PATH")]))
-    try:
-        r = sh([ccx, "job"], cwd=work, env=env, timeout=600)
-    except subprocess.TimeoutExpired:
+    r = sh([ccx, "job"], cwd=work, env=env, timeout=600)
+    return r.returncode, r.stdout + r.stderr
+
+
+def ccx_run(ccx: str, work: Path, deck_text: str, so_dir: Path | None) -> str | None:
+    """Run ccx on `deck_text` in `work`. Returns None on success, else an error."""
+    rc, out = ccx_exec(ccx, work, deck_text, so_dir)
+    if rc == 124:
         return "ccx timed out"
-    out = r.stdout + r.stderr
-    if r.returncode != 0:
-        return f"ccx exit {r.returncode}:\n{out[-1500:]}"
+    if rc != 0:
+        return f"ccx exit {rc}:\n{out[-1500:]}"
     if "*ERROR" in out:  # ccx often prints *ERROR yet still exits 0
         return f"ccx reported *ERROR:\n{out[-1500:]}"
     if not (work / "job.dat").is_file():
         return "ccx wrote no job.dat"
     return None
+
+
+_CONSTANTS_RE = re.compile(
+    r"(?im)^(\*USER MATERIAL[^\n]*?CONSTANTS\s*=\s*(\d+)[^\n]*\n)((?:[^*\n][^\n]*\n?)+)")
+
+
+def override_constants(deck: str, constants: list[float]) -> str:
+    """Replace the *USER MATERIAL data lines of `deck` with `constants`."""
+    m = _CONSTANTS_RE.search(deck)
+    if not m:
+        raise ValueError("deck has no '*USER MATERIAL, CONSTANTS=n' block")
+    if int(m.group(2)) != len(constants):
+        raise ValueError(f"'constants' has {len(constants)} entries but the deck "
+                         f"declares CONSTANTS={m.group(2)}")
+    line = ", ".join(repr(float(c)) for c in constants) + "\n"
+    return deck[:m.start(3)] + line + deck[m.end(3):]
 
 
 def resolve_build() -> tuple[Path, list[Path], Path, list[Path], list[Path]]:
@@ -243,20 +276,32 @@ def run_calculix_family(root: Path, args: argparse.Namespace) -> Tally:
 
             for case in manifest["cases"]:
                 name = case["name"]
+                expect = case.get("expect", "pass")
+                if expect not in ("pass", "mismatch", "refuse"):
+                    print(f"  {name}: FAIL — unknown expect '{expect}'")
+                    t.add(False)
+                    continue
                 deck = matdir / case["deck"]
-                gold = matdir / case["gold"]
                 abs_tol = case.get("abs_tol", d_abs)
                 rel_tol = case.get("rel_tol", d_rel)
                 if not deck.is_file():
                     print(f"  {name}: FAIL — deck {case['deck']} missing")
                     t.add(False)
                     continue
-                if not gold.is_file():
-                    print(f"  {name}: FAIL — gold {case['gold']} missing "
+                gold = matdir / case["gold"] if "gold" in case else None
+                if expect != "refuse" and (gold is None or not gold.is_file()):
+                    print(f"  {name}: FAIL — gold {case.get('gold')} missing "
                           f"(run --regen-gold)")
                     t.add(False)
                     continue
                 text = deck.read_text()
+                if "constants" in case:
+                    try:
+                        text = override_constants(text, case["constants"])
+                    except ValueError as e:
+                        print(f"  {name}: FAIL — {e}")
+                        t.add(False)
+                        continue
                 m = LIB_RE.search(text)
                 if not m:
                     print(f"  {name}: FAIL — deck has no @<LIB>_NCG_UMAT name")
@@ -266,6 +311,24 @@ def run_calculix_family(root: Path, args: argparse.Namespace) -> Tally:
                 if so is None:
                     t.add(False)
                     continue
+
+                if expect == "refuse":
+                    # The plugin must stop the analysis loudly (message + nonzero
+                    # exit), never return a wrong answer.
+                    needle = case.get("refuse_message")
+                    if not needle:
+                        print(f"  {name}: FAIL — expect=refuse needs 'refuse_message'")
+                        t.add(False)
+                        continue
+                    rc, out = ccx_exec(ccx, work, text, so_dir=work)
+                    ok = rc not in (0, 124) and needle in out
+                    print(f"  {name}: {'PASS' if ok else 'FAIL'} (expected a refusal "
+                          f"containing {needle!r}; ccx exit {rc})")
+                    if not ok:
+                        sys.stdout.write("    " + out[-800:].replace("\n", "\n    ") + "\n")
+                    t.add(ok)
+                    continue
+
                 err = ccx_run(ccx, work, text, so_dir=work)
                 if err:
                     print(f"  {name}: FAIL — {err}")
@@ -275,8 +338,14 @@ def run_calculix_family(root: Path, args: argparse.Namespace) -> Tally:
                 c = sh([sys.executable, str(root / "compare_dat.py"),
                         str(gold), str(work / "job.dat"),
                         "--abs-tol", repr(abs_tol), "--rel-tol", repr(rel_tol)])
-                ok = c.returncode == 0
-                print(f"  {name}: {'PASS' if ok else 'FAIL'}")
+                matched = c.returncode == 0
+                # expect=mismatch is a negative control: it proves the comparison
+                # can fail. It only counts when ccx ran fine and the diff reported
+                # a genuine mismatch (exit 1), not a crash of the comparator.
+                ok = matched if expect == "pass" else (
+                    c.returncode == 1 and "RESULT: FAIL" in c.stdout)
+                print(f"  {name}: {'PASS' if ok else 'FAIL'}"
+                      f"{' (negative control: mismatch detected)' if ok and expect == 'mismatch' else ''}")
                 if not ok:
                     sys.stdout.write("    " +
                                      (c.stdout + c.stderr).strip().replace("\n", "\n    ")
