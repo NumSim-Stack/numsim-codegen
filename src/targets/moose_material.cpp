@@ -581,8 +581,8 @@ auto scope_rejection(ConstitutiveModel const &model)
       }
     }
   }
-  // Shape guards of the self-contained pipeline emit_compute_function (residual
-  // equations, tensor state) — the same source emit() throws from.
+  // Shape guards of the self-contained pipeline emit_compute_function (implicit
+  // residual equations) — the same source emit() throws from.
   return model.self_contained_rejection();
 }
 

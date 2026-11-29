@@ -3,7 +3,10 @@
 // emits its source via the target selected on argv.
 //
 // Usage:
-//   ./recipe_registry_gen <out-dir> <target: standalone|moose>
+//   ./recipe_registry_gen <out-dir> <target: numsim_material|standalone|moose|calculix>
+//
+// Exit codes: 0 ok (skips allowed), 1 usage/unknown target, 2 write failure,
+// 3 no recipe could be emitted.
 //
 // Files land under <out-dir>/<install_subdir>/<filename> following the
 // target's install convention (e.g. include/materials/<Name>.h for MOOSE).
@@ -101,9 +104,13 @@ int main(int argc, char **argv) {
       }
     }
   }
-  // Summary on stdout so an all-skipped run (nothing written, exit 0 — a
-  // skip is not an error) is still visible in the log.
-  std::cout << "emitted " << emitted << ", skipped " << skipped << " of "
-            << (emitted + skipped) << " recipes via '" << target_kind << "'\n";
+  // Summary on stdout; exit 3 when NOTHING could be emitted so a CI step
+  // cannot mistake an all-skipped run for success (a partial skip is fine).
+  std::cout << emitted << " emitted, " << skipped << " skipped\n";
+  if (emitted == 0) {
+    std::cerr << "no recipe in the catalogue could be emitted via '"
+              << target_kind << "'\n";
+    return 3;
+  }
   return exit_code;
 }

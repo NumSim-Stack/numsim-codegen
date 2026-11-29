@@ -704,8 +704,9 @@ public:
   // Recipe shapes the self-contained pipeline (emit_compute_function — used by
   // the standalone and MOOSE targets) cannot emit, as the exact reason
   // emit_compute_function throws, or nullopt when the shape is in scope.
-  // Shared with Target::can_emit (#137) so the query and the throw cannot
-  // drift. Covers: implicit residual equations and tensor state variables.
+  // Used by emit_compute_function as its first check (before any pass runs, so
+  // pass diagnostics keep their priority); Target::can_emit sees every other
+  // rejection through its dry run of emit().
   [[nodiscard]] auto self_contained_rejection() const
       -> std::optional<std::string> {
     if (!m_residual_equations.empty()) {
@@ -715,14 +716,6 @@ public:
           "self-contained (standalone / MOOSE) code path — they would be "
           "silently dropped. Strain-coupled residual materials are emitted "
           "only by NumSimMaterialTarget (graph-coupled, Mode B).");
-    }
-    for (auto const &sv : m_state_variables) {
-      if (sv.kind == SymbolDecl::Kind::Tensor) {
-        return std::format(
-            "ConstitutiveModel '{}': tensor state variable '{}' is not "
-            "supported yet (scalar state variables only).",
-            m_name, sv.name);
-      }
     }
     return std::nullopt;
   }

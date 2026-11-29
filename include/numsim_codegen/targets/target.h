@@ -3,9 +3,8 @@
 
 #include <numsim_codegen/recipe.h>
 
-#include <exception>
 #include <expected>
-#include <new>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -48,14 +47,15 @@ public:
   // without catching exceptions.
   //
   // The default implementation is a DRY RUN: it calls emit() and discards the
-  // result, translating a std::exception into the unexpected value. The verdict
+  // result, translating a std::runtime_error into the unexpected value. The verdict
   // therefore agrees with emit() by construction, for every guard a target has
   // now or gains later (emit-time validation, name collisions, unbound leaves,
   // non-finite defaults, pass-level CAS failures included): there is no second
   // list of checks to keep in sync. emit() is const and pure (builds strings,
   // writes nothing), so the query has no side effects; its cost is one
-  // emission. Only std::exception is translated: std::bad_alloc and
-  // non-std exceptions propagate, since they are not recipe verdicts.
+  // emission. Only std::runtime_error (what every target throws for a
+  // recipe it cannot emit) is translated: std::logic_error, std::bad_alloc and
+  // non-std exceptions are defects, not recipe verdicts, and propagate.
   //
   // A target may override to reject cheaply before the full emission (the
   // shipped targets do for their up-front shape guards), but an override must
@@ -65,9 +65,7 @@ public:
       -> std::expected<void, std::string> {
     try {
       [[maybe_unused]] auto const discarded = emit(model);
-    } catch (std::bad_alloc const &) {
-      throw;
-    } catch (std::exception const &e) {
+    } catch (std::runtime_error const &e) {
       return std::unexpected(std::string(e.what()));
     }
     return {};
