@@ -472,3 +472,11 @@ add_test(
 # so even a future non-fatal `message(WARNING ...)` still trips ctest.
 set_tests_properties(HeaderPurity PROPERTIES
     FAIL_REGULAR_EXPRESSION "HeaderPurity violation")
+
+# ─── Harness self-tests (no ccx needed) ──────────────────────────────────────
+find_program(NUMSIM_PYTHON3 python3)
+if(NUMSIM_PYTHON3)
+  add_test(NAME calculix_harness_selftest
+           COMMAND ${NUMSIM_PYTHON3} -I
+                   ${CMAKE_CURRENT_SOURCE_DIR}/calculix/test_harness_selftest.py)
+endif()
