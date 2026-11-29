@@ -7,6 +7,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
 #include <complex>
 #include <cstdlib>
 #include <limits>
@@ -246,6 +247,32 @@ TEST(ScalarCodeEmit, ConstantLiteralRoundTripsExactly) {
     auto const lit = emit.apply(c);
     EXPECT_EQ(std::strtod(lit.c_str(), nullptr), v)
         << "emitted literal '" << lit << "' does not round-trip";
+  }
+}
+
+// Every spelling the formatter can produce must stay a valid, exact C++
+// literal: negative, tiny/huge exponent forms, integral-looking values
+// (".0" suffix), -0.0, denormals and the extreme finite values.
+TEST(ScalarCodeEmit, ConstantLiteralSpellingsStayValidAndExact) {
+  CodeGenContext ctx;
+  ScalarCodeEmit emit(ctx);
+  for (double v : {-0.1234567890123456, -5.0, 5.0, 1e-10, 1.5e-300, 1e16,
+                   1e300, 123456789012345680.0, -0.0,
+                   std::numeric_limits<double>::denorm_min(),
+                   std::numeric_limits<double>::max(),
+                   std::numeric_limits<double>::lowest(),
+                   std::numeric_limits<double>::min()}) {
+    auto c = cas::make_expression<cas::scalar_constant>(v);
+    auto const lit = emit.apply(c);
+    char *end = nullptr;
+    auto const parsed = std::strtod(lit.c_str(), &end);
+    EXPECT_EQ(*end, '\0') << "trailing junk in '" << lit << "'";
+    EXPECT_EQ(parsed, v) << "'" << lit << "' does not round-trip";
+    EXPECT_EQ(std::signbit(parsed), std::signbit(v)) << "'" << lit << "'";
+    // A C++ floating literal needs a '.', an exponent, or a suffix: a bare
+    // integer would change the literal's type (int) in contexts like `/`.
+    EXPECT_TRUE(lit.find_first_of(".eE") != std::string::npos)
+        << "'" << lit << "' would be an integer literal";
   }
 }
 
