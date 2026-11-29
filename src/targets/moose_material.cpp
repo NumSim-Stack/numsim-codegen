@@ -325,6 +325,10 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
   os << "#include \"" << model.name() << ".h\"\n";
   os << "#include <tmech/tmech.h>\n";
   os << "#include <cmath>\n";
+  // issue #85: a failed local-Newton solve poisons its state with a quiet NaN
+  // (<limits>) or throws (<stdexcept>). Cheap standard headers — always emitted.
+  os << "#include <limits>\n";
+  os << "#include <stdexcept>\n";
   if (needs_spectral) {
     os << "#include <numsim_codegen/runtime/spectral.h>\n";
   }
@@ -341,6 +345,21 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
     os << "#include \"libmesh/restore_warnings.h\"\n";
   }
   os << "\n";
+
+  // issue #10: the tmech::adaptor boundary assumes RankTwoTensor /
+  // RankFourTensor store contiguous row-major Real with no members beyond
+  // the data — an assumption about MOOSE internals that could silently
+  // break on a MOOSE upgrade. Emit it as a static_assert into the .C so a
+  // layout change becomes a compile error in the consumer's build, not a
+  // silent miscompute at the quadrature points.
+  os << "// Layout preconditions for the tmech::adaptor boundary — see\n";
+  os << "// numsim-codegen issue #10.\n";
+  os << "static_assert(sizeof(RankTwoTensor) == 9 * sizeof(Real),\n";
+  os << "              \"numsim-codegen assumes RankTwoTensor is contiguous "
+        "3x3 Real storage\");\n";
+  os << "static_assert(sizeof(RankFourTensor) == 81 * sizeof(Real),\n";
+  os << "              \"numsim-codegen assumes RankFourTensor is contiguous "
+        "3x3x3x3 Real storage\");\n\n";
 
   // Embed the Layer 2 compute function as an anonymous-namespace inline
   // function at file scope. Keeps the implementation self-contained in
@@ -444,20 +463,59 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
 
 auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
     -> std::vector<EmittedFile> {
+  // issue #7: MOOSE's RankTwoTensor/RankFourTensor are ALWAYS 3D
+  // (LIBMESH_DIM = 3). A dim != 3 recipe would emit tmech::adaptor reads
+  // with dim-2 strides over 3x3 storage — a silent miscompute, not a
+  // compile error. Reject loudly; plane-strain/axisymmetric models must
+  // be authored as dim-3 recipes (embed the 2D state in a 3x3 tensor),
+  // matching how MOOSE's own tensor-mechanics materials treat 2D.
+  auto reject_non_3d = [&](std::size_t dim, std::string const &what,
+                           std::string const &name) {
+    if (dim != 3) {
+      throw std::runtime_error(
+          "MooseMaterialTarget: " + what + " '" + name + "' has dim " +
+          std::to_string(dim) +
+          ", but MOOSE RankTwoTensor/RankFourTensor storage is always 3D "
+          "(LIBMESH_DIM = 3); emitting would silently miscompute at the "
+          "adaptor boundary. Author the recipe with dim = 3 (embed "
+          "plane-strain/axisymmetric states in a 3x3 tensor).");
+    }
+  };
+  for (auto const &i : model.inputs()) {
+    if (i.kind == SymbolDecl::Kind::Tensor) {
+      reject_non_3d(i.dim, "tensor input", i.name);
+    }
+  }
+  for (auto const &o : model.outputs()) {
+    if (o.kind == OutputDecl::Kind::Tensor) {
+      reject_non_3d(o.dim, "tensor output", o.name);
+    }
+  }
+
   // Stateful symbols would need old/new MaterialProperty pair handling
   // that the MOOSE backend doesn't implement yet. Fail loudly rather
   // than silently emit a regular read.
   //
-  // NOTE: stateful *outputs* (is_stateful == true on an OutputDecl) are
-  // NOT guarded here. They are currently accepted silently and produce
-  // a regular non-stateful MaterialProperty write, which is semantically
-  // wrong for state-variable updates. Tracked in issue #15. When adding
-  // the output guard, mirror the pattern below.
+  // The check is symmetric over inputs AND outputs: a stateful *output*
+  // (e.g. `add_output("h_new", expr, roles::History)`) would otherwise be
+  // accepted silently and emit a regular non-stateful MaterialProperty
+  // write — semantically wrong for a state-variable update (no old/new
+  // pair, no stateful init). Guard both roles the same way (issue #15).
   for (auto const &i : model.inputs()) {
     if (i.role.is_stateful) {
       throw std::runtime_error(
           "MooseMaterialTarget: stateful role '" + i.role.name +
           "' on input '" + i.name +
+          "' requires the History machinery (old/new MaterialProperty pair, "
+          "stateful initialisation) which is not implemented in this phase. "
+          "See the numsim-codegen Phase B roadmap.");
+    }
+  }
+  for (auto const &o : model.outputs()) {
+    if (o.role.is_stateful) {
+      throw std::runtime_error(
+          "MooseMaterialTarget: stateful role '" + o.role.name +
+          "' on output '" + o.name +
           "' requires the History machinery (old/new MaterialProperty pair, "
           "stateful initialisation) which is not implemented in this phase. "
           "See the numsim-codegen Phase B roadmap.");
@@ -479,6 +537,21 @@ auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
         "Call enable_local_newton() so the generated MOOSE Material solves "
         "its state variables internally. (The residual/Jacobian-output mode "
         "is for external drivers — use StandaloneCxxTarget for that.)");
+  }
+  // issue #85: OnFailure::Throw emits `throw std::runtime_error`, which MOOSE
+  // does not treat as a recoverable cutback (only MooseException is caught by
+  // the framework) — it would abort the whole run from inside the QP loop.
+  // Refuse it here rather than emit a material that kills the simulation on the
+  // first non-converged quadrature point; the NaN policy is the MOOSE-safe one.
+  if (model.local_newton_enabled() &&
+      model.newton_options().on_failure == NewtonOptions::OnFailure::Throw) {
+    throw std::runtime_error(
+        "MooseMaterialTarget: recipe '" + model.name() +
+        "' uses NewtonOptions::OnFailure::Throw, which emits "
+        "std::runtime_error — MOOSE does not recover from it (it is not a "
+        "MooseException) and would abort the run from inside the QP loop. Use "
+        "the default OnFailure::NaN (the host detects the non-finite state and "
+        "cuts back), or StandaloneCxxTarget for throw semantics.");
   }
   // Phase 5 (issue #37): all consistent tangents map to the single framework
   // `_Jacobian_mult` property — more than one would emit a duplicate member /

@@ -171,6 +171,40 @@ TEST(MooseTarget, SpectralSourceIncludesRuntimeHeader) {
             std::string::npos);
 }
 
+// issue #7: RankTwoTensor is always 3D; a dim-2 recipe must be rejected
+// loudly instead of silently miscomputing through the adaptor boundary.
+TEST(MooseTarget, RejectsNonThreeDimensionalTensors) {
+  ConstitutiveModel m("PlaneStrain2D");
+  auto mu = m.add_parameter("mu", 0.5, "Shear modulus");
+  auto eps = m.add_tensor_input("eps", 2, 2, roles::Strain);
+  m.add_output("stress", 2 * mu * eps, roles::Stress);
+  MooseMaterialTarget target;
+  try {
+    [[maybe_unused]] auto const discarded = target.emit(m);
+    ADD_FAILURE() << "expected emit() to reject the dim-2 tensor input";
+  } catch (std::runtime_error const &e) {
+    std::string const msg = e.what();
+    EXPECT_NE(msg.find("dim 2"), std::string::npos) << msg;
+    EXPECT_NE(msg.find("LIBMESH_DIM"), std::string::npos) << msg;
+  }
+}
+
+// issue #10: the storage-layout assumption behind the tmech::adaptor
+// boundary must be a compile-time check in the consumer's build.
+TEST(MooseTarget, SourceEmitsLayoutStaticAsserts) {
+  MooseMaterialTarget target;
+  auto files = target.emit(build_linear_elastic_shear());
+  auto const &source = files[1].contents;
+  EXPECT_NE(source.find("static_assert(sizeof(RankTwoTensor) == 9 * "
+                        "sizeof(Real)"),
+            std::string::npos)
+      << source;
+  EXPECT_NE(source.find("static_assert(sizeof(RankFourTensor) == 81 * "
+                        "sizeof(Real)"),
+            std::string::npos)
+      << source;
+}
+
 // A non-spectral material must NOT drag in the spectral header.
 TEST(MooseTarget, NonSpectralSourceOmitsRuntimeHeader) {
   MooseMaterialTarget target;
@@ -180,6 +214,25 @@ TEST(MooseTarget, NonSpectralSourceOmitsRuntimeHeader) {
       EXPECT_EQ(f.contents.find("numsim_codegen/runtime/spectral.h"),
                 std::string::npos);
     }
+  }
+}
+
+// issue #15: a stateful OUTPUT (roles::History or any is_stateful role) was
+// previously accepted silently and emitted a plain (non-stateful)
+// MaterialProperty write — semantically wrong (no old/new pair, no stateful
+// init). emit() must now reject it, symmetric with the stateful-input guard.
+TEST(MooseTarget, RejectsStatefulOutput) {
+  ConstitutiveModel m("StatefulOut");
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_output("h_new", eps, roles::History); // is_stateful output
+  MooseMaterialTarget target;
+  try {
+    [[maybe_unused]] auto const discarded = target.emit(m);
+    FAIL() << "expected emit() to reject the stateful output";
+  } catch (std::runtime_error const &e) {
+    std::string const msg = e.what();
+    EXPECT_NE(msg.find("stateful"), std::string::npos) << msg;
+    EXPECT_NE(msg.find("output 'h_new'"), std::string::npos) << msg;
   }
 }
 
