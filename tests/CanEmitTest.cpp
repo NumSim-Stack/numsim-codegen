@@ -148,6 +148,20 @@ TEST(CanEmit, MooseRejectsResidualRecipeWithEmitMessage) {
   EXPECT_EQ(verdict.error(), emit_throw_message(t, m));
 }
 
+// issue #15 (main): a stateful OUTPUT is rejected by emit(); can_emit must
+// report the same reason rather than let the guard throw out of the query.
+TEST(CanEmit, MooseRejectsStatefulOutputWithEmitMessage) {
+  MooseMaterialTarget const t;
+  ConstitutiveModel m("StatefulOut");
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_output("h_new", eps, roles::History);
+  auto const verdict = t.can_emit(m);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_NE(verdict.error().find("output 'h_new'"), std::string::npos)
+      << verdict.error();
+  EXPECT_EQ(verdict.error(), emit_throw_message(t, m));
+}
+
 // ─── NumSimMaterial: rate path ───────────────────────────────────────────────
 
 TEST(CanEmit, NumSimAcceptsRateRecipe) {

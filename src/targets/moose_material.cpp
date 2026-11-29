@@ -443,22 +443,32 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
 // reason, or nullopt when the shape is in scope. Deeper emit-time validation
 // (tensor-rank storage mapping, non-finite parameter defaults, non-constant
 // state initials) is NOT checked here — can_emit success does not guarantee
-// emit success.
+// emit success. This is the ONE place a new up-front guard is added: emit()
+// and can_emit() both call it, and it must RETURN (never throw) its reason.
 auto scope_rejection(ConstitutiveModel const &model)
     -> std::optional<std::string> {
   // Stateful symbols would need old/new MaterialProperty pair handling
   // that the MOOSE backend doesn't implement yet. Fail loudly rather
   // than silently emit a regular read.
   //
-  // NOTE: stateful *outputs* (is_stateful == true on an OutputDecl) are
-  // NOT guarded here. They are currently accepted silently and produce
-  // a regular non-stateful MaterialProperty write, which is semantically
-  // wrong for state-variable updates. Tracked in issue #15. When adding
-  // the output guard, mirror the pattern below.
+  // The check is symmetric over inputs AND outputs: a stateful *output*
+  // (e.g. `add_output("h_new", expr, roles::History)`) would otherwise be
+  // accepted silently and emit a regular non-stateful MaterialProperty
+  // write — semantically wrong for a state-variable update (no old/new
+  // pair, no stateful init). Guard both roles the same way (issue #15).
   for (auto const &i : model.inputs()) {
     if (i.role.is_stateful) {
       return "MooseMaterialTarget: stateful role '" + i.role.name +
              "' on input '" + i.name +
+             "' requires the History machinery (old/new MaterialProperty pair, "
+             "stateful initialisation) which is not implemented in this phase. "
+             "See the numsim-codegen Phase B roadmap.";
+    }
+  }
+  for (auto const &o : model.outputs()) {
+    if (o.role.is_stateful) {
+      return "MooseMaterialTarget: stateful role '" + o.role.name +
+             "' on output '" + o.name +
              "' requires the History machinery (old/new MaterialProperty pair, "
              "stateful initialisation) which is not implemented in this phase. "
              "See the numsim-codegen Phase B roadmap.";
