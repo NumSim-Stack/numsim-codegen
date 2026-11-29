@@ -1850,8 +1850,10 @@ inline auto render_compute_function(
        << ";\n";
     os << "    double " << seg.state_var_name << "_J = " << seg.jacobian_rhs
        << ";\n";
-    os << "    if (std::abs(" << seg.state_var_name << "_R) < " << seg.tol
-       << ") {\n      break;\n    }\n";
+    // Shortest-round-trip (like every other emitted double, #131): the
+    // default ostream precision would truncate a user tolerance to 6 digits.
+    os << "    if (std::abs(" << seg.state_var_name << "_R) < "
+       << std::format("{}", seg.tol) << ") {\n      break;\n    }\n";
     os << "    " << seg.state_var_name << " -= " << seg.state_var_name
        << "_R / " << seg.state_var_name << "_J;\n";
     os << "  }\n";

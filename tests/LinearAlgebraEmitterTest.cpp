@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -54,6 +55,24 @@ TEST(LinearAlgebraEmitter, EigenEmitsDenseSolveBody) {
   // Each unknown updated from the solution vector.
   EXPECT_NE(src.find("a -= sys_dx(0)"), std::string::npos) << src;
   EXPECT_NE(src.find("b -= sys_dx(1)"), std::string::npos) << src;
+}
+
+// The convergence tolerance is an emitted double like any other: default
+// ostream precision (6 digits) would silently loosen/alter a user tolerance.
+TEST(LinearAlgebraEmitter, ToleranceLiteralRoundTripsExactly) {
+  constexpr double tol = 1.2345678901234567e-9;
+  EigenLinearAlgebraEmitter const eigen;
+  ArmadilloLinearAlgebraEmitter const armadillo;
+  for (LinearAlgebraEmitter const *e :
+       {static_cast<LinearAlgebraEmitter const *>(&eigen),
+        static_cast<LinearAlgebraEmitter const *>(&armadillo)}) {
+    std::ostringstream os;
+    e->emit_newton_step(os, "sys", {"a"}, {"Ra"}, {{"J00"}}, tol);
+    auto const src = os.str();
+    auto const lt = src.find(" < ");
+    ASSERT_NE(lt, std::string::npos) << src;
+    EXPECT_EQ(std::strtod(src.c_str() + lt + 3, nullptr), tol) << src;
+  }
 }
 
 // The Armadillo backend exercises a genuinely different API behind the same
