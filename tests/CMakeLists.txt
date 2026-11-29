@@ -37,6 +37,7 @@ add_executable(numsim_codegen_tests
     LinearAlgebraEmitterTest.cpp
     NumSimMaterialTargetTest.cpp
     TargetFactoryTest.cpp
+    NegativePathTest.cpp
     CalculiXTargetTest.cpp
 )
 
