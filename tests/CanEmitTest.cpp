@@ -70,12 +70,37 @@ auto emit_throw_message(Target const &t, ConstitutiveModel const &m)
   return "<did not throw>";
 }
 
-// ─── StandaloneCxx: no scope guards — the base default ("try emit") ─────────
+// ─── StandaloneCxx: self-contained pipeline shape guards ────────────────────
 
-TEST(CanEmit, StandaloneAcceptsEverythingViaBaseDefault) {
+TEST(CanEmit, StandaloneAcceptsSelfContainedShapes) {
   StandaloneCxxTarget const t;
   EXPECT_TRUE(t.can_emit(build_elastic_shear()).has_value());
   EXPECT_TRUE(t.can_emit(build_linear_hardening()).has_value());
+}
+
+// A residual recipe has no self-contained emit path (emit_compute_function
+// rejects it): can_emit must say so instead of reporting success.
+TEST(CanEmit, StandaloneRejectsResidualRecipeWithEmitMessage) {
+  StandaloneCxxTarget const t;
+  auto const m = build_return_map();
+  auto const verdict = t.can_emit(m);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_NE(verdict.error().find("implicit residual equations"),
+            std::string::npos)
+      << verdict.error();
+  EXPECT_EQ(verdict.error(), emit_throw_message(t, m));
+}
+
+TEST(CanEmit, StandaloneRejectsTensorStateWithEmitMessage) {
+  StandaloneCxxTarget const t;
+  ConstitutiveModel m("TensorState");
+  m.add_tensor_state_variable("ep", 3, 2, make_expression<tensor_zero>(3, 2));
+  auto const verdict = t.can_emit(m);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_NE(verdict.error().find("tensor state variable 'ep'"),
+            std::string::npos)
+      << verdict.error();
+  EXPECT_EQ(verdict.error(), emit_throw_message(t, m));
 }
 
 // ─── MooseMaterial ───────────────────────────────────────────────────────────
@@ -107,6 +132,17 @@ TEST(CanEmit, MooseRejectsStatefulInputWithEmitMessage) {
   auto const verdict = t.can_emit(m);
   ASSERT_FALSE(verdict.has_value());
   EXPECT_NE(verdict.error().find("requires the History machinery"),
+            std::string::npos)
+      << verdict.error();
+  EXPECT_EQ(verdict.error(), emit_throw_message(t, m));
+}
+
+TEST(CanEmit, MooseRejectsResidualRecipeWithEmitMessage) {
+  MooseMaterialTarget const t;
+  auto const m = build_return_map();
+  auto const verdict = t.can_emit(m);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_NE(verdict.error().find("implicit residual equations"),
             std::string::npos)
       << verdict.error();
   EXPECT_EQ(verdict.error(), emit_throw_message(t, m));
