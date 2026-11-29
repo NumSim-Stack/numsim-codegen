@@ -1032,9 +1032,12 @@ public:
   // `n = dev σ/‖dev σ‖` is singular (0/0 → NaN) at a purely volumetric trial
   // state; the loading must have a non-zero deviatoric trial stress. Because
   // there is no elastic branch, a step whose trial state is INSIDE the yield
-  // surface (f(s_trial) < 0) solves to Δγ < 0 and returns a wrong stress with no
-  // diagnostic — drive this material only through plastic steps. This is the
-  // exact shape of the `J2Return` golden; the front-end derives it.
+  // surface (f(s_trial) < 0) has no plastic root: backward_euler::solve() clamps
+  // Δγ to 0, so the STRESS is the (correct) elastic one, but the emitted
+  // consistent tangent still carries the plastic-correction term and is WRONG
+  // there (observed: relative error 0.47 vs finite differences at ε₀₀ = 1e-3,
+  // G = 80, σy = 1). Use the tangent only on plastic steps. This is the exact
+  // shape of the `J2Return` golden; the front-end derives it.
   void add_j2_radial_return(
       ScalarStateVariableHandle const &plastic_multiplier,
       cas::expression_holder<cas::tensor_expression> const &trial_stress,
