@@ -3,7 +3,10 @@
 // emits its source via the target selected on argv.
 //
 // Usage:
-//   ./recipe_registry_gen <out-dir> <target: standalone|moose>
+//   ./recipe_registry_gen <out-dir> <target: numsim_material|standalone|moose>
+//
+// Exit codes: 0 = success (skipped recipes are reported, not errors), 2 = a
+// write failed, 3 = no recipe was emittable via the chosen target.
 //
 // Files land under <out-dir>/<install_subdir>/<filename> following the
 // target's install convention (e.g. include/materials/<Name>.h for MOOSE).
@@ -17,6 +20,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -81,17 +85,22 @@ int main(int argc, char **argv) {
   // supported scope (e.g. NumSimMaterialTarget on the J2 trial recipe).
   // Skip it with the target's own explanation and keep going — one
   // unsupported catalogue entry must not abort the whole generation run.
+  // Targets signal an out-of-scope recipe with std::runtime_error; anything
+  // else (logic_error, bad_alloc, ...) is a defect and is left to propagate
+  // rather than be reported as a benign skip.
   // Exit non-zero only when nothing was generated (or a write failed).
   int exit_code = 0;
   std::size_t emitted = 0;
+  std::size_t skipped = 0;
   for (auto const &entry : numsim::examples::registry()) {
     std::cout << entry.name << " -> " << target->target_name() << "\n";
     auto model = entry.build();
     std::vector<numsim::codegen::EmittedFile> files;
     try {
       files = target->emit(model);
-    } catch (std::exception const &e) {
+    } catch (std::runtime_error const &e) {
       std::cout << "  SKIPPED (" << e.what() << ")\n";
+      ++skipped;
       continue;
     }
     for (auto const &file : files) {
@@ -101,6 +110,7 @@ int main(int argc, char **argv) {
     }
     ++emitted;
   }
+  std::cout << emitted << " emitted, " << skipped << " skipped\n";
   if (emitted == 0) {
     std::cerr << "no recipe in the catalogue could be emitted via '"
               << target_kind << "'\n";
