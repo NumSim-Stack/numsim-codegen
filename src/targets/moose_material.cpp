@@ -449,7 +449,8 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
 // reason, or nullopt when the shape is in scope. Deeper emit-time validation
 // (tensor-rank storage mapping, non-finite parameter defaults, non-constant
 // state initials) is NOT checked here — can_emit success does not guarantee
-// emit success.
+// emit success. This is the ONE place a new up-front guard is added: emit()
+// and can_emit() both call it, and it must RETURN (never throw) its reason.
 auto scope_rejection(ConstitutiveModel const &model)
     -> std::optional<std::string> {
   // Stateful symbols would need old/new MaterialProperty pair handling
@@ -472,12 +473,11 @@ auto scope_rejection(ConstitutiveModel const &model)
   }
   for (auto const &o : model.outputs()) {
     if (o.role.is_stateful) {
-      throw std::runtime_error(
-          "MooseMaterialTarget: stateful role '" + o.role.name +
-          "' on output '" + o.name +
-          "' requires the History machinery (old/new MaterialProperty pair, "
-          "stateful initialisation) which is not implemented in this phase. "
-          "See the numsim-codegen Phase B roadmap.");
+      return "MooseMaterialTarget: stateful role '" + o.role.name +
+             "' on output '" + o.name +
+             "' requires the History machinery (old/new MaterialProperty pair, "
+             "stateful initialisation) which is not implemented in this phase. "
+             "See the numsim-codegen Phase B roadmap.";
     }
   }
 
