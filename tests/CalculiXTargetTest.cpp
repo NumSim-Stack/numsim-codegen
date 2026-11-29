@@ -15,8 +15,7 @@ namespace numsim::codegen {
 
 namespace {
 
-// Full isotropic linear elasticity σ = λ·tr(ε)·I + 2μ·ε with the consistent
-// tangent — the supported (stateless) shape.
+// Isotropic linear elasticity with its tangent: the supported stateless shape.
 auto build_full_elastic(std::string name = "LinearElastic") -> ConstitutiveModel {
   using namespace numsim::cas;
   ConstitutiveModel m(std::move(name));
@@ -33,9 +32,7 @@ auto build_full_elastic(std::string name = "LinearElastic") -> ConstitutiveModel
   return m;
 }
 
-// A recipe whose driving tensor input is a NON-symmetric deformation gradient F
-// (roles::DeformationGradient) — the abq_std boundary would silently truncate
-// its antisymmetric part, so the target must reject it.
+// A non-symmetric F input: abq_std would silently truncate its skew part.
 auto build_deformation_gradient_recipe() -> ConstitutiveModel {
   using namespace numsim::cas;
   ConstitutiveModel m("DefGrad");
@@ -61,8 +58,10 @@ TEST(CalculiXTarget, EmitsSingleSourceFileNamedExt) {
 
 TEST(CalculiXTarget, ExposesNcgUmatAndAbqStdBoundary) {
   CalculiXExternalTarget target;
-  auto const &src = target.emit(build_full_elastic())[0].contents;
-  EXPECT_NE(src.find("extern \"C\" void NCG_UMAT("), std::string::npos) << src;
+  auto const files = target.emit(build_full_elastic());
+  auto const &src = files[0].contents;
+  EXPECT_NE(src.find("extern \"C\" NCG_EXPORT void NCG_UMAT("), std::string::npos)
+      << src;
   EXPECT_NE(src.find("LinearElastic_compute("), std::string::npos);
   // abq_std ordering {11,22,33,12,13,23}; no plain voigt, no ×2 engineering shear.
   EXPECT_NE(src.find("tmech::abq_std<3, false>"), std::string::npos);
@@ -71,27 +70,28 @@ TEST(CalculiXTarget, ExposesNcgUmatAndAbqStdBoundary) {
 
 TEST(CalculiXTarget, PacksStiffColumnMajorUpper) {
   CalculiXExternalTarget target;
-  auto const &src = target.emit(build_full_elastic())[0].contents;
-  EXPECT_NE(src.find("stiff[i + j * (j + 1) / 2]"), std::string::npos);
+  auto const files = target.emit(build_full_elastic());
+  auto const &src = files[0].contents;
+  EXPECT_NE(src.find("ncg_stiff[i + j * (j + 1) / 2]"), std::string::npos);
   EXPECT_NE(src.find("!= 3"), std::string::npos); // icmd stress-only guard
 }
 
-// Constants must be read from MPROPS INSIDE evaluate() (per call), and the
-// thread_local evaluator must be stateless — the regression for the cache bug.
+// Constants read from MPROPS per call, evaluator stateless: the cache-bug gate.
 TEST(CalculiXTarget, ReadsConstantsPerCallNotCached) {
   CalculiXExternalTarget target;
-  auto const &src = target.emit(build_full_elastic())[0].contents;
-  EXPECT_NE(src.find("double const lambda = mprops[0];"), std::string::npos);
+  auto const files = target.emit(build_full_elastic());
+  auto const &src = files[0].contents;
+  EXPECT_NE(src.find("double const lambda = ncg_mprops[0];"), std::string::npos);
   EXPECT_NE(src.find("thread_local ncg_material const"), std::string::npos);
   EXPECT_EQ(src.find(".emplace(mprops)"), std::string::npos)
       << "constants must not be cached from the first call";
 }
 
-// library_name: ccx uppercases the deck name; underscores are dropped so the
-// first '_' splits LIB from FUNC. "J2_Plastic" → libJ2PLASTIC.so / @J2PLASTIC_...
+// ccx uppercases the deck name and drops '_': "J2_Plastic" -> libJ2PLASTIC.so.
 TEST(CalculiXTarget, DeckNameIsUppercasedAlnum) {
   CalculiXExternalTarget target;
-  auto const &src = target.emit(build_full_elastic("J2_Plastic"))[0].contents;
+  auto const files = target.emit(build_full_elastic("J2_Plastic"));
+  auto const &src = files[0].contents;
   EXPECT_NE(src.find("libJ2PLASTIC.so"), std::string::npos) << src;
   EXPECT_NE(src.find("@J2PLASTIC_NCG_UMAT"), std::string::npos) << src;
 }
@@ -156,8 +156,7 @@ TEST(CalculiXTarget, RejectsMultipleTensorOutputs) {
                std::runtime_error);
 }
 
-// H3: a non-symmetric tensor input (deformation gradient) must be rejected — the
-// abq_std Voigt boundary is symmetric and would silently drop its skew part.
+// H3: a non-symmetric input must be rejected, not silently stripped of skew.
 TEST(CalculiXTarget, RejectsNonSymmetricTensorInput) {
   CalculiXExternalTarget target;
   EXPECT_THROW([[maybe_unused]] auto const discarded =
@@ -178,13 +177,76 @@ TEST(CalculiXTarget, RejectsStateVariable) {
                std::runtime_error);
 }
 
-// A model name with no alphanumeric characters ("_" is a valid C++ identifier)
-// maps to an empty library name → must throw at emit, not fail inside ccx.
+// A name with no alphanumerics gives an empty library name: throw at emit, not
+// inside ccx.
 TEST(CalculiXTarget, RejectsEmptyLibraryName) {
   CalculiXExternalTarget target;
   EXPECT_THROW([[maybe_unused]] auto const discarded =
                    target.emit(build_full_elastic("_")),
                std::runtime_error);
+}
+
+// The native hook is 3D only: a 2D recipe would be fed 6 components.
+TEST(CalculiXTarget, RejectsNon3DRecipe) {
+  using namespace numsim::cas;
+  CalculiXExternalTarget target;
+  ConstitutiveModel m("Plane");
+  auto mu = m.add_parameter("mu", 0.5);
+  auto eps = m.add_tensor_input("eps", 2, 2, roles::Strain);
+  m.add_output("stress", 2 * mu * eps, roles::Stress);
+  m.add_algorithmic_tangent("dstress_deps", "stress", "eps");
+  EXPECT_THROW([[maybe_unused]] auto const discarded = target.emit(m),
+               std::runtime_error);
+}
+
+// external.c copies LIB into fixed 80-byte buffers without a length check.
+TEST(CalculiXTarget, RejectsOverlongLibraryName) {
+  CalculiXExternalTarget target;
+  EXPECT_THROW([[maybe_unused]] auto const discarded =
+                   target.emit(build_full_elastic(std::string(71, 'A'))),
+               std::runtime_error);
+  EXPECT_NO_THROW([[maybe_unused]] auto const discarded =
+                      target.emit(build_full_elastic(std::string(70, 'A'))));
+}
+
+// external.c strips `@ABAQUS_` / `@ABAQUSNL_` before splitting LIB_FUNC.
+TEST(CalculiXTarget, RejectsLibraryNamesCcxReadsAsInterfacePrefix) {
+  CalculiXExternalTarget target;
+  for (char const *name : {"Abaqus", "ABAQUS", "abaqus_nl", "AbaqusNL"})
+    EXPECT_THROW([[maybe_unused]] auto const discarded =
+                     target.emit(build_full_elastic(name)),
+                 std::runtime_error)
+        << name;
+  EXPECT_NO_THROW([[maybe_unused]] auto const discarded =
+                      target.emit(build_full_elastic("AbaqusX")));
+}
+
+// The emitted internals live under `ncg_`; recipe identifiers must not.
+TEST(CalculiXTarget, RejectsReservedPrefixIdentifier) {
+  using namespace numsim::cas;
+  CalculiXExternalTarget target;
+  ConstitutiveModel m("Reserved");
+  auto p = m.add_parameter("ncg_mprops", 0.5);
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_output("stress", 2 * p * eps, roles::Stress);
+  m.add_algorithmic_tangent("dstress_deps", "stress", "eps");
+  EXPECT_THROW([[maybe_unused]] auto const discarded = target.emit(m),
+               std::runtime_error);
+}
+
+// The boundary guards must be present in the emitted entry (behaviour is
+// exercised by the calculix_check_driver / calculix_throw_driver gates).
+TEST(CalculiXTarget, EmitsBoundaryGuards) {
+  CalculiXExternalTarget target;
+  auto const files = target.emit(build_full_elastic());
+  auto const &src = files[0].contents;
+  EXPECT_NE(src.find("*IORIEN != 0"), std::string::npos);
+  EXPECT_NE(src.find("BETA[i] != 0.0"), std::string::npos);
+  EXPECT_NE(src.find("-static_cast<long long>(*KODE) - 100 != ncg_constants"),
+            std::string::npos);
+  EXPECT_NE(src.find("extern \"C\" NCG_EXPORT void NCG_UMAT("), std::string::npos);
+  EXPECT_NE(src.find("catch (...)"), std::string::npos);
+  EXPECT_NE(src.find("*PNEWDT = 0.25"), std::string::npos);
 }
 
 } // namespace numsim::codegen

@@ -14,17 +14,15 @@ namespace numsim::codegen {
 
 namespace {
 
-// CalculiX external-behaviour ABI (the `calculixptr` typedef in
-// call_external_umat_user.c). Under the STANDARD interface the quantities are
-// NATIVE: STRAN1=emec (tensorial, abq_std order {11,22,33,12,13,23}),
-// STRESS=stre, DDSDDE=stiff(21) packed column-major upper, STATEV0/1=history
-// old/new, MPROPS=the *USER MATERIAL constants (NPROPS is ccx's `kode`, not the
-// count). The trailing `int size` is the amat length, passed BY VALUE. We name
-// only the arguments we use.
-constexpr char const *kExternalSignature = R"(extern "C" void NCG_UMAT(
+// The `calculixptr` typedef from call_external_umat_user.c. Quantities are
+// NATIVE: STRAN1=emec (tensorial, {11,22,33,12,13,23}), STRESS=stre,
+// DDSDDE=stiff(21), MPROPS=the *USER MATERIAL constants (KODE is ccx's `kode`
+// = -100 - #constants, not a count; the typedef calls it NPROPS). Trailing
+// `int size` is the amat length, BY VALUE. Only the arguments we use are named.
+constexpr char const *kExternalSignature = R"(extern "C" NCG_EXPORT void NCG_UMAT(
     char const *   /*amat*/,   int const *    /*iel*/,    int const *    /*iint*/,
-    int const *    /*NPROPS*/, double const * MPROPS,     double const * STRAN1,
-    double const * /*STRAN0*/, double const * /*beta*/,   double const * /*F0*/,
+    int const *    KODE,       double const * MPROPS,     double const * STRAN1,
+    double const * /*STRAN0*/, double const * BETA,       double const * /*F0*/,
     double const * /*voj*/,    double const * /*F1*/,     double const * /*vj*/,
     int const *    /*ithermal*/, double const * /*TEMP1*/, double const * /*DTIME*/,
     double const * /*time*/,   double const * /*ttime*/,  int const *    icmd,
@@ -32,16 +30,14 @@ constexpr char const *kExternalSignature = R"(extern "C" void NCG_UMAT(
     [[maybe_unused]] double const * STATEV0,
     [[maybe_unused]] double *       STATEV1,
     double *       STRESS,
-    double *       DDSDDE,      int const *    /*iorien*/, double const * /*pgauss*/,
-    double const * /*orab*/,   double *       /*PNEWDT*/, int const *    /*ipkon*/,
+    double *       DDSDDE,      int const *    IORIEN,    double const * /*pgauss*/,
+    double const * /*orab*/,   double *       PNEWDT,    int const *    /*ipkon*/,
     int            /*size*/))";
 
-// Uppercase, alphanumeric-only: the library-name form CalculiX parses out of the
-// (uppercased) `@<LIB>_NCG_UMAT` material name. Underscores are dropped so the
-// first `_` in the deck name reliably splits LIB from the fixed FUNC `NCG_UMAT`.
-// NOTE: this map is lossy (Mat_1, MAT1, mat1 all → MAT1); when generating many
-// materials, callers must ensure model names don't collide under it — the .so
-// filename is the only namespace (every plugin exports the same NCG_UMAT).
+// The library name ccx parses out of `@<LIB>_NCG_UMAT`: uppercase, alphanumeric
+// only. Underscores are dropped so the first `_` splits LIB from FUNC.
+// LOSSY — Mat_1, MAT1 and mat1 all map to MAT1, and the .so filename is the only
+// namespace (every plugin exports NCG_UMAT), so callers must avoid collisions.
 auto library_name(std::string const &model) -> std::string {
   std::string out;
   for (char c : model)
@@ -68,29 +64,71 @@ auto CalculiXExternalTarget::emit(ConstitutiveModel const &model) const
         "' has no alphanumeric characters in its name, so it maps to an empty "
         "library name (ccx would reject the deck). Rename the model.");
   }
+  // external.c copies the name into fixed 80-byte buffers without a length
+  // check: "@" + LIB + "_NCG_UMAT" must fit the 80-char material name, and
+  // "lib" + LIB + ".so" must fit b[80]. Longer overruns ccx's stack.
+  if (lib.size() > 70) {
+    throw std::runtime_error(
+        "CalculiXExternalTarget: recipe '" + model.name() + "' maps to the "
+        "library name '" + lib + "' (" + std::to_string(lib.size()) +
+        " characters); ccx copies it into fixed 80-byte buffers unchecked, so "
+        "at most 70 are safe. Shorten the model name.");
+  }
+  // external.c strips an `@ABAQUS_` / `@ABAQUSNL_` prefix BEFORE splitting
+  // LIB_FUNC, so these two library names would be parsed as the Abaqus
+  // interface with LIB="NCG".
+  if (lib == "ABAQUS" || lib == "ABAQUSNL") {
+    throw std::runtime_error(
+        "CalculiXExternalTarget: recipe '" + model.name() + "' maps to the "
+        "library name '" + lib + "', which ccx reads as an interface prefix "
+        "(`@" + lib + "_...`), not a library. Rename the model.");
+  }
+  // The emitted evaluator keeps its own names under an `ncg_` prefix; a recipe
+  // identifier there would redeclare them and not compile.
+  auto const reject_reserved = [&](std::string const &id) {
+    if (id.rfind("ncg_", 0) == 0)
+      throw std::runtime_error(
+          "CalculiXExternalTarget: recipe '" + model.name() + "' uses the "
+          "identifier '" + id + "', but the `ncg_` prefix is reserved for the "
+          "emitted CalculiX boundary. Rename it.");
+  };
+  for (auto const &p : scope.params) {
+    reject_reserved(p);
+    // The tensor adaptors are declared as `<name>_ad`.
+    for (auto const *t : {&scope.strain, &scope.stress, &scope.tangent})
+      if (p == t->name + "_ad")
+        throw std::runtime_error(
+            "CalculiXExternalTarget: recipe '" + model.name() +
+            "' has a parameter '" + p + "' that collides with the emitted "
+            "adaptor for tensor '" + t->name + "'. Rename it.");
+  }
+  reject_reserved(scope.strain.name);
+  reject_reserved(scope.stress.name);
+  reject_reserved(scope.tangent.name);
 
   std::ostringstream os;
   os << "// Auto-generated by numsim-codegen. Do not edit.\n";
   os << "//\n";
-  os << "// CalculiX EXTERNAL behaviour (loaded at runtime via dlopen — no ccx\n";
-  os << "// recompile). Build it as a shared library:\n";
+  os << "// CalculiX external behaviour, dlopen'd at runtime. Build as:\n";
   os << "//   g++ -std=c++23 -O2 -fPIC -shared this.cpp -I<tmech/include> -o lib"
      << lib << ".so\n";
   os << "// Deck:  *MATERIAL, NAME=@" << lib << "_NCG_UMAT\n";
   os << "//        *USER MATERIAL, CONSTANTS=" << scope.params.size() << "\n";
-  os << "// (ccx uppercases the name -> dlopen lib" << lib
-     << ".so, dlsym NCG_UMAT.) The CONSTANTS count MUST equal the parameter\n";
-  os << "// count (" << scope.params.size()
-     << "); MPROPS is read positionally with no length check.\n";
+  os << "// CONSTANTS must equal the parameter count (" << scope.params.size()
+     << "): MPROPS is read positionally; a mismatch terminates the run.\n";
   os << "//\n";
-  os << "// Lifecycle: (1) a load-time registry is unnecessary for a single-model\n";
-  os << "// library and is where the numsim-materials material would be registered\n";
-  os << "// for the stateful path; (2) a stateless evaluator is cached per thread;\n";
-  os << "// (3) every call reads the constants + strain, evaluates, packs stress +\n";
-  os << "// tangent. Constants are read FRESH each call (CalculiX interpolates the\n";
-  os << "// *USER MATERIAL constants by temperature, so they can vary per call).\n\n";
+  os << "// Each call reads constants + strain, evaluates, packs stress +\n";
+  os << "// tangent. Constants are read FRESH per call: ccx interpolates them by\n";
+  os << "// temperature, so they can vary.\n\n";
   os << "#include <tmech/tmech.h>\n";
   os << "#include <cmath>\n";
+  os << "#include <cstdio>\n";
+  os << "#include <cstdlib>\n\n";
+  // ccx dlsym()s the entry, so it must be exported even under
+  // -fvisibility=hidden (otherwise: "unable to load function").
+  os << "#if defined(_WIN32)\n#define NCG_EXPORT __declspec(dllexport)\n"
+        "#else\n#define NCG_EXPORT __attribute__((visibility(\"default\")))\n"
+        "#endif\n";
   if (needs_la) {
     for (auto const &inc : m_la.includes()) os << "#include " << inc << "\n";
   }
@@ -98,29 +136,27 @@ auto CalculiXExternalTarget::emit(ConstitutiveModel const &model) const
   os << body;
   os << "\n";
 
-  // ── (2) a per-thread STATELESS evaluator: no cached constants ──────────────
+  // A per-thread stateless evaluator: no cached constants.
   os << "namespace {\n\n";
-  os << "// Stateless evaluator, cached once per thread (ccx runs the element\n";
-  os << "// loop multi-threaded). It holds NO material constants — those are read\n";
-  os << "// from MPROPS on every call, since CalculiX may vary them per call\n";
-  os << "// (temperature interpolation) and one library may serve several\n";
-  os << "// *MATERIAL blocks. For the future stateful path this is where the\n";
-  os << "// numsim-materials material (built once per thread) will live, with\n";
-  os << "// per-integration-point history flowing through STATEV each call.\n";
+  os << "// Stateless, cached per thread (ccx threads the element loop). Holds no\n";
+  os << "// constants: they are read from MPROPS each call, since ccx may vary them\n";
+  os << "// and one library may serve several *MATERIAL blocks. Internal names carry\n";
+  os << "// an `ncg_` prefix so they cannot collide with recipe identifiers.\n";
+  os << "constexpr long long ncg_constants = " << scope.params.size() << ";\n\n";
   os << "struct ncg_material {\n";
-  os << "  void evaluate([[maybe_unused]] double const *mprops,\n";
-  os << "                double const *strain_in,\n";
-  os << "                double *stress_out, double *tangent_stiff, int icmd) const {\n";
+  os << "  void evaluate([[maybe_unused]] double const *ncg_mprops,\n";
+  os << "                double const *ncg_strain_in,\n";
+  os << "                double *ncg_stress_out, double *ncg_stiff, int ncg_icmd) const {\n";
   for (std::size_t k = 0; k < scope.params.size(); ++k) {
-    os << "    double const " << scope.params[k] << " = mprops[" << k << "];\n";
+    os << "    double const " << scope.params[k] << " = ncg_mprops[" << k << "];\n";
   }
   os << "    tmech::adaptor<double const, 3, 2, tmech::abq_std<3, false>> "
-     << scope.strain.name << "_ad(strain_in);\n";
+     << scope.strain.name << "_ad(ncg_strain_in);\n";
   os << "    tmech::adaptor<double, 3, 2, tmech::abq_std<3, false>> "
-     << scope.stress.name << "_ad(stress_out);\n";
-  os << "    double " << scope.tangent.name << "_D6[36];\n";
+     << scope.stress.name << "_ad(ncg_stress_out);\n";
+  os << "    double ncg_D6[36];\n";
   os << "    tmech::adaptor<double, 3, 4, tmech::abq_std<3, false>> "
-     << scope.tangent.name << "_ad(" << scope.tangent.name << "_D6);\n";
+     << scope.tangent.name << "_ad(ncg_D6);\n";
   os << "\n    " << model.name() << "_compute(\n";
   bool first = true;
   for (auto const &a : canonical_arguments(RecipeView{model})) {
@@ -147,8 +183,7 @@ auto CalculiXExternalTarget::emit(ConstitutiveModel const &model) const
     }
   }
   os << ");\n";
-  detail::emit_stiff21_packing(os, scope.tangent.name + "_D6", "tangent_stiff",
-                               "icmd", "    ");
+  detail::emit_stiff21_packing(os, "ncg_D6", "ncg_stiff", "ncg_icmd", "    ");
   os << "  }\n";
   os << "};\n\n";
 
@@ -156,15 +191,57 @@ auto CalculiXExternalTarget::emit(ConstitutiveModel const &model) const
   os << "  thread_local ncg_material const evaluator;\n";
   os << "  return evaluator;\n";
   os << "}\n\n";
+
+  // Boundary helpers. No numsim-materials dependency: ccx's own convention for
+  // an unrecoverable error is a message and exit(-1) (external.c does the same).
+  os << "void ncg_zero(double *stress, double *stiff) noexcept {\n";
+  os << "  if (stress) for (int i = 0; i < 6; ++i) stress[i] = 0.0;\n";
+  os << "  if (stiff) for (int i = 0; i < 21; ++i) stiff[i] = 0.0;\n";
+  os << "}\n\n";
+  os << "[[noreturn]] void ncg_fatal(double *stress, double *stiff,\n";
+  os << "                            char const *msg) noexcept {\n";
+  os << "  ncg_zero(stress, stiff);\n";
+  os << "  std::fprintf(stderr,\n";
+  os << "               \"numsim CalculiX material '" << model.name()
+     << "': %s -- terminating the analysis.\\n\", msg);\n";
+  os << "  std::exit(-1);\n";
+  os << "}\n\n";
   os << "} // namespace\n\n";
 
-  // ── (3) the exported CalculiX external entry point ────────────────────────
-  // STATEV0/STATEV1 carry [[maybe_unused]] in kExternalSignature — the
-  // stateless path never reads them, but they stay NAMED for the future
-  // history round-trip.
+  // The exported entry point. The guards REFUSE what this stateless plugin
+  // cannot honour; ielas is not among them: a stateless recipe is a pure
+  // strain->stress map, so an elastic iteration changes nothing.
+  os << "// STATEV0/STATEV1 are the FULL xstate(nstate_, mi(1), #elements) arrays, not a\n";
+  os << "// per-point slice; this stateless entry never touches them.\n";
   os << kExternalSignature << " {\n";
-  os << "  thread_state().evaluate(MPROPS, STRAN1, STRESS, DDSDDE, *icmd);\n";
-  os << "}\n";
+  os << "  // *ORIENTATION: the native hook does not rotate into the material frame\n";
+  os << "  // (umat_user.f) -- that is the material's job, and it is not done here.\n";
+  os << "  if (*IORIEN != 0)\n";
+  os << "    ncg_fatal(STRESS, DDSDDE,\n";
+  os << "              \"*ORIENTATION (iorien != 0) is not supported by this external \"\n";
+  os << "              \"behaviour\");\n";
+  os << "  // *INITIAL CONDITIONS, TYPE=STRESS: ignoring beta would be silently wrong.\n";
+  os << "  for (int i = 0; BETA && i < 6; ++i)\n";
+  os << "    if (BETA[i] != 0.0)\n";
+  os << "      ncg_fatal(STRESS, DDSDDE,\n";
+  os << "                \"a nonzero initial stress (*INITIAL CONDITIONS, TYPE=STRESS) \"\n";
+  os << "                \"is not supported by this external behaviour\");\n";
+  os << "  // MPROPS is read positionally and ccx does not check the count.\n";
+  os << "  if (-static_cast<long long>(*KODE) - 100 != ncg_constants)\n";
+  os << "    ncg_fatal(STRESS, DDSDDE,\n";
+  os << "              \"the *USER MATERIAL constant count does not match the \"\n";
+  os << "              \"recipe's " << scope.params.size() << " parameter(s)\");\n";
+  os << "  // No exception may cross into C/Fortran: ask ccx for a smaller increment.\n";
+  os << "  try {\n";
+  os << "    thread_state().evaluate(MPROPS, STRAN1, STRESS, DDSDDE, *icmd);\n";
+  os << "  } catch (...) {\n";
+  os << "    ncg_zero(STRESS, DDSDDE);\n";
+  os << "    std::fprintf(stderr,\n";
+  os << "                 \"numsim CalculiX material '" << model.name()
+     << "': evaluation failed -- requesting a smaller increment.\\n\");\n";
+  os << "    if (PNEWDT) *PNEWDT = 0.25;\n";
+  os << "  }\n";
+  os << "}\n\n";
 
   return {EmittedFile{model.name() + "_ext.cpp", os.str(), "",
                       EmittedFile::Kind::Source}};
