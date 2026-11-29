@@ -328,6 +328,10 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
   os << "#include \"" << model.name() << ".h\"\n";
   os << "#include <tmech/tmech.h>\n";
   os << "#include <cmath>\n";
+  // issue #85: a failed local-Newton solve poisons its state with a quiet NaN
+  // (<limits>) or throws (<stdexcept>). Cheap standard headers — always emitted.
+  os << "#include <limits>\n";
+  os << "#include <stdexcept>\n";
   if (needs_spectral) {
     os << "#include <numsim_codegen/runtime/spectral.h>\n";
   }
@@ -344,6 +348,21 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
     os << "#include \"libmesh/restore_warnings.h\"\n";
   }
   os << "\n";
+
+  // issue #10: the tmech::adaptor boundary assumes RankTwoTensor /
+  // RankFourTensor store contiguous row-major Real with no members beyond
+  // the data — an assumption about MOOSE internals that could silently
+  // break on a MOOSE upgrade. Emit it as a static_assert into the .C so a
+  // layout change becomes a compile error in the consumer's build, not a
+  // silent miscompute at the quadrature points.
+  os << "// Layout preconditions for the tmech::adaptor boundary — see\n";
+  os << "// numsim-codegen issue #10.\n";
+  os << "static_assert(sizeof(RankTwoTensor) == 9 * sizeof(Real),\n";
+  os << "              \"numsim-codegen assumes RankTwoTensor is contiguous "
+        "3x3 Real storage\");\n";
+  os << "static_assert(sizeof(RankFourTensor) == 81 * sizeof(Real),\n";
+  os << "              \"numsim-codegen assumes RankFourTensor is contiguous "
+        "3x3x3x3 Real storage\");\n\n";
 
   // Embed the Layer 2 compute function as an anonymous-namespace inline
   // function at file scope. Keeps the implementation self-contained in
@@ -448,11 +467,38 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
 // message, two transports, no drift (#137). Returns the first rejection
 // reason, or nullopt when the shape is in scope. Deeper emit-time validation
 // (tensor-rank storage mapping, non-finite parameter defaults, non-constant
-// state initials) is NOT checked here — can_emit success does not guarantee
-// emit success. This is the ONE place a new up-front guard is added: emit()
-// and can_emit() both call it, and it must RETURN (never throw) its reason.
+// state initials) throws from the emitters; can_emit sees it through the
+// base-class dry run. A new up-front guard goes here: it must RETURN (never
+// throw) its reason.
 auto scope_rejection(ConstitutiveModel const &model)
     -> std::optional<std::string> {
+  // issue #7: MOOSE's RankTwoTensor/RankFourTensor are ALWAYS 3D
+  // (LIBMESH_DIM = 3). A dim != 3 recipe would emit tmech::adaptor reads
+  // with dim-2 strides over 3x3 storage — a silent miscompute, not a
+  // compile error. Reject loudly; plane-strain/axisymmetric models must
+  // be authored as dim-3 recipes (embed the 2D state in a 3x3 tensor),
+  // matching how MOOSE's own tensor-mechanics materials treat 2D.
+  auto const non_3d = [](std::size_t dim, std::string const &what,
+                         std::string const &name) -> std::optional<std::string> {
+    if (dim == 3) return std::nullopt;
+    return "MooseMaterialTarget: " + what + " '" + name + "' has dim " +
+           std::to_string(dim) +
+           ", but MOOSE RankTwoTensor/RankFourTensor storage is always 3D "
+           "(LIBMESH_DIM = 3); emitting would silently miscompute at the "
+           "adaptor boundary. Author the recipe with dim = 3 (embed "
+           "plane-strain/axisymmetric states in a 3x3 tensor).";
+  };
+  for (auto const &i : model.inputs()) {
+    if (i.kind == SymbolDecl::Kind::Tensor) {
+      if (auto r = non_3d(i.dim, "tensor input", i.name)) return r;
+    }
+  }
+  for (auto const &o : model.outputs()) {
+    if (o.kind == OutputDecl::Kind::Tensor) {
+      if (auto r = non_3d(o.dim, "tensor output", o.name)) return r;
+    }
+  }
+
   // Stateful symbols would need old/new MaterialProperty pair handling
   // that the MOOSE backend doesn't implement yet. Fail loudly rather
   // than silently emit a regular read.
@@ -496,6 +542,20 @@ auto scope_rejection(ConstitutiveModel const &model)
            "its state variables internally. (The residual/Jacobian-output mode "
            "is for external drivers — use StandaloneCxxTarget for that.)";
   }
+  // issue #85: OnFailure::Throw emits `throw std::runtime_error`, which MOOSE
+  // does not treat as a recoverable cutback (only MooseException is caught by
+  // the framework) — it would abort the whole run from inside the QP loop.
+  // Refuse it here rather than emit a material that kills the simulation on the
+  // first non-converged quadrature point; the NaN policy is the MOOSE-safe one.
+  if (model.local_newton_enabled() &&
+      model.newton_options().on_failure == NewtonOptions::OnFailure::Throw) {
+    return "MooseMaterialTarget: recipe '" + model.name() +
+           "' uses NewtonOptions::OnFailure::Throw, which emits "
+           "std::runtime_error — MOOSE does not recover from it (it is not a "
+           "MooseException) and would abort the run from inside the QP loop. "
+           "Use the default OnFailure::NaN (the host detects the non-finite "
+           "state and cuts back), or StandaloneCxxTarget for throw semantics.";
+  }
   // Phase 5 (issue #37): all consistent tangents map to the single framework
   // `_Jacobian_mult` property — more than one would emit a duplicate member /
   // property. MOOSE has exactly one consistent-tangent slot. (Tangents live in
@@ -532,10 +592,12 @@ auto scope_rejection(ConstitutiveModel const &model)
 
 auto MooseMaterialTarget::can_emit(ConstitutiveModel const &model) const
     -> std::expected<void, std::string> {
+  // Cheap shape rejection first; the dry run in the base decides the rest
+  // (emit-time validation: rank storage, non-finite defaults, app_name, ...).
   if (auto reason = scope_rejection(model)) {
     return std::unexpected(std::move(*reason));
   }
-  return {};
+  return Target::can_emit(model);
 }
 
 auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const

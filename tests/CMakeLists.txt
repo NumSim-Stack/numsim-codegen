@@ -38,6 +38,7 @@ add_executable(numsim_codegen_tests
     NumSimMaterialTargetTest.cpp
     TargetFactoryTest.cpp
     CanEmitTest.cpp
+    CalculiXTargetTest.cpp
 )
 
 target_link_libraries(numsim_codegen_tests
@@ -451,6 +452,68 @@ else()
                    "NUMSIM_CODEGEN_FETCH_MATERIALS=OFF")
 endif()
 
+# ─── CalculiX external-behaviour end-to-end gate ─────────────────────────────
+#
+# Emit full isotropic linear elasticity as (a) a StandaloneCxx header (for the
+# FD tangent + stress oracle) and (b) a CalculiXExternal `NCG_UMAT` .cpp, then
+# compile a driver that calls the emitted `NCG_UMAT` exactly as `ccx` would
+# (via its external/dlopen ABI) and checks stre(6)/stiff(21) against an
+# INDEPENDENT isotropic oracle. Proves the abq_std Voigt boundary + column-major
+# stiff packing with zero external deps — the correctness lock behind the real
+# `ccx` run (examples/calculix/).
+add_executable(generate_calculix_check
+    generated/generate_calculix_check.cpp)
+target_link_libraries(generate_calculix_check
+    PRIVATE numsim::codegen numsim_codegen_warnings)
+
+set(GENERATED_ELASTIC_HEADER
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/LinearElastic.h)
+set(GENERATED_ELASTIC_EXT
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/LinearElastic_ext.cpp)
+set(GENERATED_ELASTIC_THROW_EXT
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/LinearElasticThrow_ext.cpp)
+set(GENERATED_SHADOW_EXT
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/ShadowNames_ext.cpp)
+add_custom_command(
+    OUTPUT ${GENERATED_ELASTIC_HEADER} ${GENERATED_ELASTIC_EXT}
+           ${GENERATED_ELASTIC_THROW_EXT} ${GENERATED_SHADOW_EXT}
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+            ${CMAKE_CURRENT_BINARY_DIR}/generated
+    COMMAND $<TARGET_FILE:generate_calculix_check>
+            ${GENERATED_ELASTIC_HEADER} ${GENERATED_ELASTIC_EXT}
+            ${GENERATED_ELASTIC_THROW_EXT} ${GENERATED_SHADOW_EXT}
+    DEPENDS generate_calculix_check
+    COMMENT "Generating CalculiX external material + standalone header"
+    VERBATIM)
+
+add_executable(calculix_check_driver
+    generated/calculix_check_driver.cpp
+    ${GENERATED_ELASTIC_HEADER}
+    ${GENERATED_ELASTIC_EXT})
+target_include_directories(calculix_check_driver
+    PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated
+            ${CMAKE_CURRENT_SOURCE_DIR}/support)
+target_link_libraries(calculix_check_driver
+    PRIVATE numsim::codegen numsim_codegen_warnings_light
+            GTest::gtest GTest::gtest_main)
+gtest_discover_tests(calculix_check_driver)
+
+# The extern "C" entry must not let an exception reach ccx: a plugin whose
+# recipe call throws has to answer with zeroed outputs and PNEWDT = 0.25.
+add_executable(calculix_throw_driver
+    generated/calculix_throw_driver.cpp
+    ${GENERATED_ELASTIC_THROW_EXT})
+target_link_libraries(calculix_throw_driver
+    PRIVATE numsim::codegen numsim_codegen_warnings_light
+            GTest::gtest GTest::gtest_main)
+gtest_discover_tests(calculix_throw_driver)
+
+# Compile-only: recipe parameters named like the plugin's own locals must not
+# collide with them.
+add_library(calculix_shadow_names OBJECT ${GENERATED_SHADOW_EXT})
+target_link_libraries(calculix_shadow_names
+    PRIVATE numsim::codegen numsim_codegen_warnings_light)
+
 # ─── Header-purity guard ───────────────────────────────────────────────────
 #
 # Public headers under include/ must never #include heavy template libraries
@@ -471,6 +534,14 @@ add_test(
 # so even a future non-fatal `message(WARNING ...)` still trips ctest.
 set_tests_properties(HeaderPurity PROPERTIES
     FAIL_REGULAR_EXPRESSION "HeaderPurity violation")
+
+# ─── Harness self-tests (no ccx needed) ──────────────────────────────────────
+find_program(NUMSIM_PYTHON3 python3)
+if(NUMSIM_PYTHON3)
+  add_test(NAME calculix_harness_selftest
+           COMMAND ${NUMSIM_PYTHON3} -I
+                   ${CMAKE_CURRENT_SOURCE_DIR}/calculix/test_harness_selftest.py)
+endif()
 
 # Sibling-drift warning logic (issue #140), exercised against real git
 # checkouts: clean / drifted / dirty / untracked-only / worktree / non-git /
