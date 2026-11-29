@@ -228,13 +228,13 @@ TEST(AlgorithmicTangent, MooseRejectsOutputNamedJacobianMultWithTangent) {
   m.add_output("stress", 2 * mu * eps, roles::Stress);
   m.add_output("Jacobian_mult", 2 * mu * eps); // collides with the member
   m.add_algorithmic_tangent("dstress_deps", "stress", "eps");
-  EXPECT_THROW((void)MooseMaterialTarget{}.emit(m), std::runtime_error);
+  EXPECT_THROW([[maybe_unused]] auto const discarded = MooseMaterialTarget{}.emit(m), std::runtime_error);
   // Without a tangent the same output name is fine (no _Jacobian_mult member).
   ConstitutiveModel ok("NoTan");
   auto mu2 = ok.add_parameter("mu", 0.5);
   auto eps2 = ok.add_tensor_input("eps", 3, 2, roles::Strain);
   ok.add_output("Jacobian_mult", 2 * mu2 * eps2);
-  EXPECT_NO_THROW((void)MooseMaterialTarget{}.emit(ok));
+  EXPECT_NO_THROW([[maybe_unused]] auto const discarded = MooseMaterialTarget{}.emit(ok));
 }
 
 // MOOSE has a single consistent-tangent slot; more than one tangent is rejected.
@@ -246,7 +246,7 @@ TEST(AlgorithmicTangent, MooseRejectsMultipleTangents) {
   m.add_output("stress", 2 * mu * eps, roles::Stress);
   m.add_algorithmic_tangent("t1", "stress", "eps");
   m.add_algorithmic_tangent("t2", "stress", "eps");
-  EXPECT_THROW((void)MooseMaterialTarget{}.emit(m), std::runtime_error);
+  EXPECT_THROW([[maybe_unused]] auto const discarded = MooseMaterialTarget{}.emit(m), std::runtime_error);
 }
 
 // The RHS expression assigned to `<lhs> = ` in the emitted source, trimmed.
@@ -294,7 +294,7 @@ TEST(AlgorithmicTangent, TangentValueIsScaledRank4IdentityDistinctFromStress) {
 TEST(AlgorithmicTangent, ExplicitTangentEmitsWithoutStub) {
   // σ = 2μ ε is strain-only ⇒ dσ/dε is computed via cas::diff(tensor,tensor).
   // No ∂σ/∂x term is needed, so emit must NOT hit the numsim-cas#275 seam.
-  EXPECT_NO_THROW((void)build_elastic_with_tangent().emit_compute_function());
+  EXPECT_NO_THROW([[maybe_unused]] auto const discarded = build_elastic_with_tangent().emit_compute_function());
 }
 
 TEST(AlgorithmicTangent, RegistersAfterValidationOnlyForElasticRecipe) {
@@ -333,7 +333,7 @@ TEST(AlgorithmicTangent, UnknownStressOutputThrowsAtEmit) {
   auto eps = m.add_tensor_input("eps", 3, 2);
   m.add_output("stress", eps);
   m.add_algorithmic_tangent("t", "does_not_exist", "eps");
-  EXPECT_THROW((void)m.emit_compute_function(), std::runtime_error);
+  EXPECT_THROW([[maybe_unused]] auto const discarded = m.emit_compute_function(), std::runtime_error);
 }
 
 TEST(AlgorithmicTangent, ScalarStressOutputRejectedAtEmit) {
@@ -343,7 +343,20 @@ TEST(AlgorithmicTangent, ScalarStressOutputRejectedAtEmit) {
   auto eps = m.add_tensor_input("eps", 3, 2);
   m.add_output("p", k); // scalar output — dσ/dε needs a tensor σ
   m.add_algorithmic_tangent("t", "p", "eps");
-  EXPECT_THROW((void)m.emit_compute_function(), std::runtime_error);
+  EXPECT_THROW([[maybe_unused]] auto const discarded = m.emit_compute_function(), std::runtime_error);
+}
+
+// Emit `m`, expecting a throw, and hand back the diagnostic. The #118 tests
+// below are about WHICH of three failure modes the pass reports, so asserting
+// only the exception TYPE would let any of them stand in for the others.
+auto emit_error_message(ConstitutiveModel &m) -> std::string {
+  try {
+    [[maybe_unused]] auto const discarded = m.emit_compute_function();
+  } catch (std::runtime_error const &e) {
+    return e.what();
+  }
+  ADD_FAILURE() << "expected emit_compute_function to throw";
+  return {};
 }
 
 TEST(AlgorithmicTangent, UnknownStrainInputThrowsAtEmit) {
@@ -352,7 +365,55 @@ TEST(AlgorithmicTangent, UnknownStrainInputThrowsAtEmit) {
   auto eps = m.add_tensor_input("eps", 3, 2);
   m.add_output("stress", eps);
   m.add_algorithmic_tangent("t", "stress", "not_an_input");
-  EXPECT_THROW((void)m.emit_compute_function(), std::runtime_error);
+  auto const msg = emit_error_message(m);
+  EXPECT_NE(msg.find("not a declared tensor input"), std::string::npos) << msg;
+  // A plain typo must NOT be reported as one of the sharper #118 diagnoses.
+  EXPECT_EQ(msg.find("STATE VARIABLE"), std::string::npos) << msg;
+  EXPECT_EQ(msg.find("SCALAR"), std::string::npos) << msg;
+}
+
+// #118: a tensor STATE VARIABLE is a registered tensor symbol (so it used to
+// resolve), but it is NOT a kinematic input — differentiating a consistent
+// tangent w.r.t. it is meaningless and must be rejected, not silently emitted.
+TEST(AlgorithmicTangent, StateVariableStrainInputRejectedAtEmit) {
+  using namespace numsim::cas;
+  ConstitutiveModel m("M");
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  auto h = m.add_tensor_state_variable(
+      "h", 3, 2, make_expression<tensor_zero>(std::size_t{3}, std::size_t{2}));
+  m.add_output("stress", eps, roles::Stress);
+  m.add_algorithmic_tangent("t", "stress", "h"); // "h" is a state var, not input
+  auto const msg = emit_error_message(m);
+  EXPECT_NE(msg.find("STATE VARIABLE"), std::string::npos) << msg;
+  EXPECT_NE(msg.find("'h'"), std::string::npos) << msg;
+}
+
+// The `_old` half of the same state-variable pair is registered in
+// `tensor_symbol_map()` too (add_tensor_state_variable emits both handles), so
+// it is the same #118 hole under a different name — cover it explicitly.
+TEST(AlgorithmicTangent, StateVariableOldStrainInputRejectedAtEmit) {
+  using namespace numsim::cas;
+  ConstitutiveModel m("M");
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  auto h = m.add_tensor_state_variable(
+      "h", 3, 2, make_expression<tensor_zero>(std::size_t{3}, std::size_t{2}));
+  m.add_output("stress", eps, roles::Stress);
+  m.add_algorithmic_tangent("t", "stress", "h_old");
+  auto const msg = emit_error_message(m);
+  EXPECT_NE(msg.find("STATE VARIABLE"), std::string::npos) << msg;
+}
+
+// The third failure mode: the name resolves, but to a SCALAR symbol. Reported
+// distinctly from "undeclared" so the author is not sent hunting for a typo.
+TEST(AlgorithmicTangent, ScalarWrtInputRejectedAtEmit) {
+  using namespace numsim::cas;
+  ConstitutiveModel m("M");
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_scalar_input("temperature");
+  m.add_output("stress", eps, roles::Stress);
+  m.add_algorithmic_tangent("t", "stress", "temperature");
+  auto const msg = emit_error_message(m);
+  EXPECT_NE(msg.find("SCALAR"), std::string::npos) << msg;
 }
 
 // Locks the current rank-4 identity emission (PR #80 review, math finding Q3).

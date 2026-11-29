@@ -15,6 +15,7 @@
 // `break` when the residual ∞-norm < tol, solve `J·Δx = R`, and update each
 // unknown `x_i -= Δx_i`.
 
+#include <format>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -115,8 +116,8 @@ public:
     // would read as ‖R‖∞ = 0 < tol and report a bogus convergence.
     os << "    if (!" << L("r") << ".allFinite()) {\n      break;\n    }\n";
     // Convergence on the residual ∞-norm (issue #85: record it).
-    os << "    if (" << L("r") << ".cwiseAbs().maxCoeff() < " << tol
-       << ") {\n      " << converged_flag << " = true;\n      break;\n    }\n";
+    os << "    if (" << L("r") << ".cwiseAbs().maxCoeff() < "
+       << std::format("{}", tol) << ") {\n      " << converged_flag << " = true;\n      break;\n    }\n";
     // issue #85: the loop runs one pass past max_iter to check the final
     // update's residual (above); cap the UPDATE itself at max_iter.
     os << "    if (" << iter_var << " == " << max_iter
@@ -189,8 +190,8 @@ public:
     // skips NaN entries (see the Eigen sibling).
     os << "    if (!" << L("r") << ".is_finite()) {\n      break;\n    }\n";
     // Convergence on the residual ∞-norm (issue #85: record it).
-    os << "    if (arma::norm(" << L("r") << ", \"inf\") < " << tol
-       << ") {\n      " << converged_flag << " = true;\n      break;\n    }\n";
+    os << "    if (arma::norm(" << L("r") << ", \"inf\") < "
+       << std::format("{}", tol) << ") {\n      " << converged_flag << " = true;\n      break;\n    }\n";
     // issue #85: cap the update at max_iter (see the Eigen sibling).
     os << "    if (" << iter_var << " == " << max_iter
        << ") {\n      break;\n    }\n";
