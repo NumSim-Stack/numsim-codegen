@@ -171,7 +171,6 @@ TEST(MooseTarget, SpectralSourceIncludesRuntimeHeader) {
             std::string::npos);
 }
 
-// A non-spectral material must NOT drag in the spectral header.
 // issue #143: app_name is embedded in the generated
 // `registerMooseObject("<app_name>", ...)` string literal. A quote or
 // backslash would break the literal (malformed generated C++) — reject at
@@ -207,6 +206,7 @@ TEST(MooseTarget, ValidAppNameStillEmits) {
   EXPECT_TRUE(found);
 }
 
+// A non-spectral material must NOT drag in the spectral header.
 TEST(MooseTarget, NonSpectralSourceOmitsRuntimeHeader) {
   MooseMaterialTarget target;
   auto files = target.emit(build_linear_elastic_shear());
