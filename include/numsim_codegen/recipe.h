@@ -1019,9 +1019,10 @@ public:
   //     so no single `return_coeff` makes both R and σ correct — use `‖dev σ‖`;
   //   * kinematic hardening / back-stress (evolving n): reduction assumes n_trial
   //     frozen at trial (P3 below rejects the second tensor input it would need).
-  // The one guard that IS enforced: `n` (hence the yield) may reference no
-  // registered tensor leaf other than the recovered strain (rejects back-stress
-  // and second-measure coupling).
+  // The guards that ARE enforced: `stress_symbol` is a bare rank-2 leaf of
+  // `trial_stress`'s dimension, and the yield references no registered tensor
+  // symbol (input or tensor state variable) besides it (rejects back-stress and
+  // second-measure coupling).
   //
   // The strain input (the tangent's `wrt_input`) is recovered as the unique
   // registered tensor input appearing in `trial_stress`.
@@ -1029,7 +1030,10 @@ public:
   // SCOPE (MVP): the plastic branch only — no elastic/plastic KKT switch
   // (deferred, gated on cas piecewise #241) and no εᵖ tensor history. Also note
   // `n = dev σ/‖dev σ‖` is singular (0/0 → NaN) at a purely volumetric trial
-  // state; the loading must have a non-zero deviatoric trial stress. This is the
+  // state; the loading must have a non-zero deviatoric trial stress. Because
+  // there is no elastic branch, a step whose trial state is INSIDE the yield
+  // surface (f(s_trial) < 0) solves to Δγ < 0 and returns a wrong stress with no
+  // diagnostic — drive this material only through plastic steps. This is the
   // exact shape of the `J2Return` golden; the front-end derives it.
   void add_j2_radial_return(
       ScalarStateVariableHandle const &plastic_multiplier,
@@ -1044,10 +1048,15 @@ public:
         plastic_multiplier, "add_j2_radial_return");
 
     // (2) Recover the placeholder leaf's name — it must be a single bare tensor
-    // leaf. collect_tensor on a leaf returns exactly its own name.
-    LeafCollector ph;
-    ph.collect_tensor(stress_symbol);
-    if (ph.tensor_names().size() != 1) {
+    // LEAF, checked structurally. (`collect_tensor` only gathers leaf NAMES, so
+    // `2*sigma` / `dev(sigma)` would pass a name-count test; cas then
+    // differentiates / substitutes w.r.t. a non-leaf and silently derives
+    // `n == 0`, i.e. a stress with no return correction.)
+    auto const *ph_leaf =
+        stress_symbol.is_valid()
+            ? dynamic_cast<cas::tensor const *>(stress_symbol.data().get())
+            : nullptr;
+    if (ph_leaf == nullptr) {
       throw std::runtime_error(std::format(
           "ConstitutiveModel '{}': add_j2_radial_return's `stress_symbol` "
           "must be a single bare tensor leaf (e.g. "
@@ -1055,19 +1064,33 @@ public:
           "write the yield function — not a compound expression.",
           m_name));
     }
-    std::string const sigma_name = *ph.tensor_names().begin();
+    std::string const sigma_name = ph_leaf->name();
+    // The placeholder is substituted by the trial stress, so it must be a rank-2
+    // tensor of the same dimension (else the derived flow direction mixes
+    // dimensions and the emitted material is ill-formed).
+    if (!trial_stress.is_valid() || ph_leaf->rank() != 2 ||
+        trial_stress.get().rank() != 2 ||
+        ph_leaf->dim() != trial_stress.get().dim()) {
+      throw std::runtime_error(std::format(
+          "ConstitutiveModel '{}': add_j2_radial_return's `stress_symbol` "
+          "'{}' (dim {}, rank {}) must be a rank-2 tensor of the same dimension "
+          "as `trial_stress` (dim {}, rank {}).",
+          m_name, sigma_name, ph_leaf->dim(), ph_leaf->rank(),
+          trial_stress.get().dim(), trial_stress.get().rank()));
+    }
 
-    // The placeholder must be a bare leaf, NOT a registered input: it is
+    // The placeholder must be a bare leaf, NOT a registered symbol: it is
     // substituted out of every emitted expression, so a registered leaf would
-    // survive only as an unused function parameter.
-    for (auto const &in : m_inputs_cache) {
-      if (in.name == sigma_name) {
+    // survive only as an unused function parameter. `m_tensor_symbols` (not just
+    // the inputs) so a tensor state variable's current/_old handle is caught too.
+    for (auto const &[nm, unused_handle] : m_tensor_symbols) {
+      if (nm == sigma_name) {
         throw std::runtime_error(std::format(
             "ConstitutiveModel '{}': add_j2_radial_return's `stress_symbol` "
-            "('{}') is a registered input. The stress placeholder must be a bare "
-            "cas leaf (never add_tensor_input'd) — it is substituted out of the "
-            "residual and stress, and a registered leaf would emit as an unused "
-            "parameter.",
+            "('{}') is a registered tensor symbol. The stress placeholder must be "
+            "a bare cas leaf (never add_tensor_input'd) — it is substituted out of "
+            "the residual and stress, and a registered leaf would emit as an "
+            "unused parameter.",
             m_name, sigma_name));
       }
     }
@@ -1091,20 +1114,21 @@ public:
           m_name, sigma_name));
     }
 
-    // (3b) The yield must reference NO registered tensor input — only the bare
+    // (3b) The yield must reference NO registered tensor symbol — only the bare
     // stress placeholder (plus scalars: Δγ, params). A registered tensor leaf in
-    // the yield means a back-stress / second tensor measure (kinematic hardening,
-    // a second strain), whose coupling the frozen-`n_trial` radial-return
-    // reduction does not capture and which the single-`wrt_input` tangent would
-    // silently omit. Reject it loudly rather than emit a wrong material. (The
-    // strain enters legitimately only through `trial_stress`, never the yield.)
+    // the yield (an input OR a tensor state variable's current/_old handle) means
+    // a back-stress / second tensor measure (kinematic hardening, a second
+    // strain), whose coupling the frozen-`n_trial` radial-return reduction does
+    // not capture and which the single-`wrt_input` tangent would silently omit.
+    // Reject it loudly rather than emit a wrong material. (The strain enters
+    // legitimately only through `trial_stress`, never the yield.)
     for (auto const &leaf : fy.tensor_names()) {
       if (leaf == sigma_name) continue;
-      for (auto const &in : m_inputs_cache) {
-        if (in.name == leaf) {
+      for (auto const &[nm, unused_handle] : m_tensor_symbols) {
+        if (nm == leaf) {
           throw std::runtime_error(std::format(
               "ConstitutiveModel '{}': the yield passed to add_j2_radial_return "
-              "references registered tensor input '{}' besides the stress "
+              "references registered tensor symbol '{}' besides the stress "
               "placeholder '{}'. J2 radial return supports only an isotropic "
               "yield f(σ, Δγ) — a back-stress or second tensor measure (kinematic "
               "hardening, a second strain) is not reducible this way and its "

@@ -9,6 +9,8 @@
 
 #include <gtest/gtest.h>
 
+#include <string_view>
+
 namespace numsim::codegen {
 
 TEST(Recipe, ScalarRecipeProducesValidFunctionSignature) {
@@ -340,6 +342,21 @@ struct J2Fixture {
 };
 } // namespace
 
+namespace {
+// Run `call`, expecting a std::runtime_error whose message contains `needle`, so
+// each guard test pins ITS guard rather than any incidental throw.
+template <class F>
+void expect_runtime_error_containing(F &&call, std::string_view needle) {
+  try {
+    call();
+    ADD_FAILURE() << "expected std::runtime_error containing: " << needle;
+  } catch (std::runtime_error const &e) {
+    EXPECT_NE(std::string_view{e.what()}.find(needle), std::string_view::npos)
+        << e.what();
+  }
+}
+} // namespace
+
 TEST(Recipe, J2RadialReturnDerivesResidualStressAndTangent) {
   using namespace numsim::cas;
   J2Fixture f;
@@ -364,10 +381,17 @@ TEST(Recipe, J2RadialReturnRejectsRegisteredPlaceholder) {
 TEST(Recipe, J2RadialReturnRejectsStressIndependentYield) {
   using namespace numsim::cas;
   J2Fixture f;
-  auto yield = norm(dev(f.eps)) - f.sy; // depends on ε, not the placeholder σ
-  EXPECT_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield, 2.0 * f.G,
-                                        "stress", "dstress"),
-               std::runtime_error);
+  // Depends on an UNREGISTERED leaf, not on the placeholder σ — so the only
+  // guard that can fire is the stress-dependence one (a registered ε here would
+  // trip the back-stress guard first and make this test vacuous).
+  auto other = make_expression<tensor>("other", 3, 2);
+  auto yield = norm(dev(other)) - f.sy;
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield, 2.0 * f.G,
+                                 "stress", "dstress");
+      },
+      "does not depend on the stress placeholder");
 }
 
 // P3: a back-stress / second tensor input in the yield is not J2-reducible and
@@ -395,6 +419,101 @@ TEST(Recipe, J2RadialReturnRollsBackOnBadTangentName) {
       << "residual equation must be rolled back";
   EXPECT_NO_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield,
                                            2.0 * f.G, "stress", "dstress"));
+}
+
+// The placeholder must be a bare LEAF, not merely a tensor expression with one
+// leaf name: with `dev(sigma)` cas differentiates w.r.t. a non-leaf and the
+// derived flow direction silently collapses to zero (stress == s_trial).
+TEST(Recipe, J2RadialReturnRejectsCompoundPlaceholder) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto compound = dev(f.sig);
+  auto yield = norm(compound) - f.sy;
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, f.s_trial, compound, yield, 2.0 * f.G,
+                                 "stress", "dstress");
+      },
+      "bare tensor leaf");
+  EXPECT_EQ(f.m.outputs().size(), 0u);
+  EXPECT_EQ(f.m.residual_equations().size(), 0u);
+}
+
+TEST(Recipe, J2RadialReturnRejectsPlaceholderDimensionMismatch) {
+  using namespace numsim::cas;
+  J2Fixture f; // trial stress is dim 3
+  auto sig2 = make_expression<tensor>("sigma", 2, 2);
+  auto yield = norm(dev(sig2)) - f.sy;
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, f.s_trial, sig2, yield, 2.0 * f.G,
+                                 "stress", "dstress");
+      },
+      "same dimension");
+  EXPECT_EQ(f.m.outputs().size(), 0u);
+}
+
+// A back-stress held as a TENSOR STATE VARIABLE is a registered tensor symbol
+// but not an input; the guard must catch it as well (kinematic hardening).
+TEST(Recipe, J2RadialReturnRejectsBackStressStateVariableInYield) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto beta = f.m.add_tensor_state_variable(
+      "beta", 3, 2, make_expression<tensor_zero>(std::size_t{3}, std::size_t{2}));
+  auto yield = norm(dev(f.sig) - beta.previous) - f.sy;
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield, 2.0 * f.G,
+                                 "stress", "dstress");
+      },
+      "registered tensor symbol 'beta_old'");
+  EXPECT_EQ(f.m.outputs().size(), 0u);
+  EXPECT_EQ(f.m.residual_equations().size(), 0u);
+}
+
+TEST(Recipe, J2RadialReturnRejectsTrialStressWithoutStrainInput) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto yield = norm(dev(f.sig)) - f.sy;
+  auto no_strain = make_expression<tensor_zero>(std::size_t{3}, std::size_t{2});
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, no_strain, f.sig, yield, 2.0 * f.G,
+                                 "stress", "dstress");
+      },
+      "references no registered tensor input");
+}
+
+// The tangent differentiates w.r.t. ONE strain: a trial stress built from two
+// registered tensor inputs is ambiguous and must be rejected.
+TEST(Recipe, J2RadialReturnRejectsTrialStressWithTwoStrainInputs) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto eps2 = f.m.add_tensor_input("strain2", 3, 2, roles::Strain);
+  auto yield = norm(dev(f.sig)) - f.sy;
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, 2.0 * f.G * dev(f.eps + eps2), f.sig,
+                                 yield, 2.0 * f.G, "stress", "dstress");
+      },
+      "unique strain input");
+}
+
+// Outer rollback path: the stress output name is already taken, so
+// add_output throws AFTER the residual equation was committed.
+TEST(Recipe, J2RadialReturnRollsBackResidualOnStressNameClash) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  f.m.add_output("stress", f.eps);
+  auto yield = norm(dev(f.sig)) - f.sy;
+  EXPECT_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield,
+                                        2.0 * f.G, "stress", "dstress"),
+               std::runtime_error);
+  EXPECT_EQ(f.m.outputs().size(), 1u);
+  EXPECT_EQ(f.m.residual_equations().size(), 0u);
+  EXPECT_FALSE(f.m.algorithmic_tangent_enabled());
+  EXPECT_NO_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield,
+                                           2.0 * f.G, "stress2", "dstress"));
 }
 
 } // namespace numsim::codegen
