@@ -171,7 +171,6 @@ TEST(MooseTarget, SpectralSourceIncludesRuntimeHeader) {
             std::string::npos);
 }
 
-// A non-spectral material must NOT drag in the spectral header.
 // issue #7: RankTwoTensor is always 3D; a dim-2 recipe must be rejected
 // loudly instead of silently miscomputing through the adaptor boundary.
 TEST(MooseTarget, RejectsNonThreeDimensionalTensors) {
@@ -206,6 +205,7 @@ TEST(MooseTarget, SourceEmitsLayoutStaticAsserts) {
       << source;
 }
 
+// A non-spectral material must NOT drag in the spectral header.
 TEST(MooseTarget, NonSpectralSourceOmitsRuntimeHeader) {
   MooseMaterialTarget target;
   auto files = target.emit(build_linear_elastic_shear());
