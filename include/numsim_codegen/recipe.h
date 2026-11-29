@@ -301,6 +301,12 @@ struct NewtonOptions {
 };
 
 // Declaration of a computed output that the generated function emits.
+//
+// #142: the expr variant carries a third alternative — a tensor_to_scalar
+// expression (e.g. trace(ε), von-Mises √(1.5·dev:dev)). Such an output is
+// SCALAR-valued (Kind::Scalar, `double &<name>_out` in the signature); only
+// its expression domain differs, so every variant visitor must route it
+// through the t2s emitter/collector rather than the scalar one.
 struct OutputDecl {
   enum class Kind { Scalar, Tensor };
 
@@ -308,7 +314,8 @@ struct OutputDecl {
   Kind kind;
   std::variant<
       cas::expression_holder<cas::scalar_expression>,
-      cas::expression_holder<cas::tensor_expression>>
+      cas::expression_holder<cas::tensor_expression>,
+      cas::expression_holder<cas::tensor_to_scalar_expression>>
       expr;
   std::size_t dim = 0;
   std::size_t rank = 0;
@@ -648,6 +655,30 @@ public:
     assert_output_name_available(name); // PR #78 review #2
     OutputDecl decl{name, OutputDecl::Kind::Tensor, expr, expr.get().dim(),
                     expr.get().rank(), std::move(role)};
+    m_outputs.push_back(std::move(decl));
+  }
+
+  // #142: scalar-from-tensor output — a tensor_to_scalar expression such as
+  // trace(ε), a dissipation density, or a von-Mises measure. The output is
+  // SCALAR-valued (Kind::Scalar, `double &<name>_out` out-parameter); only
+  // the expression domain differs from the plain-scalar overload. A role
+  // carrying a non-scalar expected_rank (e.g. roles::Stress) is rejected
+  // here: this output can never satisfy it, and name-based find_output_by_role
+  // would silently mis-route a rank-2 consumer to a scalar.
+  void add_output(std::string name,
+                  cas::expression_holder<cas::tensor_to_scalar_expression> expr,
+                  Role role = roles::Other) {
+    validate_role_attributes(role);
+    if (role.expected_rank.has_value() && *role.expected_rank != 0) {
+      throw std::runtime_error(std::format(
+          "ConstitutiveModel '{}': output '{}' is a tensor_to_scalar "
+          "expression (scalar-valued) but role '{}' expects rank {}. Use a "
+          "rank-0 role (e.g. roles::Dissipation) or roles::Other.",
+          m_name, name, role.name, *role.expected_rank));
+    }
+    assert_output_name_available(name); // PR #78 review #2
+    OutputDecl decl{name, OutputDecl::Kind::Scalar, expr, 0, 0,
+                    std::move(role)};
     m_outputs.push_back(std::move(decl));
   }
 
@@ -1934,6 +1965,54 @@ inline auto render_compute_function(
     os << ">\n";
   }
   os << "inline void " << model.name() << "_compute(\n";
+
+  // issue #79: reject colliding parameter names on the POST-synthesis argument
+  // list — the single sound point to do so. The lowering passes synthesise
+  // outputs (`<sv>_residual` / `<sv>_jacobian`) and the renderer appends `_out`
+  // to every output / solved-state parameter, so the final identifier of a
+  // parameter is only knowable here, after passes have run. A user declaration
+  // that renders to the same identifier as another parameter (e.g. an input
+  // `x_out` vs the out-param for an output `x`; an input `<sv>_residual_out`
+  // vs the out-param for the synthesised `<sv>_residual`; a tangent `t` whose
+  // `t_out` aliases an input) would otherwise emit duplicate parameters —
+  // ill-formed C++ that only fails at the downstream compile. Checking the
+  // rendered identifiers (not guessed suffixes on the pristine recipe) is
+  // complete and free of false positives: it fires exactly when two parameters
+  // would share a name, whatever lowering path produced them.
+  {
+    auto arg_identifier = [](ArgSpec const &a) -> std::string {
+      switch (a.role) {
+      case ArgSpec::Role::TensorOutput:
+      case ArgSpec::Role::TensorTangentOutput:
+      case ArgSpec::Role::ScalarOutput:
+      case ArgSpec::Role::NewtonStateOut:
+        return a.name + "_out";
+      case ArgSpec::Role::TensorInput:
+      case ArgSpec::Role::ScalarParam:
+      case ArgSpec::Role::ScalarInput:
+      case ArgSpec::Role::StateOld:
+      case ArgSpec::Role::StateCurrentRead:
+      case ArgSpec::Role::TimeStep:
+        return a.name;
+      }
+      return a.name; // unreachable; all roles enumerated above
+    };
+    std::set<std::string> seen;
+    for (auto const &a : canonical_arguments(model)) {
+      auto id = arg_identifier(a);
+      if (!seen.insert(id).second) {
+        throw std::runtime_error(std::format(
+            "ConstitutiveModel '{}': generated compute function would emit two "
+            "parameters named '{}'. This happens when a user symbol/output "
+            "renders to the same identifier as another parameter — most often a "
+            "declared name colliding with a generated out-parameter (`<name>_out`) "
+            "or with a synthesised residual/Jacobian output (`<state>_residual` / "
+            "`<state>_jacobian`). Rename the offending symbol, output, or state "
+            "variable.",
+            model.name(), id));
+      }
+    }
+  }
 
   // Signature built from the canonical argument list (issue #77) — the
   // exact order backends must reproduce in their call-sites.
