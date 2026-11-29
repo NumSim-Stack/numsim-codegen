@@ -15,6 +15,7 @@
 // `break` when the residual ∞-norm < tol, solve `J·Δx = R`, and update each
 // unknown `x_i -= Δx_i`.
 
+#include <format>
 #include <ostream>
 #include <string>
 #include <vector>
@@ -102,8 +103,8 @@ public:
     }
     os << ";\n";
     // Convergence on the residual ∞-norm.
-    os << "    if (" << L("r") << ".cwiseAbs().maxCoeff() < " << tol
-       << ") {\n      break;\n    }\n";
+    os << "    if (" << L("r") << ".cwiseAbs().maxCoeff() < "
+       << std::format("{}", tol) << ") {\n      break;\n    }\n";
     // Solve J·Δx = R and update x -= Δx.
     os << "    Eigen::Matrix<double, " << n << ", 1> " << L("dx") << " = "
        << L("J") << ".partialPivLu().solve(" << L("r") << ");\n";
@@ -155,8 +156,8 @@ public:
       }
     }
     // Convergence on the residual ∞-norm.
-    os << "    if (arma::norm(" << L("r") << ", \"inf\") < " << tol
-       << ") {\n      break;\n    }\n";
+    os << "    if (arma::norm(" << L("r") << ", \"inf\") < "
+       << std::format("{}", tol) << ") {\n      break;\n    }\n";
     // Solve J·Δx = R and update x -= Δx.
     os << "    arma::vec::fixed<" << n << "> " << L("dx") << " = arma::solve("
        << L("J") << ", " << L("r") << ");\n";
