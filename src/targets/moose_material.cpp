@@ -326,6 +326,10 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
   os << "#include \"" << model.name() << ".h\"\n";
   os << "#include <tmech/tmech.h>\n";
   os << "#include <cmath>\n";
+  // issue #85: a failed local-Newton solve poisons its state with a quiet NaN
+  // (<limits>) or throws (<stdexcept>). Cheap standard headers — always emitted.
+  os << "#include <limits>\n";
+  os << "#include <stdexcept>\n";
   if (needs_spectral) {
     os << "#include <numsim_codegen/runtime/spectral.h>\n";
   }
@@ -469,16 +473,26 @@ auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
   // that the MOOSE backend doesn't implement yet. Fail loudly rather
   // than silently emit a regular read.
   //
-  // NOTE: stateful *outputs* (is_stateful == true on an OutputDecl) are
-  // NOT guarded here. They are currently accepted silently and produce
-  // a regular non-stateful MaterialProperty write, which is semantically
-  // wrong for state-variable updates. Tracked in issue #15. When adding
-  // the output guard, mirror the pattern below.
+  // The check is symmetric over inputs AND outputs: a stateful *output*
+  // (e.g. `add_output("h_new", expr, roles::History)`) would otherwise be
+  // accepted silently and emit a regular non-stateful MaterialProperty
+  // write — semantically wrong for a state-variable update (no old/new
+  // pair, no stateful init). Guard both roles the same way (issue #15).
   for (auto const &i : model.inputs()) {
     if (i.role.is_stateful) {
       throw std::runtime_error(
           "MooseMaterialTarget: stateful role '" + i.role.name +
           "' on input '" + i.name +
+          "' requires the History machinery (old/new MaterialProperty pair, "
+          "stateful initialisation) which is not implemented in this phase. "
+          "See the numsim-codegen Phase B roadmap.");
+    }
+  }
+  for (auto const &o : model.outputs()) {
+    if (o.role.is_stateful) {
+      throw std::runtime_error(
+          "MooseMaterialTarget: stateful role '" + o.role.name +
+          "' on output '" + o.name +
           "' requires the History machinery (old/new MaterialProperty pair, "
           "stateful initialisation) which is not implemented in this phase. "
           "See the numsim-codegen Phase B roadmap.");
@@ -500,6 +514,21 @@ auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
         "Call enable_local_newton() so the generated MOOSE Material solves "
         "its state variables internally. (The residual/Jacobian-output mode "
         "is for external drivers — use StandaloneCxxTarget for that.)");
+  }
+  // issue #85: OnFailure::Throw emits `throw std::runtime_error`, which MOOSE
+  // does not treat as a recoverable cutback (only MooseException is caught by
+  // the framework) — it would abort the whole run from inside the QP loop.
+  // Refuse it here rather than emit a material that kills the simulation on the
+  // first non-converged quadrature point; the NaN policy is the MOOSE-safe one.
+  if (model.local_newton_enabled() &&
+      model.newton_options().on_failure == NewtonOptions::OnFailure::Throw) {
+    throw std::runtime_error(
+        "MooseMaterialTarget: recipe '" + model.name() +
+        "' uses NewtonOptions::OnFailure::Throw, which emits "
+        "std::runtime_error — MOOSE does not recover from it (it is not a "
+        "MooseException) and would abort the run from inside the QP loop. Use "
+        "the default OnFailure::NaN (the host detects the non-finite state and "
+        "cuts back), or StandaloneCxxTarget for throw semantics.");
   }
   // Phase 5 (issue #37): all consistent tangents map to the single framework
   // `_Jacobian_mult` property — more than one would emit a duplicate member /
