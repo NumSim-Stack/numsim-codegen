@@ -18,6 +18,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstdlib>
 #include <string>
 
 namespace numsim::codegen {
@@ -105,6 +106,19 @@ TEST(LocalNewton, MaxIterReflectedInGeneratedLoop) {
           .contents;
   EXPECT_NE(src.find("alpha_iter < 7;"), std::string::npos) << src;
   EXPECT_NE(src.find("< 1e-12)"), std::string::npos) << src;
+}
+
+TEST(LocalNewton, ToleranceLiteralRoundTripsExactly) {
+  constexpr double tol = 1.2345678901234567e-9;
+  auto const src =
+      StandaloneCxxTarget{}
+          .emit(build_hardening_newton(NewtonOptions{.tol = tol, .max_iter = 7}))
+          .at(0)
+          .contents;
+  auto const key = std::string("std::abs(alpha_R) < ");
+  auto const pos = src.find(key);
+  ASSERT_NE(pos, std::string::npos) << src;
+  EXPECT_EQ(std::strtod(src.c_str() + pos + key.size(), nullptr), tol) << src;
 }
 
 TEST(LocalNewton, DefaultPipelineStillEmitsResidualJacobianOutputs) {
