@@ -13,6 +13,8 @@
 #include "NewtonCheck.h"
 #include "PiecewiseCheck.h"
 #include "PiecewiseT2sCheck.h"
+#include "T2sOutputCheck.h"
+#include "ReservedNamesCheck.h"
 #include "TangentCheck.h"
 #include "numerical_tangent_verifier.h"
 #include <array>
@@ -328,6 +330,41 @@ TEST(CompileCheckGenerated, PiecewiseT2sSelectsBranchAndCompilesVsTmech) {
   }
 }
 
+// #142: tensor_to_scalar OUTPUTS. The T2sOutputCheck recipe declares two
+// scalar-from-tensor outputs — tr_eps = trace(eps) and
+// vm_like = sqrt(w·(ε:ε)) — which pre-#142 were inexpressible (add_output
+// took only scalar/tensor). Both must surface as `double &<name>_out`
+// out-parameters (that they do is proven by the call compiling) and carry
+// the hand-computed values.
+TEST(CompileCheckGenerated, TensorToScalarOutputsMatchHandComputedValues) {
+  double const w = 1.5;
+  tmech::tensor<double, 3, 2> eps; // zero-initialised
+  eps(0, 0) = 1.0;
+  eps(1, 1) = 2.0;
+  eps(2, 2) = -0.5;
+  eps(0, 1) = eps(1, 0) = 0.25;
+
+  double tr_out = 0.0;
+  double vm_out = 0.0;
+  // Generated signature: (w, eps, tr_eps_out, vm_like_out).
+  T2sOutputCheck_compute(w, eps, tr_out, vm_out);
+
+  // tr = 1.0 + 2.0 - 0.5 = 2.5
+  EXPECT_NEAR(tr_out, 2.5, 1e-12);
+
+  // vm_like = sqrt(w * eps:eps), eps:eps = 1 + 4 + 0.25 + 2*0.25^2 = 5.375
+  double const dot = 1.0 + 4.0 + 0.25 + 2.0 * 0.25 * 0.25;
+  EXPECT_NEAR(vm_out, std::sqrt(w * dot), 1e-12);
+}
+
+TEST(CompileCheckGenerated, TensorToScalarOutputsOnZeroStrain) {
+  tmech::tensor<double, 3, 2> eps; // zero-initialised
+  double tr_out = 1.0, vm_out = 1.0;
+  T2sOutputCheck_compute(1.5, eps, tr_out, vm_out);
+  EXPECT_NEAR(tr_out, 0.0, 1e-12);
+  EXPECT_NEAR(vm_out, 0.0, 1e-12);
+}
+
 // Verification spine (numsim-codegen#90, item 1). SCOPE: this verifies the
 // EXPLICIT tangent term ∂σ/∂ε (= cas::diff(tensor,tensor)) only. TangentCheck
 // has no state variable / no local Newton, so the strain-coupled implicit
@@ -412,6 +449,33 @@ TEST(CompileCheckGenerated, ConsistentTangentMatchesNumericalDiff) {
         << r.worst_index[1] << "," << r.worst_index[2] << ","
         << r.worst_index[3] << ")";
   }
+}
+
+// Issue #8: the ReservedNamesCheck recipe names every symbol like a GENERATED
+// identifier (scalar inputs t0/t1 vs CSE temporaries, tensor input T0 / tensor
+// output T1 vs template parameters). That this TU compiles at all is the
+// regression gate — before the fix the generated header redeclared t0 and
+// shadowed its own template parameter T0. The numeric checks below confirm the
+// renamed generated identifiers still wire the right values through.
+TEST(CompileCheckGenerated, ReservedUserNamesCompileAndEvaluate) {
+  double const t0 = 0.5;
+  double const t1 = 2.0;
+  tmech::tensor<double, 3, 2> T0;  // zero-initialised
+  T0(0, 0) = 1.0;
+  T0(1, 2) = 0.25;
+
+  double y_out = 0.0;
+  tmech::tensor<double, 3, 2> T1_out;
+
+  // Generated signature (registration order): t0, t1, T0, y_out, T1_out.
+  ReservedNamesCheck_compute(t0, t1, T0, y_out, T1_out);
+
+  // y = t0*t1 + sin(t0)
+  EXPECT_NEAR(y_out, t0 * t1 + std::sin(t0), 1e-12);
+  // T1 = (t0 + t1) * T0
+  EXPECT_NEAR(T1_out(0, 0), (t0 + t1) * 1.0, 1e-12);
+  EXPECT_NEAR(T1_out(1, 2), (t0 + t1) * 0.25, 1e-12);
+  EXPECT_NEAR(T1_out(2, 2), 0.0, 1e-12);
 }
 
 // Negative control (review #91 H2): the verifier must have discriminating
