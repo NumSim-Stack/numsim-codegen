@@ -1099,7 +1099,7 @@ public:
   // INSIDE the yield surface (f(s_trial) < 0) backward_euler::solve() clamps
   // Δγ to 0, so the stress is the elastic one, and NumSimMaterialTarget emits
   // the consistent tangent with its implicit coupling term gated on the
-  // accepted increment being a root of R (solver tolerance), i.e. the elastic
+  // accepted increment being a root of R (not clamped), i.e. the elastic
   // tangent there. This is the exact shape of the `J2Return` golden; the
   // front-end derives it.
   void add_j2_radial_return(

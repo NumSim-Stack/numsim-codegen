@@ -757,7 +757,7 @@ std::vector<J2Step> run_j2_path(const char* mat_name,
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-13});
   p.insert<int>("max_iter", 50);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  auto& solver = ctx.create<numsim::materials::backward_euler<policy>>(p);
   p.clear();
   p.insert<std::string>("name", mat_name);
   p.insert<T>("G", T{80.0});
@@ -781,6 +781,8 @@ std::vector<J2Step> run_j2_path(const char* mat_name,
   std::vector<J2Step> trace;
   for (int i = 0; i < nsteps; ++i) {
     ctx.update();
+    EXPECT_TRUE(solver.converged())
+        << mat_name << " step " << i << ": solver flag must survive compute()";
     trace.push_back({ctx.get<T>(mat_name, "dgamma"),
                      read_tensor(ctx, mat_name, "stress"),
                      read_tensor(ctx, "stepper", "strain"),
