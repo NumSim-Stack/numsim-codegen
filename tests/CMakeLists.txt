@@ -353,6 +353,20 @@ if(EXISTS "${NUMSIM_MATERIALS_DIR}/include/numsim-materials/solvers/rk_integrato
     set(_ncg_core_inc "${NUMSIM_CORE_DIR}/include")
     message(STATUS "Phase B e2e gate: using local checkouts "
                    "(${NUMSIM_MATERIALS_DIR})")
+    # issue #140: a local checkout SILENTLY overrides the CI pins, so local
+    # ctest and CI can disagree about the same commit (observed live: a J2
+    # unload-retention failure against a numsim-materials feature branch
+    # while the pinned contract passes). Warn loudly when the checkout's
+    # HEAD is not the pinned SHA so a red/green divergence is explainable
+    # at configure time rather than after a confusing test failure.
+    find_package(Git QUIET)
+    if(Git_FOUND)
+        include(${CMAKE_SOURCE_DIR}/cmake/ncg_pin_drift.cmake)
+        _ncg_warn_on_pin_drift("${NUMSIM_MATERIALS_DIR}"
+            "${_ncg_materials_pin}" "numsim-materials")
+        _ncg_warn_on_pin_drift("${NUMSIM_CORE_DIR}"
+            "${_ncg_core_pin}" "numsim-core")
+    endif()
 elseif(NUMSIM_CODEGEN_FETCH_MATERIALS)
     # DOWNLOAD_ONLY: fetch sources without running their CMake (header-only use).
     CPMAddPackage(NAME numsim_materials_e2e
@@ -456,3 +470,13 @@ add_test(
 # so even a future non-fatal `message(WARNING ...)` still trips ctest.
 set_tests_properties(HeaderPurity PROPERTIES
     FAIL_REGULAR_EXPRESSION "HeaderPurity violation")
+
+# Sibling-drift warning logic (issue #140), exercised against real git
+# checkouts: clean / drifted / dirty / untracked-only / worktree / non-git /
+# non-git nested in another repo / missing.
+add_test(
+    NAME PinDriftWarning
+    COMMAND ${CMAKE_COMMAND}
+        "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+        -P ${CMAKE_SOURCE_DIR}/cmake/check_pin_drift.cmake
+)
