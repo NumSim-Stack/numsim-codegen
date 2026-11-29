@@ -27,6 +27,18 @@ auto tensor_storage_type(std::size_t rank) -> std::string {
       "rank 4 (RankFourTensor) are supported.");
 }
 
+// Address of the first stored Real of a MOOSE tensor. MOOSE's RankTwoTensor
+// (libMesh::TensorValue) and RankFourTensor expose NO raw-pointer accessor
+// (there is no `dataPointer()`); the public element accessor `operator()`
+// returns a reference into contiguous row-major storage, so the address of
+// element (0,...,0) is the base pointer (const-correct for both the const
+// input and the writable output properties).
+auto first_element_address(std::string const &prop, std::size_t rank)
+    -> std::string {
+  std::string const indices = rank == 4 ? "(0, 0, 0, 0)" : "(0, 0)";
+  return "&" + prop + "[_qp]" + indices;
+}
+
 auto input_member_type(SymbolDecl const &i) -> std::string {
   if (i.kind == SymbolDecl::Kind::Scalar) {
     return "MaterialProperty<Real>";
@@ -200,8 +212,8 @@ void emit_compute_qp_body(std::ostream &os, ConstitutiveModel const &model) {
   for (auto const &i : model.inputs()) {
     if (i.kind == SymbolDecl::Kind::Tensor) {
       os << "  tmech::adaptor<double const, " << i.dim << ", " << i.rank
-         << ", tmech::full<" << i.dim << ">> " << i.name << "_ad(_" << i.name
-         << "[_qp].dataPointer());\n";
+         << ", tmech::full<" << i.dim << ">> " << i.name << "_ad("
+         << first_element_address("_" + i.name, i.rank) << ");\n";
     }
   }
 
@@ -211,15 +223,16 @@ void emit_compute_qp_body(std::ostream &os, ConstitutiveModel const &model) {
   for (auto const &o : model.outputs()) {
     if (o.kind == OutputDecl::Kind::Tensor) {
       os << "  tmech::adaptor<double, " << o.dim << ", " << o.rank
-         << ", tmech::full<" << o.dim << ">> " << o.name << "_ad(_" << o.name
-         << "[_qp].dataPointer());\n";
+         << ", tmech::full<" << o.dim << ">> " << o.name << "_ad("
+         << first_element_address("_" + o.name, o.rank) << ");\n";
     }
   }
   // Consistent-tangent write adaptor over `_Jacobian_mult[_qp]` (Phase 5).
   for (auto const &t : model.tangents()) {
     auto const d = tangent_dim(model, t);
     os << "  tmech::adaptor<double, " << d << ", 4, tmech::full<" << d
-       << ">> Jacobian_mult_ad(_Jacobian_mult[_qp].dataPointer());\n";
+       << ">> Jacobian_mult_ad("
+       << first_element_address("_Jacobian_mult", 4) << ");\n";
   }
 
   // Call the Layer 2 compute function. Arguments are built by iterating
