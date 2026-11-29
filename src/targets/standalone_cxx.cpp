@@ -3,9 +3,20 @@
 #include <numsim_codegen/code_emit/spectral_decompose_emit.h>
 #include <numsim_codegen/recipe.h>
 
+#include <expected>
 #include <sstream>
+#include <string>
+#include <utility>
 
 namespace numsim::codegen {
+
+auto StandaloneCxxTarget::can_emit(ConstitutiveModel const &model) const
+    -> std::expected<void, std::string> {
+  if (auto reason = model.self_contained_rejection()) {
+    return std::unexpected(std::move(*reason));
+  }
+  return {};
+}
 
 auto StandaloneCxxTarget::emit(ConstitutiveModel const &model) const
     -> std::vector<EmittedFile> {
