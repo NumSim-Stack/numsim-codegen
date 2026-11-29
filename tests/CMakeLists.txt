@@ -408,12 +408,18 @@ set(GENERATED_ELASTIC_HEADER
     ${CMAKE_CURRENT_BINARY_DIR}/generated/LinearElastic.h)
 set(GENERATED_ELASTIC_EXT
     ${CMAKE_CURRENT_BINARY_DIR}/generated/LinearElastic_ext.cpp)
+set(GENERATED_ELASTIC_THROW_EXT
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/LinearElasticThrow_ext.cpp)
+set(GENERATED_SHADOW_EXT
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/ShadowNames_ext.cpp)
 add_custom_command(
     OUTPUT ${GENERATED_ELASTIC_HEADER} ${GENERATED_ELASTIC_EXT}
+           ${GENERATED_ELASTIC_THROW_EXT} ${GENERATED_SHADOW_EXT}
     COMMAND ${CMAKE_COMMAND} -E make_directory
             ${CMAKE_CURRENT_BINARY_DIR}/generated
     COMMAND $<TARGET_FILE:generate_calculix_check>
             ${GENERATED_ELASTIC_HEADER} ${GENERATED_ELASTIC_EXT}
+            ${GENERATED_ELASTIC_THROW_EXT} ${GENERATED_SHADOW_EXT}
     DEPENDS generate_calculix_check
     COMMENT "Generating CalculiX external material + standalone header"
     VERBATIM)
@@ -429,6 +435,22 @@ target_link_libraries(calculix_check_driver
     PRIVATE numsim::codegen numsim_codegen_warnings_light
             GTest::gtest GTest::gtest_main)
 gtest_discover_tests(calculix_check_driver)
+
+# The extern "C" entry must not let an exception reach ccx: a plugin whose
+# recipe call throws has to answer with zeroed outputs and PNEWDT = 0.25.
+add_executable(calculix_throw_driver
+    generated/calculix_throw_driver.cpp
+    ${GENERATED_ELASTIC_THROW_EXT})
+target_link_libraries(calculix_throw_driver
+    PRIVATE numsim::codegen numsim_codegen_warnings_light
+            GTest::gtest GTest::gtest_main)
+gtest_discover_tests(calculix_throw_driver)
+
+# Compile-only: recipe parameters named like the plugin's own locals must not
+# collide with them.
+add_library(calculix_shadow_names OBJECT ${GENERATED_SHADOW_EXT})
+target_link_libraries(calculix_shadow_names
+    PRIVATE numsim::codegen numsim_codegen_warnings_light)
 
 # ─── Header-purity guard ───────────────────────────────────────────────────
 #

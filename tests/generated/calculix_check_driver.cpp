@@ -77,13 +77,22 @@ auto expected_stiff_column_major() -> std::array<double, 21> {
 }
 
 // Call NCG_UMAT for one integration point as ccx's dlopen path does.
+// Inputs a test may set to values the plugin must refuse.
+struct ExtOptions {
+  int icmd = 1;
+  int iorien = 0;
+  int ielas = 0;
+  int kode = -102; // -100 - #constants
+  std::array<double, 6> beta{};
+};
+
 void call_ext(std::array<double, 6> const &emec_in, std::array<double, 6> &stre,
-              std::array<double, 21> &stiff, double lambda = kLambda,
-              double mu = kMu, int icmd_val = 1) {
+              std::array<double, 21> &stiff, double lambda, double mu,
+              ExtOptions const &opt) {
   std::array<double, 2> mprops{lambda, mu};
-  std::array<double, 6> stran1 = emec_in, stran0{}, beta{};
-  int iel = 1, iint = 1, nprops = -102, icmd = icmd_val, ielas = 0, mi = 1,
-      nstatv = 0, iorien = 0, ipkon = 0, ithermal = 0;
+  std::array<double, 6> stran1 = emec_in, stran0{}, beta = opt.beta;
+  int iel = 1, iint = 1, nprops = opt.kode, icmd = opt.icmd, ielas = opt.ielas,
+      mi = 1, nstatv = 0, iorien = opt.iorien, ipkon = 0, ithermal = 0;
   double f0[9] = {}, voj = 1.0, f1[9] = {}, vj = 1.0, temp1 = 0.0, dtime = 1.0,
          time_[2] = {}, ttime = 0.0, statev0 = 0.0, statev1 = 0.0, pgauss[3] = {},
          orab[7] = {}, pnewdt = 1.0;
@@ -95,6 +104,14 @@ void call_ext(std::array<double, 6> const &emec_in, std::array<double, 6> &stre,
            &dtime, time_, &ttime, &icmd, &ielas, &mi, &nstatv, &statev0,
            &statev1, stre.data(), stiff.data(), &iorien, pgauss, orab, &pnewdt,
            &ipkon, 80);
+}
+
+void call_ext(std::array<double, 6> const &emec_in, std::array<double, 6> &stre,
+              std::array<double, 21> &stiff, double lambda = kLambda,
+              double mu = kMu, int icmd_val = 1) {
+  ExtOptions opt;
+  opt.icmd = icmd_val;
+  call_ext(emec_in, stre, stiff, lambda, mu, opt);
 }
 
 // A spread of strain states: uniaxial, pure shear, and a general symmetric one.
@@ -231,4 +248,58 @@ TEST(CalculiXGate, StressOnlyIcmd3LeavesStiffUntouched) {
   for (std::size_t k = 0; k < 21; ++k)
     EXPECT_DOUBLE_EQ(stiff3[k], 0.0) << "stiff written on icmd==3 at " << k;
   EXPECT_GT(stiff1[0], 0.0) << "icmd==1 must fill stiff (control)";
+}
+
+// ── Refusals: each must terminate loudly, never return a wrong answer ────────
+// exit(-1) is ccx's own convention for an unrecoverable material error.
+
+namespace {
+void call_once(ExtOptions const &opt) {
+  std::array<double, 6> stre{};
+  std::array<double, 21> stiff{};
+  call_ext(sample_strains().back(), stre, stiff, kLambda, kMu, opt);
+}
+
+void expect_refused(ExtOptions const &opt, char const *message_regex) {
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(call_once(opt), ::testing::ExitedWithCode(255), message_regex);
+}
+} // namespace
+
+// *ORIENTATION: the native hook does not rotate, so an oriented element would
+// be evaluated in the wrong frame.
+TEST(CalculiXGate, RefusesOrientation) {
+  ExtOptions opt;
+  opt.iorien = 1;
+  expect_refused(opt, "iorien");
+}
+
+// *INITIAL CONDITIONS, TYPE=STRESS: beta was previously dropped silently.
+TEST(CalculiXGate, RefusesNonzeroInitialStress) {
+  ExtOptions opt;
+  opt.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 1e-3}; // the LAST component counts too
+  expect_refused(opt, "initial stress");
+}
+
+TEST(CalculiXGate, AcceptsZeroInitialStressAndElasticIteration) {
+  // ielas = 1 (buckling/frequency): a stateless recipe is a pure strain->stress
+  // map, so the answer is the same and must NOT be refused.
+  ExtOptions opt;
+  opt.ielas = 1;
+  std::array<double, 6> stre{};
+  std::array<double, 21> stiff{};
+  call_ext(sample_strains().back(), stre, stiff, kLambda, kMu, opt);
+  T2 const sigma = isotropic_stress(strain_tensor_from_emec(sample_strains().back()));
+  EXPECT_NEAR(stre[0], sigma(0, 0), 1e-12);
+}
+
+// MPROPS is read positionally: a deck with the wrong CONSTANTS count would feed
+// the recipe stale memory.
+TEST(CalculiXGate, RefusesWrongConstantCount) {
+  ExtOptions few;
+  few.kode = -101; // 1 constant, recipe needs 2
+  expect_refused(few, "constant count");
+  ExtOptions many;
+  many.kode = -103;
+  expect_refused(many, "constant count");
 }

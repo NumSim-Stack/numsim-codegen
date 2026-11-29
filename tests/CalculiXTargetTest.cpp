@@ -60,7 +60,8 @@ TEST(CalculiXTarget, ExposesNcgUmatAndAbqStdBoundary) {
   CalculiXExternalTarget target;
   auto const files = target.emit(build_full_elastic());
   auto const &src = files[0].contents;
-  EXPECT_NE(src.find("extern \"C\" void NCG_UMAT("), std::string::npos) << src;
+  EXPECT_NE(src.find("extern \"C\" NCG_EXPORT void NCG_UMAT("), std::string::npos)
+      << src;
   EXPECT_NE(src.find("LinearElastic_compute("), std::string::npos);
   // abq_std ordering {11,22,33,12,13,23}; no plain voigt, no ×2 engineering shear.
   EXPECT_NE(src.find("tmech::abq_std<3, false>"), std::string::npos);
@@ -71,7 +72,7 @@ TEST(CalculiXTarget, PacksStiffColumnMajorUpper) {
   CalculiXExternalTarget target;
   auto const files = target.emit(build_full_elastic());
   auto const &src = files[0].contents;
-  EXPECT_NE(src.find("stiff[i + j * (j + 1) / 2]"), std::string::npos);
+  EXPECT_NE(src.find("ncg_stiff[i + j * (j + 1) / 2]"), std::string::npos);
   EXPECT_NE(src.find("!= 3"), std::string::npos); // icmd stress-only guard
 }
 
@@ -80,7 +81,7 @@ TEST(CalculiXTarget, ReadsConstantsPerCallNotCached) {
   CalculiXExternalTarget target;
   auto const files = target.emit(build_full_elastic());
   auto const &src = files[0].contents;
-  EXPECT_NE(src.find("double const lambda = mprops[0];"), std::string::npos);
+  EXPECT_NE(src.find("double const lambda = ncg_mprops[0];"), std::string::npos);
   EXPECT_NE(src.find("thread_local ncg_material const"), std::string::npos);
   EXPECT_EQ(src.find(".emplace(mprops)"), std::string::npos)
       << "constants must not be cached from the first call";
@@ -183,6 +184,69 @@ TEST(CalculiXTarget, RejectsEmptyLibraryName) {
   EXPECT_THROW([[maybe_unused]] auto const discarded =
                    target.emit(build_full_elastic("_")),
                std::runtime_error);
+}
+
+// The native hook is 3D only: a 2D recipe would be fed 6 components.
+TEST(CalculiXTarget, RejectsNon3DRecipe) {
+  using namespace numsim::cas;
+  CalculiXExternalTarget target;
+  ConstitutiveModel m("Plane");
+  auto mu = m.add_parameter("mu", 0.5);
+  auto eps = m.add_tensor_input("eps", 2, 2, roles::Strain);
+  m.add_output("stress", 2 * mu * eps, roles::Stress);
+  m.add_algorithmic_tangent("dstress_deps", "stress", "eps");
+  EXPECT_THROW([[maybe_unused]] auto const discarded = target.emit(m),
+               std::runtime_error);
+}
+
+// external.c copies LIB into fixed 80-byte buffers without a length check.
+TEST(CalculiXTarget, RejectsOverlongLibraryName) {
+  CalculiXExternalTarget target;
+  EXPECT_THROW([[maybe_unused]] auto const discarded =
+                   target.emit(build_full_elastic(std::string(71, 'A'))),
+               std::runtime_error);
+  EXPECT_NO_THROW([[maybe_unused]] auto const discarded =
+                      target.emit(build_full_elastic(std::string(70, 'A'))));
+}
+
+// external.c strips `@ABAQUS_` / `@ABAQUSNL_` before splitting LIB_FUNC.
+TEST(CalculiXTarget, RejectsLibraryNamesCcxReadsAsInterfacePrefix) {
+  CalculiXExternalTarget target;
+  for (char const *name : {"Abaqus", "ABAQUS", "abaqus_nl", "AbaqusNL"})
+    EXPECT_THROW([[maybe_unused]] auto const discarded =
+                     target.emit(build_full_elastic(name)),
+                 std::runtime_error)
+        << name;
+  EXPECT_NO_THROW([[maybe_unused]] auto const discarded =
+                      target.emit(build_full_elastic("AbaqusX")));
+}
+
+// The emitted internals live under `ncg_`; recipe identifiers must not.
+TEST(CalculiXTarget, RejectsReservedPrefixIdentifier) {
+  using namespace numsim::cas;
+  CalculiXExternalTarget target;
+  ConstitutiveModel m("Reserved");
+  auto p = m.add_parameter("ncg_mprops", 0.5);
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_output("stress", 2 * p * eps, roles::Stress);
+  m.add_algorithmic_tangent("dstress_deps", "stress", "eps");
+  EXPECT_THROW([[maybe_unused]] auto const discarded = target.emit(m),
+               std::runtime_error);
+}
+
+// The boundary guards must be present in the emitted entry (behaviour is
+// exercised by the calculix_check_driver / calculix_throw_driver gates).
+TEST(CalculiXTarget, EmitsBoundaryGuards) {
+  CalculiXExternalTarget target;
+  auto const files = target.emit(build_full_elastic());
+  auto const &src = files[0].contents;
+  EXPECT_NE(src.find("*IORIEN != 0"), std::string::npos);
+  EXPECT_NE(src.find("BETA[i] != 0.0"), std::string::npos);
+  EXPECT_NE(src.find("-static_cast<long long>(*KODE) - 100 != ncg_constants"),
+            std::string::npos);
+  EXPECT_NE(src.find("extern \"C\" NCG_EXPORT void NCG_UMAT("), std::string::npos);
+  EXPECT_NE(src.find("catch (...)"), std::string::npos);
+  EXPECT_NE(src.find("*PNEWDT = 0.25"), std::string::npos);
 }
 
 } // namespace numsim::codegen
