@@ -3,20 +3,9 @@
 #include <numsim_codegen/code_emit/spectral_decompose_emit.h>
 #include <numsim_codegen/recipe.h>
 
-#include <expected>
 #include <sstream>
-#include <string>
-#include <utility>
 
 namespace numsim::codegen {
-
-auto StandaloneCxxTarget::can_emit(ConstitutiveModel const &model) const
-    -> std::expected<void, std::string> {
-  if (auto reason = model.self_contained_rejection()) {
-    return std::unexpected(std::move(*reason));
-  }
-  return {};
-}
 
 auto StandaloneCxxTarget::emit(ConstitutiveModel const &model) const
     -> std::vector<EmittedFile> {
@@ -34,6 +23,10 @@ auto StandaloneCxxTarget::emit(ConstitutiveModel const &model) const
   os << "#pragma once\n";
   os << "#include <tmech/tmech.h>\n";
   os << "#include <cmath>\n";
+  // issue #85: a failed local-Newton solve poisons its state with a quiet NaN
+  // (<limits>) or throws (<stdexcept>). Cheap standard headers — always emitted.
+  os << "#include <limits>\n";
+  os << "#include <stdexcept>\n";
   if (needs_spectral) {
     os << "#include <numsim_codegen/runtime/spectral.h>\n";
   }

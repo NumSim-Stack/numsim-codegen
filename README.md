@@ -28,6 +28,7 @@ boundary using tmech's adaptors (`full`, `voigt`, `abq_std`).
 | `StandaloneCxxTarget` | ✓ | Single inline header with the generic compute function |
 | `MooseMaterialTarget` | ✓ | `.h` + `.C` pair: Material class with `validParams`, constructor, `computeQpProperties`, optional `Jacobian_mult` consistent tangent |
 | `NumSimMaterialTarget` | ✓ | numsim-materials material header + JSON config. Two sub-contracts: rate path (exactly one scalar state variable + one evolution equation — the rk_integrator contract); return-map path (one scalar Newton unknown, plus additional scalar or tensor history state via update equations) |
+| `CalculiXExternalTarget` (`calculix`) | ✓ elastic | `<Model>_ext.cpp` → `lib<MODEL>.so`: CalculiX external behaviour loaded at RUNTIME via `dlopen` (deck `NAME=@<MODEL>_NCG_UMAT`) — build ccx **once**, then **no recompile per material**. tmech `abq_std` Voigt boundary (native `emec`/`stre`/`stiff(21)`); per-thread evaluator. CI: ABI gate vs. an independent oracle (`tests/generated/calculix_check_driver.cpp`). Real-ccx golden-file validation lives in the `tests/calculix/` harness (issue #128) |
 | `AbaqusUMATTarget`    | planned | Fortran-callable `extern "C"` UMAT with Voigt boundary |
 | `AnsysUSERMATTarget`  | planned | Fortran-callable USERMAT |
 | `LSDynaUMATTarget`    | planned | LS-DYNA convention |
@@ -109,7 +110,7 @@ factories; one generator binary iterates the catalogue and emits source
 files for every recipe through a chosen target.
 
 ```bash
-./build/examples/recipe_registry_gen <out-dir> <target: numsim_material|standalone|moose>
+./build/examples/recipe_registry_gen <out-dir> <target: numsim_material|standalone|moose|calculix>
 ```
 
 Six worked recipes are shipped (linear-elastic shear, thermo-elastic shear,
@@ -119,7 +120,9 @@ upstream change needed to lift them. Add a new recipe by appending a
 factory + a registry entry — no other code changes required.
 
 A recipe outside a target's supported scope is reported as
-`SKIPPED (<reason>)` and the run continues. Note: the six shipped recipes
+`SKIPPED (<reason>)` and the run continues; the run ends with an
+`N emitted, M skipped` line, and exits 3 when nothing at all could be emitted
+(0 ok, 1 usage, 2 write failure). Note: the six shipped recipes
 all target `standalone`/`moose`; none currently fits `numsim_material`'s
 single-scalar-state-variable contract, so that target's worked examples
 live in `tests/generated/generate_numsim_material_check.cpp` instead.
