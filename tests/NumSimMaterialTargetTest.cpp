@@ -363,6 +363,22 @@ auto build_return_map() -> ConstitutiveModel {
   return m;
 }
 
+// #142 review: the residual (Mode-B) path has its own output loop, so it needs
+// its own rejection — the guard must fire there too.
+TEST(NumSimMaterialTarget, RejectsTensorToScalarOutputOnResidualPath) {
+  ConstitutiveModel m("ReturnMapT2s");
+  auto c = m.add_parameter("c", 2.0);
+  auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
+  auto z =
+      m.add_scalar_state_variable("z", make_expression<scalar_constant>(0.0));
+  m.add_scalar_residual_equation(z, z.current - c * trace(eps));
+  m.add_output("stress", z.current * eps);
+  m.add_output("tr_strain", trace(eps));
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("tensor_to_scalar"), std::string::npos) << msg;
+  EXPECT_NE(msg.find("tr_strain"), std::string::npos) << msg;
+}
+
 // The emitted residual material conforms to the Mode-B (backward_euler caller-
 // driven) contract: a material_ref<backward_euler>, a solve(eval) call, the
 // residual and its jacobian inside the eval lambda, an owned history state, and
