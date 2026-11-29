@@ -88,12 +88,17 @@ set(GENERATED_PIECEWISE_T2S_HEADER
 # Verification spine (#90): nonlinear-stress consistent-tangent FD compile-check.
 set(GENERATED_TANGENT_HEADER
     ${CMAKE_CURRENT_BINARY_DIR}/generated/TangentCheck.h)
+# Issue #8: user symbols named like generated identifiers (t0/t1 CSE temps,
+# T0/T1 template parameters) — compiling this header IS the regression gate.
+set(GENERATED_RESERVED_HEADER
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/ReservedNamesCheck.h)
 
 add_custom_command(
     OUTPUT ${GENERATED_HEADER} ${GENERATED_HARDENING_HEADER}
            ${GENERATED_NEWTON_HEADER} ${GENERATED_AUTOCAT_HEADER}
            ${GENERATED_COUPLED_HEADER} ${GENERATED_PIECEWISE_HEADER}
            ${GENERATED_PIECEWISE_T2S_HEADER} ${GENERATED_TANGENT_HEADER}
+           ${GENERATED_RESERVED_HEADER}
     COMMAND ${CMAKE_COMMAND} -E make_directory
             ${CMAKE_CURRENT_BINARY_DIR}/generated
     COMMAND $<TARGET_FILE:generate_compile_check_recipe>
@@ -101,6 +106,7 @@ add_custom_command(
             ${GENERATED_NEWTON_HEADER} ${GENERATED_AUTOCAT_HEADER}
             ${GENERATED_COUPLED_HEADER} ${GENERATED_PIECEWISE_HEADER}
             ${GENERATED_PIECEWISE_T2S_HEADER} ${GENERATED_TANGENT_HEADER}
+            ${GENERATED_RESERVED_HEADER}
     DEPENDS generate_compile_check_recipe
     COMMENT "Generating compile-check headers via numsim-codegen"
     VERBATIM)
@@ -126,7 +132,8 @@ add_executable(compile_check_driver
     ${GENERATED_COUPLED_HEADER}
     ${GENERATED_PIECEWISE_HEADER}
     ${GENERATED_PIECEWISE_T2S_HEADER}
-    ${GENERATED_TANGENT_HEADER})
+    ${GENERATED_TANGENT_HEADER}
+    ${GENERATED_RESERVED_HEADER})
 target_include_directories(compile_check_driver
     PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated ${eigen3_SOURCE_DIR}
             ${CMAKE_CURRENT_SOURCE_DIR}/support)
@@ -451,6 +458,65 @@ else()
                    "${NUMSIM_MATERIALS_DIR} / ${NUMSIM_CORE_DIR} and "
                    "NUMSIM_CODEGEN_FETCH_MATERIALS=OFF")
 endif()
+
+# ─── MOOSE-stub compile gate (#132) ──────────────────────────────────────────
+#
+# MooseMaterialTarget's emitted .h/.C pairs were never compiled anywhere — the
+# string-asserting MooseTargetTest cannot catch emitted code that is not valid
+# C++. This gate generates representative materials (see
+# generated/generate_moose_check.cpp for the recipe list) and compiles every
+# emitted .C as its own TU against the minimal MOOSE API stubs in
+# tests/moose_stub/ (Material, InputParameters, MaterialProperty,
+# RankTwoTensor/RankFourTensor (contiguous Real storage, element accessor only,
+# like the real classes),
+# libmesh warning brackets). The driver additionally runs one quadrature-point
+# evaluation through the stubs and value-checks the results (issue #12).
+add_executable(generate_moose_check generated/generate_moose_check.cpp)
+target_link_libraries(generate_moose_check
+    PRIVATE numsim::codegen numsim_codegen_warnings)
+
+set(_ncg_moose_gen_dir ${CMAKE_CURRENT_BINARY_DIR}/generated/moose)
+# One entry per recipe emitted by generate_moose_check — keep in sync.
+set(_ncg_moose_units
+    MooseShearCheck
+    MooseTangentCheck
+    MooseSpectralCheck
+    MooseNewtonCheck
+    MooseCoupledCheck
+    MooseMixedCheck)
+set(_ncg_moose_sources "")
+set(_ncg_moose_headers "")
+foreach(_ncg_moose_unit IN LISTS _ncg_moose_units)
+    list(APPEND _ncg_moose_sources ${_ncg_moose_gen_dir}/${_ncg_moose_unit}.C)
+    list(APPEND _ncg_moose_headers ${_ncg_moose_gen_dir}/${_ncg_moose_unit}.h)
+endforeach()
+
+add_custom_command(
+    OUTPUT ${_ncg_moose_sources} ${_ncg_moose_headers}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${_ncg_moose_gen_dir}
+    COMMAND $<TARGET_FILE:generate_moose_check> ${_ncg_moose_gen_dir}
+    DEPENDS generate_moose_check
+    COMMENT "Generating MOOSE materials via MooseMaterialTarget"
+    VERBATIM)
+
+# Every emitted .C is a real compiled TU of this target — that compilation is
+# the gate. numsim::codegen provides tmech + the shipped spectral runtime
+# header (same as the other generated-code drivers); Eigen is SYSTEM for the
+# coupled recipe's dense solve.
+add_executable(moose_check_driver
+    generated/moose_check_driver.cpp
+    ${_ncg_moose_sources}
+    ${_ncg_moose_headers})
+target_include_directories(moose_check_driver PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/moose_stub
+    ${_ncg_moose_gen_dir})
+target_include_directories(moose_check_driver SYSTEM PRIVATE
+    ${eigen3_SOURCE_DIR})
+target_link_libraries(moose_check_driver
+    PRIVATE numsim::codegen numsim_codegen_warnings_light
+            GTest::gtest GTest::gtest_main)
+
+gtest_discover_tests(moose_check_driver)
 
 # ─── CalculiX external-behaviour end-to-end gate ─────────────────────────────
 #
