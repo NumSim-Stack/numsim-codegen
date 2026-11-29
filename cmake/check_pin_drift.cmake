@@ -8,6 +8,8 @@ set(_root "${WORK_DIR}/pin_drift")
 file(REMOVE_RECURSE "${_root}")
 file(MAKE_DIRECTORY "${_root}")
 
+# Fails through `_message`: `message` is overridden below to count warnings,
+# so a plain message(FATAL_ERROR) here would be swallowed.
 function(_git _dir)
     execute_process(COMMAND ${GIT_EXECUTABLE}
         -c user.email=t@example.com -c user.name=t -c commit.gpgsign=false
@@ -15,7 +17,7 @@ function(_git _dir)
         RESULT_VARIABLE _rc OUTPUT_VARIABLE _out ERROR_VARIABLE _err
         OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NOT _rc EQUAL 0)
-        message(FATAL_ERROR "check_pin_drift: git ${ARGN} failed: ${_err}")
+        _message(FATAL_ERROR "check_pin_drift: git ${ARGN} failed: ${_err}")
     endif()
     set(_git_out "${_out}" PARENT_SCOPE)
 endfunction()
