@@ -684,6 +684,38 @@ TEST(NumSimMaterialTarget, EmitsConsistentTangentForResidualMaterial) {
   EXPECT_LT(solve_at, tangent_at) << "tangent must use the converged state";
 }
 
+// The coupling term is gated on the increment not having been clamped, and the
+// gate must not call the (possibly shared) solver a second time: a probe solve
+// would overwrite its converged() flag on every elastic step.
+TEST(NumSimMaterialTarget, GatesTangentCouplingWithoutASecondSolve) {
+  auto m = build_return_map();
+  m.add_algorithmic_tangent("dstress_dstrain", "stress", "strain");
+  auto const h = header_of(NumSimMaterialTarget{}.emit(m));
+  EXPECT_NE(h.find("const bool ncg_at_root = !(dz > ncg_last_increment);"),
+            std::string::npos)
+      << h;
+  EXPECT_NE(h.find("if (ncg_at_root) {"), std::string::npos) << h;
+  auto const first = h.find("m_solver.get().solve(");
+  ASSERT_NE(first, std::string::npos);
+  EXPECT_EQ(h.find("m_solver.get().solve(", first + 1), std::string::npos) << h;
+
+  // Without a tangent no gate is emitted.
+  auto const plain = header_of(NumSimMaterialTarget{}.emit(build_return_map()));
+  EXPECT_EQ(plain.find("ncg_"), std::string::npos) << plain;
+}
+
+// The `ncg_` prefix is reserved for the emitted gate locals.
+TEST(NumSimMaterialTarget, RejectsReservedPrefixOnResidualMaterial) {
+  ConstitutiveModel m("PrefixClash");
+  auto c = m.add_parameter("ncg_at_root", 2.0);
+  auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
+  auto z =
+      m.add_scalar_state_variable("z", make_expression<scalar_constant>(0.0));
+  m.add_scalar_residual_equation(z, z.current - c * trace(eps));
+  m.add_output("stress", z.current * eps);
+  EXPECT_NE(emit_throw_message(m).find("rename"), std::string::npos);
+}
+
 // A tangent can only differentiate a TENSOR (stress) output.
 TEST(NumSimMaterialTarget, RejectsTangentOfScalarOutputOnResidualMaterial) {
   auto m = build_return_map();
