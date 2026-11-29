@@ -338,6 +338,10 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
   os << "#include \"" << model.name() << ".h\"\n";
   os << "#include <tmech/tmech.h>\n";
   os << "#include <cmath>\n";
+  // issue #85: a failed local-Newton solve poisons its state with a quiet NaN
+  // (<limits>) or throws (<stdexcept>). Cheap standard headers — always emitted.
+  os << "#include <limits>\n";
+  os << "#include <stdexcept>\n";
   if (needs_spectral) {
     os << "#include <numsim_codegen/runtime/spectral.h>\n";
   }
@@ -546,6 +550,21 @@ auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
         "Call enable_local_newton() so the generated MOOSE Material solves "
         "its state variables internally. (The residual/Jacobian-output mode "
         "is for external drivers — use StandaloneCxxTarget for that.)");
+  }
+  // issue #85: OnFailure::Throw emits `throw std::runtime_error`, which MOOSE
+  // does not treat as a recoverable cutback (only MooseException is caught by
+  // the framework) — it would abort the whole run from inside the QP loop.
+  // Refuse it here rather than emit a material that kills the simulation on the
+  // first non-converged quadrature point; the NaN policy is the MOOSE-safe one.
+  if (model.local_newton_enabled() &&
+      model.newton_options().on_failure == NewtonOptions::OnFailure::Throw) {
+    throw std::runtime_error(
+        "MooseMaterialTarget: recipe '" + model.name() +
+        "' uses NewtonOptions::OnFailure::Throw, which emits "
+        "std::runtime_error — MOOSE does not recover from it (it is not a "
+        "MooseException) and would abort the run from inside the QP loop. Use "
+        "the default OnFailure::NaN (the host detects the non-finite state and "
+        "cuts back), or StandaloneCxxTarget for throw semantics.");
   }
   // Phase 5 (issue #37): all consistent tangents map to the single framework
   // `_Jacobian_mult` property — more than one would emit a duplicate member /
