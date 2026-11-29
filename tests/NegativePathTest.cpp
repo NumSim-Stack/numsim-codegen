@@ -12,14 +12,18 @@
 //   * MooseMaterialTarget: more than one consistent tangent           ✔ here
 //   * MooseMaterialTarget: output named "Jacobian_mult" + a tangent   ✔ here
 //   * tensor_storage_type: tensor rank ∉ {2, 4}                        ✔ here
+//   * TensorCodeEmit: tensor_inv of rank != 2                         ✔ here
+//   * TensorCodeEmit: tensor_pow of rank != 2                         ✔ here
+//   * TensorCodeEmit: identity_tensor of rank ∉ {2, 4}                ✔ here
 //   * duplicate add (symbol / output)                                 ✔ here
 //
 // Retired / unreachable rows from the original #11 table:
 //   * NUMSIM_CODEGEN_TENSOR_STUB throws — all Phase-A tensor stubs have since
 //     landed; the macro in tensor_code_emit.h has no remaining uses, so there
 //     is no runtime throw to exercise.
-//   * NUMSIM_CODEGEN_T2S_STUB / tensor_inner_product_to_scalar — the only
-//     surviving code-emit stub. It is NOT producible through the recipe API:
+//   * tensor_inner_product_to_scalar (a direct `throw` in
+//     tensor_to_scalar_code_emit.h, no stub macro) — the only surviving
+//     "not yet implemented" node. It is NOT producible through the recipe API:
 //     the `:` / dot double-contraction maps to the implemented `tensor_dot`
 //     handler, not to this general partial-index node. Reaching it needs a
 //     hand-built cas node with explicit index sequences, out of scope for a
@@ -29,11 +33,14 @@
 
 #include <numsim_cas/scalar/scalar_operators.h>
 #include <numsim_cas/tensor/tensor_definitions.h>
+#include <numsim_cas/tensor/tensor_functions.h>
 #include <numsim_cas/tensor/tensor_operators.h>
+#include <numsim_cas/tensor/tensor_std.h>
 
 #include <gtest/gtest.h>
 
 #include <string>
+#include <string_view>
 
 namespace numsim::codegen {
 namespace {
@@ -167,6 +174,47 @@ TEST(NegativePath, MooseRejectsUnsupportedTensorRank) {
     EXPECT_NE(msg.find("rank 3"), std::string::npos) << msg;
     EXPECT_NE(msg.find("no MOOSE storage type"), std::string::npos) << msg;
   }
+}
+
+// ─── TensorCodeEmit rank guards (reachable through the recipe API) ───────
+
+namespace {
+// Emit `m`, expecting std::runtime_error whose message contains `needle`.
+void expect_emit_error(ConstitutiveModel const &m, std::string_view needle) {
+  try {
+    [[maybe_unused]] auto const discarded = m.emit_compute_function();
+    ADD_FAILURE() << "expected emit_compute_function() to throw";
+  } catch (std::runtime_error const &e) {
+    EXPECT_NE(std::string_view{e.what()}.find(needle), std::string_view::npos)
+        << e.what();
+  }
+}
+} // namespace
+
+TEST(NegativePath, EmitRejectsRank4Inverse) {
+  ConstitutiveModel m("InvRank4");
+  auto c = m.add_tensor_input("C", 3, 4, roles::Other);
+  m.add_output("y", inv(c), roles::Other);
+  expect_emit_error(m, "tensor_inv of rank 4");
+}
+
+TEST(NegativePath, EmitRejectsRank4Power) {
+  ConstitutiveModel m("PowRank4");
+  auto c = m.add_tensor_input("C", 3, 4, roles::Other);
+  m.add_output("y", pow(c, cas::make_expression<cas::scalar_constant>(2.0)),
+               roles::Other);
+  expect_emit_error(m, "tensor_pow of rank 4");
+}
+
+TEST(NegativePath, EmitRejectsRank3Identity) {
+  ConstitutiveModel m("IdRank3");
+  auto x = m.add_tensor_input("x", 3, 3, roles::Other);
+  m.add_output("y", x, roles::Other);
+  m.add_output("z",
+               cas::make_expression<cas::identity_tensor>(std::size_t{3},
+                                                          std::size_t{3}),
+               roles::Other);
+  expect_emit_error(m, "identity_tensor of rank 3");
 }
 
 // ─── Duplicate-declaration guards (add-time) ─────────────────────────────
