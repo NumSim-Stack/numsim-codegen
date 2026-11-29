@@ -26,11 +26,8 @@ public:
   StandaloneCxxTarget(LinearAlgebraEmitter const &&) = delete;
   [[nodiscard]] auto emit(ConstitutiveModel const &model) const
       -> std::vector<EmittedFile> override;
-  // Up-front scope guards of the self-contained pipeline (implicit residual
-  // equations, tensor state variables), sharing the exact reason strings with
-  // the emit() throws (#137).
-  [[nodiscard]] auto can_emit(ConstitutiveModel const &model) const
-      -> std::expected<void, std::string> override;
+  // can_emit (#137): inherited dry run. The self-contained pipeline's shape
+  // guards live in ConstitutiveModel::self_contained_rejection().
   [[nodiscard]] auto target_name() const -> std::string override;
 
 private:

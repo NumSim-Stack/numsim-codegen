@@ -3,7 +3,9 @@
 
 #include <numsim_codegen/recipe.h>
 
+#include <exception>
 #include <expected>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -40,20 +42,34 @@ public:
   [[nodiscard]] virtual auto emit(ConstitutiveModel const &model) const
       -> std::vector<EmittedFile> = 0;
 
-  // Capability query (#137): would this target's UP-FRONT scope guards accept
-  // the recipe's shape? On rejection the error carries the exact reason string
-  // the matching emit() throw uses — one message, two transports — so a
-  // generic driver can skip-and-report without catching exceptions.
+  // Capability query (#137): would emit() succeed on this recipe? On rejection
+  // the error carries EXACTLY the message emit() throws (std::exception::what()),
+  // one message, two transports, so a generic driver can skip-and-report
+  // without catching exceptions.
   //
-  // Success does NOT guarantee emit() succeeds: can_emit checks only the
-  // up-front recipe-shape guards; emit-time validation (name collisions with
-  // synthesized members, unbound expression leaves, non-finite parameter
-  // defaults, pass-level checks) may still throw. The default implementation
-  // is conservatively permissive — it reports success ("try emit"), so a
-  // target without shape guards needs no override and one with them still
-  // rejects loudly inside emit().
-  [[nodiscard]] virtual auto can_emit(ConstitutiveModel const & /*model*/) const
+  // The default implementation is a DRY RUN: it calls emit() and discards the
+  // result, translating a std::exception into the unexpected value. The verdict
+  // therefore agrees with emit() by construction, for every guard a target has
+  // now or gains later (emit-time validation, name collisions, unbound leaves,
+  // non-finite defaults, pass-level CAS failures included): there is no second
+  // list of checks to keep in sync. emit() is const and pure (builds strings,
+  // writes nothing), so the query has no side effects; its cost is one
+  // emission. Only std::exception is translated: std::bad_alloc and
+  // non-std exceptions propagate, since they are not recipe verdicts.
+  //
+  // A target may override to reject cheaply before the full emission (the
+  // shipped targets do for their up-front shape guards), but an override must
+  // return the same message emit() throws and must end by delegating to
+  // Target::can_emit so the dry run still decides.
+  [[nodiscard]] virtual auto can_emit(ConstitutiveModel const &model) const
       -> std::expected<void, std::string> {
+    try {
+      [[maybe_unused]] auto const discarded = emit(model);
+    } catch (std::bad_alloc const &) {
+      throw;
+    } catch (std::exception const &e) {
+      return std::unexpected(std::string(e.what()));
+    }
     return {};
   }
 

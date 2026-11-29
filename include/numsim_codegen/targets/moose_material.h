@@ -38,9 +38,10 @@ public:
 
   [[nodiscard]] auto emit(ConstitutiveModel const &model) const
       -> std::vector<EmittedFile> override;
-  // Up-front scope guards (stateful inputs, evolution without local Newton,
-  // >1 tangent, `Jacobian_mult` name collision) as a query; shares the exact
-  // reason strings with the emit() throws (#137).
+  // Fast-path rejection of the up-front scope guards (stateful symbols,
+  // evolution without local Newton, >1 tangent, ...) with the exact emit()
+  // message, then the base class's dry run of emit() decides everything else
+  // (#137).
   [[nodiscard]] auto can_emit(ConstitutiveModel const &model) const
       -> std::expected<void, std::string> override;
   [[nodiscard]] auto target_name() const -> std::string override;

@@ -12,6 +12,7 @@
 
 #include <numsim_codegen/targets/target_factory.h>
 
+#include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -77,6 +78,8 @@ int main(int argc, char **argv) {
   }
 
   int exit_code = 0;
+  std::size_t emitted = 0;
+  std::size_t skipped = 0;
   for (auto const &entry : numsim::examples::registry()) {
     auto model = entry.build();
     // Capability query BEFORE emit (#137): a recipe outside the target's
@@ -87,14 +90,20 @@ int main(int argc, char **argv) {
     if (auto const supported = target->can_emit(model); !supported) {
       std::cout << entry.name << " -> " << target->target_name()
                 << " SKIPPED (" << supported.error() << ")\n";
+      ++skipped;
       continue;
     }
     std::cout << entry.name << " -> " << target->target_name() << "\n";
+    ++emitted;
     for (auto const &file : target->emit(model)) {
       if (!write_file(out_dir, file)) {
         exit_code = 2;
       }
     }
   }
+  // Summary on stdout so an all-skipped run (nothing written, exit 0 — a
+  // skip is not an error) is still visible in the log.
+  std::cout << "emitted " << emitted << ", skipped " << skipped << " of "
+            << (emitted + skipped) << " recipes via '" << target_kind << "'\n";
   return exit_code;
 }

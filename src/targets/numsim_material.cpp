@@ -923,17 +923,17 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
 auto NumSimMaterialTarget::can_emit(ConstitutiveModel const &model) const
     -> std::expected<void, std::string> {
   // Route exactly like emit(): residual recipes are judged against the Mode-B
-  // scope, everything else against the rate (rk_integrator) scope. Only the
-  // up-front shape guards are queried — emit-time validation (reserved-name /
-  // member collisions, unbound expression leaves, non-finite defaults) can
-  // still throw after a success here.
+  // scope, everything else against the rate (rk_integrator) scope. Those shape
+  // guards reject cheaply; emit-time validation (reserved-name / member
+  // collisions, unbound expression leaves, non-finite defaults) is decided by
+  // the base class's dry run of emit().
   auto reason = model.residual_equations().empty()
                     ? rate_scope_rejection(model)
                     : residual_scope_rejection(model);
   if (reason) {
     return std::unexpected(std::move(*reason));
   }
-  return {};
+  return Target::can_emit(model);
 }
 
 auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
