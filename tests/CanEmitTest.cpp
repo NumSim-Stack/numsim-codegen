@@ -166,6 +166,18 @@ TEST(CanEmit, MooseRejectsStatefulOutputWithEmitMessage) {
   EXPECT_EQ(verdict.error(), emit_throw_message(t, m));
 }
 
+// #148: app_name is target STATE, not recipe shape; the verdict must still see
+// the emit() rejection.
+TEST(CanEmit, MooseRejectsNonIdentifierAppNameWithEmitMessage) {
+  MooseMaterialTarget const t("not an identifier");
+  auto const m = build_elastic_shear();
+  auto const verdict = t.can_emit(m);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_NE(verdict.error().find("app_name"), std::string::npos)
+      << verdict.error();
+  EXPECT_EQ(verdict.error(), emit_throw_message(t, m));
+}
+
 // ─── NumSimMaterial: rate path ───────────────────────────────────────────────
 
 TEST(CanEmit, NumSimAcceptsRateRecipe) {
@@ -276,6 +288,16 @@ auto elastic_with_tangent(std::string tangent_of, std::string tangent_wrt,
     auto eps = m.add_tensor_input("eps", dim, 2, roles::Strain);
     m.add_output("stress", 2 * mu * eps, roles::Stress);
     m.add_algorithmic_tangent("C", tangent_of, tangent_wrt);
+    return m;
+  };
+}
+
+auto elastic_param_named(std::string name) -> Build {
+  return [=] {
+    ConstitutiveModel m("E");
+    auto mu = m.add_parameter(name, 0.5);
+    auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+    m.add_output("stress", 2 * mu * eps, roles::Stress);
     return m;
   };
 }
@@ -446,6 +468,10 @@ auto adversarial_recipes() -> std::vector<std::pair<std::string, Build>> {
     m.enable_local_newton();
     return m;
   });
+  v.emplace_back("param_generated_name_t1", elastic_param_named("t1"));
+  v.emplace_back("param_generated_name_T1", elastic_param_named("T1"));
+  v.emplace_back("param_dt", elastic_param_named("dt"));
+  v.emplace_back("param_ncg_prefix", residual_with("strain", "ncg_c", "stress", 2.0));
   v.emplace_back("stateful_output", [] {
     ConstitutiveModel m("StatefulOut");
     auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);

@@ -25,7 +25,9 @@
 #include <numsim_cas/scalar/scalar_operators.h>
 #include <numsim_cas/tensor/tensor_definitions.h>
 #include <numsim_cas/tensor/tensor_diff.h> // Phase 3b-1: diff(tensor, tensor)
+#include <numsim_cas/tensor/visitors/tensor_substitution.h> // #108 plastic: substitute σ→s_trial in n
 #include <numsim_cas/tensor_to_scalar/tensor_to_scalar_diff.h> // #108: diff(energy ψ, strain) → stress
+#include <numsim_cas/tensor_to_scalar/visitors/tensor_to_scalar_substitution.h> // #108 plastic: substitute σ→s_trial in yield f
 
 #include <cstddef>
 #include <format>
@@ -301,6 +303,12 @@ struct NewtonOptions {
 };
 
 // Declaration of a computed output that the generated function emits.
+//
+// #142: the expr variant carries a third alternative — a tensor_to_scalar
+// expression (e.g. trace(ε), von-Mises √(1.5·dev:dev)). Such an output is
+// SCALAR-valued (Kind::Scalar, `double &<name>_out` in the signature); only
+// its expression domain differs, so every variant visitor must route it
+// through the t2s emitter/collector rather than the scalar one.
 struct OutputDecl {
   enum class Kind { Scalar, Tensor };
 
@@ -308,7 +316,8 @@ struct OutputDecl {
   Kind kind;
   std::variant<
       cas::expression_holder<cas::scalar_expression>,
-      cas::expression_holder<cas::tensor_expression>>
+      cas::expression_holder<cas::tensor_expression>,
+      cas::expression_holder<cas::tensor_to_scalar_expression>>
       expr;
   std::size_t dim = 0;
   std::size_t rank = 0;
@@ -648,6 +657,30 @@ public:
     assert_output_name_available(name); // PR #78 review #2
     OutputDecl decl{name, OutputDecl::Kind::Tensor, expr, expr.get().dim(),
                     expr.get().rank(), std::move(role)};
+    m_outputs.push_back(std::move(decl));
+  }
+
+  // #142: scalar-from-tensor output — a tensor_to_scalar expression such as
+  // trace(ε), a dissipation density, or a von-Mises measure. The output is
+  // SCALAR-valued (Kind::Scalar, `double &<name>_out` out-parameter); only
+  // the expression domain differs from the plain-scalar overload. A role
+  // carrying a non-scalar expected_rank (e.g. roles::Stress) is rejected
+  // here: this output can never satisfy it, and name-based find_output_by_role
+  // would silently mis-route a rank-2 consumer to a scalar.
+  void add_output(std::string name,
+                  cas::expression_holder<cas::tensor_to_scalar_expression> expr,
+                  Role role = roles::Other) {
+    validate_role_attributes(role);
+    if (role.expected_rank.has_value() && *role.expected_rank != 0) {
+      throw std::runtime_error(std::format(
+          "ConstitutiveModel '{}': output '{}' is a tensor_to_scalar "
+          "expression (scalar-valued) but role '{}' expects rank {}. Use a "
+          "rank-0 role (e.g. roles::Dissipation) or roles::Other.",
+          m_name, name, role.name, *role.expected_rank));
+    }
+    assert_output_name_available(name); // PR #78 review #2
+    OutputDecl decl{name, OutputDecl::Kind::Scalar, expr, 0, 0,
+                    std::move(role)};
     m_outputs.push_back(std::move(decl));
   }
 
@@ -1014,6 +1047,234 @@ public:
                               std::move(strain_name)); // ∂σ/∂ε = ∂²ψ/∂ε²
     } catch (...) {
       m_outputs.pop_back();
+      throw;
+    }
+  }
+
+  // J2 radial-return front-end (#108, isotropic + associative + von-Mises).
+  //
+  // The author writes PHYSICS only:
+  //   `plastic_multiplier` — the scalar state variable Δγ (Newton unknown),
+  //                          from add_scalar_state_variable.
+  //   `trial_stress`       — the elastic-predictor stress s_trial(ε) (e.g.
+  //                          2G·dev(ε)); a tensor expression in the strain
+  //                          input.
+  //   `stress_symbol`      — a BARE stress-placeholder tensor leaf used only
+  //                          to write the yield function. It must NOT be a
+  //                          registered input (it is substituted out of every
+  //                          emitted expression; a registered leaf would emit
+  //                          as an unused parameter). Recovered by name for the
+  //                          differentiation + a leak check.
+  //   `yield`              — the yield function f(σ, Δγ) written against
+  //                          `stress_symbol` (and, via the hardening law, the
+  //                          state Δγ). E.g. f = ‖dev σ‖ − (σy + H·Δγ).
+  //   `return_coeff`       — the return coefficient c (2G for J2).
+  //
+  // and the helper DERIVES the associative radial return, reproducing the
+  // hand-written J2 return-map from physics:
+  //   n(σ)    = ∂f/∂σ                             (associative flow direction)
+  //   n_trial = n(σ)│_{σ = s_trial}               (radial return: n is constant
+  //                                                along the return path)
+  //   R(Δγ)   = f(s_trial, Δγ) − c·Δγ             (scalar consistency residual)
+  //   σ       = s_trial − c·Δγ·n_trial            (return-mapped stress output)
+  //   ∂σ/∂ε                                        (consistent tangent, wired via
+  //                                                add_algorithmic_tangent)
+  //
+  // ⚠ CONTRACT — this is J2 radial return, NOT a general "any yield" reducer.
+  // The reduction `R = f(s_trial) − c·Δγ` and `σ = s_trial − c·Δγ·n` are exact
+  // ONLY when the flow direction `n = ∂f/∂σ` is a UNIT DEVIATOR that stays fixed
+  // along the return path — i.e. an isotropic, associative, von-Mises yield
+  // written with the `‖dev σ‖` measure, and `return_coeff` chosen to match
+  // (`2G` for that measure). The caller owns this — it is NOT auto-checked,
+  // because a symbolic unit-deviator test is unsound in cas (trace(dev X) does
+  // not fold to zero; a numeric probe would bloat this public header). Passing
+  // a yield that violates it produces a SILENTLY WRONG material that a self-FD
+  // tangent check cannot detect (the tangent is consistent with the wrong
+  // stress by construction). Specifically UNSUPPORTED — will mis-emit with no
+  // error:
+  //   * pressure-dependent yields (Drucker-Prager `+α·tr σ`): n not deviatoric;
+  //   * the equivalent-stress form `f = √(3/2)·‖dev σ‖ − σy`: ‖n‖ = √(3/2) ≠ 1,
+  //     so no single `return_coeff` makes both R and σ correct — use `‖dev σ‖`;
+  //   * kinematic hardening / back-stress (evolving n): reduction assumes n_trial
+  //     frozen at trial (P3 below rejects the second tensor input it would need).
+  // The guards that ARE enforced: `stress_symbol` is a bare rank-2 leaf of
+  // `trial_stress`'s dimension, and the yield references no registered tensor
+  // symbol (input or tensor state variable) besides it (rejects back-stress and
+  // second-measure coupling).
+  //
+  // The strain input (the tangent's `wrt_input`) is recovered as the unique
+  // registered tensor input appearing in `trial_stress`.
+  //
+  // SCOPE (MVP): the plastic branch only — no elastic/plastic KKT switch
+  // (deferred, gated on cas piecewise #241) and no εᵖ tensor history. Also note
+  // `n = dev σ/‖dev σ‖` is singular (0/0 → NaN) at a purely volumetric trial
+  // state; the loading must have a non-zero deviatoric trial stress. There is
+  // no elastic/plastic KKT switch in the recipe: on a step whose trial state is
+  // INSIDE the yield surface (f(s_trial) < 0) backward_euler::solve() clamps
+  // Δγ to 0, so the stress is the elastic one, and NumSimMaterialTarget emits
+  // the consistent tangent with its implicit coupling term gated on the
+  // accepted increment being a root of R (not clamped), i.e. the elastic
+  // tangent there. This is the exact shape of the `J2Return` golden; the
+  // front-end derives it.
+  void add_j2_radial_return(
+      ScalarStateVariableHandle const &plastic_multiplier,
+      cas::expression_holder<cas::tensor_expression> const &trial_stress,
+      cas::expression_holder<cas::tensor_expression> const &stress_symbol,
+      cas::expression_holder<cas::tensor_to_scalar_expression> const &yield,
+      cas::expression_holder<cas::scalar_expression> const &return_coeff,
+      std::string stress_name,
+      std::string tangent_name) {
+    // (1) The plastic-multiplier handle must belong to this model.
+    [[maybe_unused]] auto const pm_idx = resolve_scalar_state_var_index_(
+        plastic_multiplier, "add_j2_radial_return");
+
+    // (2) Recover the placeholder leaf's name — it must be a single bare tensor
+    // LEAF, checked structurally. (`collect_tensor` only gathers leaf NAMES, so
+    // `2*sigma` / `dev(sigma)` would pass a name-count test; cas then
+    // differentiates / substitutes w.r.t. a non-leaf and silently derives
+    // `n == 0`, i.e. a stress with no return correction.)
+    auto const *ph_leaf =
+        stress_symbol.is_valid()
+            ? dynamic_cast<cas::tensor const *>(stress_symbol.data().get())
+            : nullptr;
+    if (ph_leaf == nullptr) {
+      throw std::runtime_error(std::format(
+          "ConstitutiveModel '{}': add_j2_radial_return's `stress_symbol` "
+          "must be a single bare tensor leaf (e.g. "
+          "cas::make_expression<cas::tensor>(\"sigma\", dim, 2)) used only to "
+          "write the yield function — not a compound expression.",
+          m_name));
+    }
+    std::string const sigma_name = ph_leaf->name();
+    // The placeholder is substituted by the trial stress, so it must be a rank-2
+    // tensor of the same dimension (else the derived flow direction mixes
+    // dimensions and the emitted material is ill-formed).
+    if (!trial_stress.is_valid() || ph_leaf->rank() != 2 ||
+        trial_stress.get().rank() != 2 ||
+        ph_leaf->dim() != trial_stress.get().dim()) {
+      throw std::runtime_error(std::format(
+          "ConstitutiveModel '{}': add_j2_radial_return's `stress_symbol` "
+          "'{}' (dim {}, rank {}) must be a rank-2 tensor of the same dimension "
+          "as `trial_stress` (dim {}, rank {}).",
+          m_name, sigma_name, ph_leaf->dim(), ph_leaf->rank(),
+          trial_stress.get().dim(), trial_stress.get().rank()));
+    }
+
+    // The placeholder must be a bare leaf, NOT a registered symbol: it is
+    // substituted out of every emitted expression, so a registered leaf would
+    // survive only as an unused function parameter. `m_tensor_symbols` (not just
+    // the inputs) so a tensor state variable's current/_old handle is caught too.
+    for (auto const &[nm, unused_handle] : m_tensor_symbols) {
+      if (nm == sigma_name) {
+        throw std::runtime_error(std::format(
+            "ConstitutiveModel '{}': add_j2_radial_return's `stress_symbol` "
+            "('{}') is a registered tensor symbol. The stress placeholder must be "
+            "a bare cas leaf (never add_tensor_input'd) — it is substituted out of "
+            "the residual and stress, and a registered leaf would emit as an "
+            "unused parameter.",
+            m_name, sigma_name));
+      }
+    }
+
+    // (3) The yield must depend on the placeholder, else ∂f/∂σ ≡ 0 (an inert
+    // zero flow direction and a degenerate elastic 'return').
+    LeafCollector fy;
+    fy.collect_t2s(yield);
+    bool yield_depends = false;
+    for (auto const &leaf : fy.tensor_names())
+      if (leaf == sigma_name) {
+        yield_depends = true;
+        break;
+      }
+    if (!yield_depends) {
+      throw std::runtime_error(std::format(
+          "ConstitutiveModel '{}': the yield function passed to "
+          "add_j2_radial_return does not depend on the stress placeholder "
+          "'{}'; ∂f/∂σ would be identically zero (no plastic flow). Write the "
+          "yield in terms of `stress_symbol`.",
+          m_name, sigma_name));
+    }
+
+    // (3b) The yield must reference NO registered tensor symbol — only the bare
+    // stress placeholder (plus scalars: Δγ, params). A registered tensor leaf in
+    // the yield (an input OR a tensor state variable's current/_old handle) means
+    // a back-stress / second tensor measure (kinematic hardening, a second
+    // strain), whose coupling the frozen-`n_trial` radial-return reduction does
+    // not capture and which the single-`wrt_input` tangent would silently omit.
+    // Reject it loudly rather than emit a wrong material. (The strain enters
+    // legitimately only through `trial_stress`, never the yield.)
+    for (auto const &leaf : fy.tensor_names()) {
+      if (leaf == sigma_name) continue;
+      for (auto const &[nm, unused_handle] : m_tensor_symbols) {
+        if (nm == leaf) {
+          throw std::runtime_error(std::format(
+              "ConstitutiveModel '{}': the yield passed to add_j2_radial_return "
+              "references registered tensor symbol '{}' besides the stress "
+              "placeholder '{}'. J2 radial return supports only an isotropic "
+              "yield f(σ, Δγ) — a back-stress or second tensor measure (kinematic "
+              "hardening, a second strain) is not reducible this way and its "
+              "coupling would be dropped from the consistent tangent.",
+              m_name, leaf, sigma_name));
+        }
+      }
+    }
+
+    // (4) Recover the strain input: the unique registered tensor input that the
+    // trial stress depends on (the tangent differentiates σ w.r.t. it).
+    LeafCollector ts;
+    ts.collect_tensor(trial_stress);
+    std::string strain_name;
+    for (auto const &leaf : ts.tensor_names()) {
+      for (auto const &in : m_inputs_cache) {
+        if (in.name == leaf) {
+          if (!strain_name.empty() && strain_name != leaf) {
+            throw std::runtime_error(std::format(
+                "ConstitutiveModel '{}': add_j2_radial_return could not "
+                "identify a unique strain input — `trial_stress` depends on more "
+                "than one registered tensor input ('{}' and '{}'). The MVP "
+                "supports a single strain measure.",
+                m_name, strain_name, leaf));
+          }
+          strain_name = leaf;
+        }
+      }
+    }
+    if (strain_name.empty()) {
+      throw std::runtime_error(std::format(
+          "ConstitutiveModel '{}': add_j2_radial_return's `trial_stress` "
+          "references no registered tensor input — the consistent tangent has "
+          "nothing to differentiate against. Build the trial stress from an "
+          "add_tensor_input strain leaf.",
+          m_name));
+    }
+
+    // (5) Derive the return map. n = ∂f/∂σ; evaluate n and f at the trial state
+    // by substituting the placeholder with the trial stress.
+    auto n = cas::diff(yield, stress_symbol);              // ∂f/∂σ (tensor)
+    auto f_trial = cas::substitute(yield, stress_symbol, trial_stress); // t2s
+    auto n_trial = cas::substitute(n, stress_symbol, trial_stress);     // tensor
+    auto dg = plastic_multiplier.current;
+    auto residual = f_trial - return_coeff * dg;           // R(Δγ) = f(s_trial)−c·Δγ
+    auto stress = trial_stress - (return_coeff * dg) * n_trial; // σ = s_trial−c·Δγ·n
+
+    // (6) Commit. Order: residual → stress output → tangent, with rollback so a
+    // late failure (bad tangent name, collision) leaves the model unchanged
+    // (strong exception guarantee). Each add_* validates fully before it
+    // mutates, so at any throw point exactly the earlier-committed pieces are
+    // present — the pops are unconditional (matching add_hyperelastic_potential).
+    add_scalar_residual_equation(plastic_multiplier, std::move(residual),
+                                 "J2 consistency residual (derived)");
+    try {
+      add_output(stress_name, std::move(stress), roles::Stress);
+      try {
+        add_algorithmic_tangent(std::move(tangent_name), std::move(stress_name),
+                                std::move(strain_name)); // ∂σ/∂ε
+      } catch (...) {
+        m_outputs.pop_back();
+        throw;
+      }
+    } catch (...) {
+      m_residual_equations.pop_back();
       throw;
     }
   }
@@ -1934,6 +2195,54 @@ inline auto render_compute_function(
     os << ">\n";
   }
   os << "inline void " << model.name() << "_compute(\n";
+
+  // issue #79: reject colliding parameter names on the POST-synthesis argument
+  // list — the single sound point to do so. The lowering passes synthesise
+  // outputs (`<sv>_residual` / `<sv>_jacobian`) and the renderer appends `_out`
+  // to every output / solved-state parameter, so the final identifier of a
+  // parameter is only knowable here, after passes have run. A user declaration
+  // that renders to the same identifier as another parameter (e.g. an input
+  // `x_out` vs the out-param for an output `x`; an input `<sv>_residual_out`
+  // vs the out-param for the synthesised `<sv>_residual`; a tangent `t` whose
+  // `t_out` aliases an input) would otherwise emit duplicate parameters —
+  // ill-formed C++ that only fails at the downstream compile. Checking the
+  // rendered identifiers (not guessed suffixes on the pristine recipe) is
+  // complete and free of false positives: it fires exactly when two parameters
+  // would share a name, whatever lowering path produced them.
+  {
+    auto arg_identifier = [](ArgSpec const &a) -> std::string {
+      switch (a.role) {
+      case ArgSpec::Role::TensorOutput:
+      case ArgSpec::Role::TensorTangentOutput:
+      case ArgSpec::Role::ScalarOutput:
+      case ArgSpec::Role::NewtonStateOut:
+        return a.name + "_out";
+      case ArgSpec::Role::TensorInput:
+      case ArgSpec::Role::ScalarParam:
+      case ArgSpec::Role::ScalarInput:
+      case ArgSpec::Role::StateOld:
+      case ArgSpec::Role::StateCurrentRead:
+      case ArgSpec::Role::TimeStep:
+        return a.name;
+      }
+      return a.name; // unreachable; all roles enumerated above
+    };
+    std::set<std::string> seen;
+    for (auto const &a : canonical_arguments(model)) {
+      auto id = arg_identifier(a);
+      if (!seen.insert(id).second) {
+        throw std::runtime_error(std::format(
+            "ConstitutiveModel '{}': generated compute function would emit two "
+            "parameters named '{}'. This happens when a user symbol/output "
+            "renders to the same identifier as another parameter — most often a "
+            "declared name colliding with a generated out-parameter (`<name>_out`) "
+            "or with a synthesised residual/Jacobian output (`<state>_residual` / "
+            "`<state>_jacobian`). Rename the offending symbol, output, or state "
+            "variable.",
+            model.name(), id));
+      }
+    }
+  }
 
   // Signature built from the canonical argument list (issue #77) — the
   // exact order backends must reproduce in their call-sites.

@@ -1,6 +1,7 @@
 #include <numsim_codegen/targets/moose_material.h>
 
 #include <numsim_codegen/code_emit/spectral_decompose_emit.h>
+#include <numsim_codegen/passes/symbol_validation_pass.h>
 #include <numsim_codegen/recipe.h>
 
 #include <cmath>
@@ -477,8 +478,27 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
 // state initials) throws from the emitters; can_emit sees it through the
 // base-class dry run. A new up-front guard goes here: it must RETURN (never
 // throw) its reason.
-auto scope_rejection(ConstitutiveModel const &model)
-    -> std::optional<std::string> {
+auto scope_rejection(ConstitutiveModel const &model,
+                     std::string const &app_name) -> std::optional<std::string> {
+  // issue #143: `app_name` lands inside the generated
+  // `registerMooseObject("<app_name>", ...)` string literal. Strictly, only
+  // `"`, `\` and control characters can break the literal — but MOOSE app
+  // names are the app's registered class name, which is identifier-shaped
+  // by construction ("MyApp", "MooseTestApp"). So reuse the same
+  // locale-independent identifier check the model name gets, rather than
+  // merely escaping: an escaped-but-misspelled app name would compile and
+  // then silently never register with the running app. This is therefore
+  // deliberately stricter than literal-safety requires (a space or keyword
+  // would be *safe* in the literal, just never a real MOOSE app name) —
+  // relax to an escape-only policy if a real consumer ever hits it.
+  if (!SymbolValidationPass::is_valid_cxx_identifier(app_name)) {
+    return "MooseMaterialTarget: app_name '" + app_name +
+           "' is not an identifier. It is embedded in "
+           "registerMooseObject(\"<app_name>\", ...) and must match the MOOSE "
+           "app's registered class name, which is always identifier-shaped "
+           "(e.g. \"MyApp\").";
+  }
+
   // issue #7: MOOSE's RankTwoTensor/RankFourTensor are ALWAYS 3D
   // (LIBMESH_DIM = 3). A dim != 3 recipe would emit tmech::adaptor reads
   // with dim-2 strides over 3x3 storage — a silent miscompute, not a
@@ -601,7 +621,7 @@ auto MooseMaterialTarget::can_emit(ConstitutiveModel const &model) const
     -> std::expected<void, std::string> {
   // Cheap shape rejection first; the dry run in the base decides the rest
   // (emit-time validation: rank storage, non-finite defaults, app_name, ...).
-  if (auto reason = scope_rejection(model)) {
+  if (auto reason = scope_rejection(model, m_app_name)) {
     return std::unexpected(std::move(*reason));
   }
   return Target::can_emit(model);
@@ -609,7 +629,7 @@ auto MooseMaterialTarget::can_emit(ConstitutiveModel const &model) const
 
 auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
     -> std::vector<EmittedFile> {
-  if (auto const reason = scope_rejection(model)) {
+  if (auto const reason = scope_rejection(model, m_app_name)) {
     throw std::runtime_error(*reason);
   }
   return {

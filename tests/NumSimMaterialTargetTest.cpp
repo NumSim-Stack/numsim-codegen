@@ -193,6 +193,22 @@ TEST(NumSimMaterialTarget, EmitsTensorStressOutput) {
   EXPECT_NE(h.find("void update_stress() {"), std::string::npos) << h;
 }
 
+// #142: a tensor_to_scalar output (scalar-from-tensor, e.g. trace(strain)) is
+// expressible on the recipe but this target's output wiring does not support
+// it yet — the guard must reject LOUDLY (never bad_variant_access, never a
+// silently dropped output).
+TEST(NumSimMaterialTarget, RejectsTensorToScalarOutput) {
+  ConstitutiveModel m("WithT2sOutput");
+  auto K = m.add_parameter("K", -1.0);
+  auto a = m.add_scalar_state_variable("a", make_expression<scalar_constant>(0.0));
+  m.add_scalar_evolution_equation(a, K * a.current);
+  auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
+  m.add_output("tr_strain", trace(eps));
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("tensor_to_scalar"), std::string::npos) << msg;
+  EXPECT_NE(msg.find("tr_strain"), std::string::npos) << msg;
+}
+
 // A tensor input named like a synthesized member must be rejected (it would
 // emit a duplicate `m_rate` member). The recipe permits the name (it isn't a
 // recipe-reserved word); the emitter's uniqueness guard catches it.
@@ -345,6 +361,22 @@ auto build_return_map() -> ConstitutiveModel {
   m.add_scalar_residual_equation(z, z.current - c * trace(eps));
   m.add_output("stress", z.current * eps);
   return m;
+}
+
+// #142 review: the residual (Mode-B) path has its own output loop, so it needs
+// its own rejection — the guard must fire there too.
+TEST(NumSimMaterialTarget, RejectsTensorToScalarOutputOnResidualPath) {
+  ConstitutiveModel m("ReturnMapT2s");
+  auto c = m.add_parameter("c", 2.0);
+  auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
+  auto z =
+      m.add_scalar_state_variable("z", make_expression<scalar_constant>(0.0));
+  m.add_scalar_residual_equation(z, z.current - c * trace(eps));
+  m.add_output("stress", z.current * eps);
+  m.add_output("tr_strain", trace(eps));
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("tensor_to_scalar"), std::string::npos) << msg;
+  EXPECT_NE(msg.find("tr_strain"), std::string::npos) << msg;
 }
 
 // The emitted residual material conforms to the Mode-B (backward_euler caller-
@@ -650,6 +682,38 @@ TEST(NumSimMaterialTarget, EmitsConsistentTangentForResidualMaterial) {
   ASSERT_NE(solve_at, std::string::npos);
   ASSERT_NE(tangent_at, std::string::npos);
   EXPECT_LT(solve_at, tangent_at) << "tangent must use the converged state";
+}
+
+// The coupling term is gated on the increment not having been clamped, and the
+// gate must not call the (possibly shared) solver a second time: a probe solve
+// would overwrite its converged() flag on every elastic step.
+TEST(NumSimMaterialTarget, GatesTangentCouplingWithoutASecondSolve) {
+  auto m = build_return_map();
+  m.add_algorithmic_tangent("dstress_dstrain", "stress", "strain");
+  auto const h = header_of(NumSimMaterialTarget{}.emit(m));
+  EXPECT_NE(h.find("const bool ncg_at_root = !(dz > ncg_last_increment);"),
+            std::string::npos)
+      << h;
+  EXPECT_NE(h.find("if (ncg_at_root) {"), std::string::npos) << h;
+  auto const first = h.find("m_solver.get().solve(");
+  ASSERT_NE(first, std::string::npos);
+  EXPECT_EQ(h.find("m_solver.get().solve(", first + 1), std::string::npos) << h;
+
+  // Without a tangent no gate is emitted.
+  auto const plain = header_of(NumSimMaterialTarget{}.emit(build_return_map()));
+  EXPECT_EQ(plain.find("ncg_"), std::string::npos) << plain;
+}
+
+// The `ncg_` prefix is reserved for the emitted gate locals.
+TEST(NumSimMaterialTarget, RejectsReservedPrefixOnResidualMaterial) {
+  ConstitutiveModel m("PrefixClash");
+  auto c = m.add_parameter("ncg_at_root", 2.0);
+  auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
+  auto z =
+      m.add_scalar_state_variable("z", make_expression<scalar_constant>(0.0));
+  m.add_scalar_residual_equation(z, z.current - c * trace(eps));
+  m.add_output("stress", z.current * eps);
+  EXPECT_NE(emit_throw_message(m).find("rename"), std::string::npos);
 }
 
 // A tangent can only differentiate a TENSOR (stress) output.

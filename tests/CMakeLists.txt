@@ -38,6 +38,7 @@ add_executable(numsim_codegen_tests
     NumSimMaterialTargetTest.cpp
     TargetFactoryTest.cpp
     CanEmitTest.cpp
+    NegativePathTest.cpp
     CalculiXTargetTest.cpp
 )
 
@@ -88,6 +89,10 @@ set(GENERATED_PIECEWISE_T2S_HEADER
 # Verification spine (#90): nonlinear-stress consistent-tangent FD compile-check.
 set(GENERATED_TANGENT_HEADER
     ${CMAKE_CURRENT_BINARY_DIR}/generated/TangentCheck.h)
+# #142: tensor_to_scalar OUTPUT compile-check — scalar-from-tensor outputs
+# (trace, von-Mises-like) emitted as `double &<name>_out` parameters.
+set(GENERATED_T2S_OUTPUT_HEADER
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/T2sOutputCheck.h)
 # Issue #8: user symbols named like generated identifiers (t0/t1 CSE temps,
 # T0/T1 template parameters) — compiling this header IS the regression gate.
 set(GENERATED_RESERVED_HEADER
@@ -98,6 +103,7 @@ add_custom_command(
            ${GENERATED_NEWTON_HEADER} ${GENERATED_AUTOCAT_HEADER}
            ${GENERATED_COUPLED_HEADER} ${GENERATED_PIECEWISE_HEADER}
            ${GENERATED_PIECEWISE_T2S_HEADER} ${GENERATED_TANGENT_HEADER}
+           ${GENERATED_T2S_OUTPUT_HEADER}
            ${GENERATED_RESERVED_HEADER}
     COMMAND ${CMAKE_COMMAND} -E make_directory
             ${CMAKE_CURRENT_BINARY_DIR}/generated
@@ -106,6 +112,7 @@ add_custom_command(
             ${GENERATED_NEWTON_HEADER} ${GENERATED_AUTOCAT_HEADER}
             ${GENERATED_COUPLED_HEADER} ${GENERATED_PIECEWISE_HEADER}
             ${GENERATED_PIECEWISE_T2S_HEADER} ${GENERATED_TANGENT_HEADER}
+            ${GENERATED_T2S_OUTPUT_HEADER}
             ${GENERATED_RESERVED_HEADER}
     DEPENDS generate_compile_check_recipe
     COMMENT "Generating compile-check headers via numsim-codegen"
@@ -133,6 +140,7 @@ add_executable(compile_check_driver
     ${GENERATED_PIECEWISE_HEADER}
     ${GENERATED_PIECEWISE_T2S_HEADER}
     ${GENERATED_TANGENT_HEADER}
+    ${GENERATED_T2S_OUTPUT_HEADER}
     ${GENERATED_RESERVED_HEADER})
 target_include_directories(compile_check_driver
     PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated ${eigen3_SOURCE_DIR}
@@ -413,12 +421,14 @@ if(_ncg_materials_inc AND _ncg_core_inc)
         ${CMAKE_CURRENT_BINARY_DIR}/generated/J2Swift.h)
     set(GENERATED_J2PATHDEP_HEADER
         ${CMAKE_CURRENT_BINARY_DIR}/generated/J2PathDep.h)
+    set(GENERATED_J2DERIVED_HEADER
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/J2ReturnDerived.h)
     add_custom_command(
         OUTPUT ${GENERATED_LINEAR_HEADER} ${GENERATED_NONLINEAR_HEADER}
                ${GENERATED_VISCO_HEADER} ${GENERATED_RETURNMAP_HEADER}
                ${GENERATED_RETURNMAP_CUBIC_HEADER} ${GENERATED_J2_HEADER}
                ${GENERATED_J2_VOCE_HEADER} ${GENERATED_J2_SWIFT_HEADER}
-               ${GENERATED_J2PATHDEP_HEADER}
+               ${GENERATED_J2PATHDEP_HEADER} ${GENERATED_J2DERIVED_HEADER}
         COMMAND ${CMAKE_COMMAND} -E make_directory
                 ${CMAKE_CURRENT_BINARY_DIR}/generated
         COMMAND $<TARGET_FILE:generate_numsim_material_check>
@@ -426,7 +436,7 @@ if(_ncg_materials_inc AND _ncg_core_inc)
                 ${GENERATED_VISCO_HEADER} ${GENERATED_RETURNMAP_HEADER}
                 ${GENERATED_RETURNMAP_CUBIC_HEADER} ${GENERATED_J2_HEADER}
                 ${GENERATED_J2_VOCE_HEADER} ${GENERATED_J2_SWIFT_HEADER}
-                ${GENERATED_J2PATHDEP_HEADER}
+                ${GENERATED_J2PATHDEP_HEADER} ${GENERATED_J2DERIVED_HEADER}
         DEPENDS generate_numsim_material_check
         COMMENT "Generating numsim-materials rate materials via NumSimMaterialTarget"
         VERBATIM)
@@ -437,7 +447,7 @@ if(_ncg_materials_inc AND _ncg_core_inc)
         ${GENERATED_VISCO_HEADER} ${GENERATED_RETURNMAP_HEADER}
         ${GENERATED_RETURNMAP_CUBIC_HEADER} ${GENERATED_J2_HEADER}
         ${GENERATED_J2_VOCE_HEADER} ${GENERATED_J2_SWIFT_HEADER}
-        ${GENERATED_J2PATHDEP_HEADER})
+        ${GENERATED_J2PATHDEP_HEADER} ${GENERATED_J2DERIVED_HEADER})
     # numsim-materials, numsim-core, Eigen and tmech are header-only and included
     # as SYSTEM so their warnings stay silent under the first-party -Werror gate.
     # tmech (via cas's CPM) is needed for the tensor-stress material/test.

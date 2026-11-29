@@ -9,6 +9,8 @@
 
 #include <gtest/gtest.h>
 
+#include <string_view>
+
 namespace numsim::codegen {
 
 TEST(Recipe, ScalarRecipeProducesValidFunctionSignature) {
@@ -92,6 +94,69 @@ TEST(Recipe, MultipleOutputsShareCseAcrossBody) {
   EXPECT_EQ(sin_count, 1u)
       << "Shared sin(a*x) should be emitted exactly once. got:\n"
       << src;
+}
+
+// ─── #142: tensor_to_scalar outputs (scalar-from-tensor) ─────────────────────
+
+// A t2s expression (trace(ε)) declared as an output is SCALAR-valued: the
+// generated signature carries `double &<name>_out` and the body routes
+// through the t2s emitter (tmech::trace).
+TEST(Recipe, TensorToScalarOutputEmitsScalarSignature) {
+  ConstitutiveModel m("TraceOut");
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_output("tr_eps", trace(eps));
+
+  ASSERT_EQ(m.outputs().size(), 1u);
+  EXPECT_EQ(m.outputs()[0].kind, OutputDecl::Kind::Scalar);
+
+  auto src = m.emit_compute_function();
+  EXPECT_NE(src.find("double &tr_eps_out"), std::string::npos)
+      << "got:\n" << src;
+  EXPECT_NE(src.find("tmech::trace"), std::string::npos) << "got:\n" << src;
+  EXPECT_NE(src.find("tr_eps_out = "), std::string::npos) << "got:\n" << src;
+}
+
+// Duplicate-name rejection covers the new overload too.
+TEST(Recipe, TensorToScalarOutputRejectsDuplicateName) {
+  ConstitutiveModel m("DupT2s");
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_output("q", trace(eps));
+  EXPECT_THROW(m.add_output("q", trace(eps)), std::runtime_error);
+  // ...and against an existing symbol name.
+  EXPECT_THROW(m.add_output("eps", trace(eps)), std::runtime_error);
+}
+
+// Role attribute check: a rank-0 role passes; a role expecting rank 2 can
+// never be satisfied by a scalar-valued output and throws at add time.
+TEST(Recipe, TensorToScalarOutputRoleRankCheck) {
+  ConstitutiveModel m("RoleT2s");
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_output("diss", trace(eps), roles::Dissipation); // expected_rank == 0
+  try {
+    m.add_output("bad", trace(eps), roles::Stress); // expected_rank == 2
+    FAIL() << "expected throw on rank-2 role for a t2s (scalar) output";
+  } catch (std::exception const &e) {
+    EXPECT_NE(std::string(e.what()).find("rank"), std::string::npos)
+        << e.what();
+  }
+  // The rejected output must not have been recorded.
+  EXPECT_EQ(m.outputs().size(), 1u);
+}
+
+// A t2s output referencing an undeclared tensor leaf is caught by
+// SymbolValidationPass at emit time (the same guarantee scalar/tensor
+// outputs have — the new variant alternative must not bypass it).
+TEST(Recipe, TensorToScalarOutputValidatesLeaves) {
+  ConstitutiveModel m("T2sLeaves");
+  auto bogus = cas::make_expression<cas::tensor>("undeclared_eps", 3, 2);
+  m.add_output("tr", trace(bogus));
+  try {
+    m.validate();
+    FAIL() << "expected throw on undeclared tensor leaf in a t2s output";
+  } catch (std::exception const &e) {
+    EXPECT_NE(std::string(e.what()).find("undeclared_eps"), std::string::npos)
+        << e.what();
+  }
 }
 
 // ─── Phase D: implicit residual equations (strain-coupled state) ─────────────
@@ -308,6 +373,103 @@ TEST(Recipe, ResidualRejectsForeignHandle) {
   }
 }
 
+// ─── Derived-name collisions (issue #79) ────────────────────────────────
+//
+// The lowering passes synthesise `<sv>_residual` / `<sv>_jacobian` outputs and
+// the renderer appends `_out` to every output / solved-state parameter, so a
+// parameter's final identifier is only knowable AFTER passes run. A user
+// declaration that renders to the same identifier as another parameter would
+// emit duplicate C++ parameters. This is detected at emit time against the
+// actual rendered argument list (sound — no false positives, whatever lowering
+// path produced the names). (`<sv>_old` clashes are caught earlier, at add
+// time — see StateVariableTest — because the paired symbol is registered
+// eagerly.)
+
+// An input whose name equals another output's out-parameter identifier collides.
+TEST(Recipe, EmitRejectsOutParamVsInputCollision) {
+  ConstitutiveModel m("OutParamClash");
+  // Output `stress` emits the out-param `stress_out`; an input literally named
+  // `stress_out` renders to the same identifier.
+  auto stress_out = m.add_scalar_input("stress_out");
+  m.add_output("stress", 2 * stress_out);
+  try {
+    [[maybe_unused]] auto const discarded = m.emit_compute_function();
+    FAIL() << "expected emit to reject the duplicate parameter";
+  } catch (std::runtime_error const &e) {
+    std::string const msg = e.what();
+    EXPECT_NE(msg.find("stress_out"), std::string::npos) << msg;
+    EXPECT_NE(msg.find("two"), std::string::npos) << msg;
+  }
+}
+
+// An input colliding with the SYNTHESISED residual output's out-parameter
+// (`<sv>_residual_out`) — the two-hop name the pristine-recipe guard missed.
+TEST(Recipe, EmitRejectsSynthesisedResidualOutParamCollision) {
+  ConstitutiveModel m("ResidualOutClash");
+  // `alpha` carries a rate → TimeIntegrationPass synthesises output
+  // `alpha_residual` → renderer emits out-param `alpha_residual_out`.
+  auto bad = m.add_scalar_input("alpha_residual_out");
+  auto alpha = m.add_scalar_state_variable(
+      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+  m.add_scalar_evolution_equation(alpha, bad); // rate references the input
+  try {
+    [[maybe_unused]] auto const discarded = m.emit_compute_function();
+    FAIL() << "expected emit to reject the duplicate parameter";
+  } catch (std::runtime_error const &e) {
+    std::string const msg = e.what();
+    EXPECT_NE(msg.find("alpha_residual_out"), std::string::npos) << msg;
+  }
+}
+
+// A tangent's out-parameter (`<tangent>_out`) colliding with an input.
+TEST(Recipe, EmitRejectsTangentOutParamVsInputCollision) {
+  ConstitutiveModel m("TangentOutClash");
+  auto mu = m.add_parameter("mu", 0.5);
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_output("stress", 2 * mu * eps, roles::Stress);
+  m.add_algorithmic_tangent("dstress_deps", "stress", "eps");
+  // Input rendering to the tangent's out-param identifier `dstress_deps_out`.
+  [[maybe_unused]] auto const clash =
+      m.add_tensor_input("dstress_deps_out", 3, 4, roles::Other);
+  try {
+    [[maybe_unused]] auto const discarded = m.emit_compute_function();
+    FAIL() << "expected emit to reject the duplicate parameter";
+  } catch (std::runtime_error const &e) {
+    std::string const msg = e.what();
+    EXPECT_NE(msg.find("dstress_deps_out"), std::string::npos) << msg;
+  }
+}
+
+// Regression: the check must NOT reject the passes' OWN synthesis. A normal
+// external-driver evolution recipe legitimately produces `alpha_residual` /
+// `alpha_jacobian` outputs — emit must succeed and emit their out-params.
+TEST(Recipe, LegitimateResidualSynthesisStillEmits) {
+  ConstitutiveModel m("LegitResidual");
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_output("stress", eps, roles::Stress);
+  auto alpha = m.add_scalar_state_variable(
+      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+  m.add_scalar_evolution_equation(
+      alpha, cas::make_expression<cas::scalar_constant>(0.5));
+  std::string src;
+  EXPECT_NO_THROW(src = m.emit_compute_function());
+  EXPECT_NE(src.find("alpha_residual_out"), std::string::npos) << src;
+  EXPECT_NE(src.find("alpha_jacobian_out"), std::string::npos) << src;
+}
+
+// Regression (no false positive): a state variable WITHOUT an evolution
+// equation never synthesises `<sv>_residual`, so an output named
+// `<sv>_residual` is a legitimate, collision-free name. validate() must not
+// reject it (the old pristine-recipe guard wrongly did).
+TEST(Recipe, StateVarWithoutEvolutionAllowsResidualNamedOutput) {
+  ConstitutiveModel m("NoEvoResidualName");
+  auto x = m.add_scalar_input("x");
+  [[maybe_unused]] auto const alpha = m.add_scalar_state_variable(
+      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+  m.add_output("alpha_residual", 2 * x); // no synthesis for this state var
+  EXPECT_NO_THROW(m.validate());
+}
+
 // ── #108 add_hyperelastic_potential guards ──────────────────────────────────
 
 TEST(Recipe, HyperelasticPotentialDerivesStressAndTangent) {
@@ -368,6 +530,198 @@ TEST(Recipe, HyperelasticPotentialRollsBackStressOutputOnBadTangentName) {
   EXPECT_EQ(m.outputs().size(), 0u) << "stress output must be rolled back";
   EXPECT_NO_THROW(m.add_hyperelastic_potential("S", mu * dot(E), E, "dS_dE"));
   EXPECT_EQ(m.outputs().size(), 1u);
+}
+
+// ── #108 add_j2_radial_return guards ────────────────────────────────────────
+
+namespace {
+// Build a well-formed J2 recipe up to (but not including) the helper call.
+struct J2Fixture {
+  ConstitutiveModel m{"J2"};
+  cas::expression_holder<cas::scalar_expression> G = m.add_parameter("G", 80.0);
+  cas::expression_holder<cas::scalar_expression> sy = m.add_parameter("sy", 1.0);
+  cas::expression_holder<cas::tensor_expression> eps =
+      m.add_tensor_input("strain", 3, 2, roles::Strain);
+  ConstitutiveModel::ScalarStateVariableHandle dg = m.add_scalar_state_variable(
+      "dgamma", cas::make_expression<cas::scalar_constant>(0.0));
+  cas::expression_holder<cas::tensor_expression> sig =
+      cas::make_expression<cas::tensor>("sigma", 3, 2);
+  cas::expression_holder<cas::tensor_expression> s_trial = 2.0 * G * dev(eps);
+};
+} // namespace
+
+namespace {
+// Run `call`, expecting a std::runtime_error whose message contains `needle`, so
+// each guard test pins ITS guard rather than any incidental throw.
+template <class F>
+void expect_runtime_error_containing(F &&call, std::string_view needle) {
+  try {
+    call();
+    ADD_FAILURE() << "expected std::runtime_error containing: " << needle;
+  } catch (std::runtime_error const &e) {
+    EXPECT_NE(std::string_view{e.what()}.find(needle), std::string_view::npos)
+        << e.what();
+  }
+}
+} // namespace
+
+TEST(Recipe, J2RadialReturnDerivesResidualStressAndTangent) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto yield = norm(dev(f.sig)) - f.sy; // f = ‖dev σ‖ − σy
+  EXPECT_NO_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield,
+                                           2.0 * f.G, "stress", "dstress"));
+  EXPECT_EQ(f.m.outputs().size(), 1u);          // stress
+  EXPECT_EQ(f.m.residual_equations().size(), 1u); // R(Δγ)
+  EXPECT_TRUE(f.m.algorithmic_tangent_enabled());
+}
+
+TEST(Recipe, J2RadialReturnRejectsRegisteredPlaceholder) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto reg = f.m.add_tensor_input("sigma_in", 3, 2, roles::Other); // registered
+  auto yield = norm(dev(reg)) - f.sy;
+  EXPECT_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, reg, yield, 2.0 * f.G,
+                                        "stress", "dstress"),
+               std::runtime_error);
+}
+
+TEST(Recipe, J2RadialReturnRejectsStressIndependentYield) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  // Depends on an UNREGISTERED leaf, not on the placeholder σ — so the only
+  // guard that can fire is the stress-dependence one (a registered ε here would
+  // trip the back-stress guard first and make this test vacuous).
+  auto other = make_expression<tensor>("other", 3, 2);
+  auto yield = norm(dev(other)) - f.sy;
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield, 2.0 * f.G,
+                                 "stress", "dstress");
+      },
+      "does not depend on the stress placeholder");
+}
+
+// P3: a back-stress / second tensor input in the yield is not J2-reducible and
+// its coupling would be dropped from the single-input tangent — reject loudly.
+TEST(Recipe, J2RadialReturnRejectsBackStressInYield) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto beta = f.m.add_tensor_input("beta", 3, 2, roles::Other); // back-stress
+  auto yield = norm(dev(f.sig) - beta) - f.sy; // kinematic-hardening form
+  EXPECT_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield, 2.0 * f.G,
+                                        "stress", "dstress"),
+               std::runtime_error);
+}
+
+TEST(Recipe, J2RadialReturnRollsBackOnBadTangentName) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto yield = norm(dev(f.sig)) - f.sy;
+  EXPECT_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield, 2.0 * f.G,
+                                        "stress", "bad name"),
+               std::runtime_error);
+  // Both the stress output AND the residual equation must be rolled back.
+  EXPECT_EQ(f.m.outputs().size(), 0u) << "stress output must be rolled back";
+  EXPECT_EQ(f.m.residual_equations().size(), 0u)
+      << "residual equation must be rolled back";
+  EXPECT_NO_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield,
+                                           2.0 * f.G, "stress", "dstress"));
+}
+
+// The placeholder must be a bare LEAF, not merely a tensor expression with one
+// leaf name: with `dev(sigma)` cas differentiates w.r.t. a non-leaf and the
+// derived flow direction silently collapses to zero (stress == s_trial).
+TEST(Recipe, J2RadialReturnRejectsCompoundPlaceholder) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto compound = dev(f.sig);
+  auto yield = norm(compound) - f.sy;
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, f.s_trial, compound, yield, 2.0 * f.G,
+                                 "stress", "dstress");
+      },
+      "bare tensor leaf");
+  EXPECT_EQ(f.m.outputs().size(), 0u);
+  EXPECT_EQ(f.m.residual_equations().size(), 0u);
+}
+
+TEST(Recipe, J2RadialReturnRejectsPlaceholderDimensionMismatch) {
+  using namespace numsim::cas;
+  J2Fixture f; // trial stress is dim 3
+  auto sig2 = make_expression<tensor>("sigma", 2, 2);
+  auto yield = norm(dev(sig2)) - f.sy;
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, f.s_trial, sig2, yield, 2.0 * f.G,
+                                 "stress", "dstress");
+      },
+      "same dimension");
+  EXPECT_EQ(f.m.outputs().size(), 0u);
+}
+
+// A back-stress held as a TENSOR STATE VARIABLE is a registered tensor symbol
+// but not an input; the guard must catch it as well (kinematic hardening).
+TEST(Recipe, J2RadialReturnRejectsBackStressStateVariableInYield) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto beta = f.m.add_tensor_state_variable(
+      "beta", 3, 2, make_expression<tensor_zero>(std::size_t{3}, std::size_t{2}));
+  auto yield = norm(dev(f.sig) - beta.previous) - f.sy;
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield, 2.0 * f.G,
+                                 "stress", "dstress");
+      },
+      "registered tensor symbol 'beta_old'");
+  EXPECT_EQ(f.m.outputs().size(), 0u);
+  EXPECT_EQ(f.m.residual_equations().size(), 0u);
+}
+
+TEST(Recipe, J2RadialReturnRejectsTrialStressWithoutStrainInput) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto yield = norm(dev(f.sig)) - f.sy;
+  auto no_strain = make_expression<tensor_zero>(std::size_t{3}, std::size_t{2});
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, no_strain, f.sig, yield, 2.0 * f.G,
+                                 "stress", "dstress");
+      },
+      "references no registered tensor input");
+}
+
+// The tangent differentiates w.r.t. ONE strain: a trial stress built from two
+// registered tensor inputs is ambiguous and must be rejected.
+TEST(Recipe, J2RadialReturnRejectsTrialStressWithTwoStrainInputs) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  auto eps2 = f.m.add_tensor_input("strain2", 3, 2, roles::Strain);
+  auto yield = norm(dev(f.sig)) - f.sy;
+  expect_runtime_error_containing(
+      [&] {
+        f.m.add_j2_radial_return(f.dg, 2.0 * f.G * dev(f.eps + eps2), f.sig,
+                                 yield, 2.0 * f.G, "stress", "dstress");
+      },
+      "unique strain input");
+}
+
+// Outer rollback path: the stress output name is already taken, so
+// add_output throws AFTER the residual equation was committed.
+TEST(Recipe, J2RadialReturnRollsBackResidualOnStressNameClash) {
+  using namespace numsim::cas;
+  J2Fixture f;
+  f.m.add_output("stress", f.eps);
+  auto yield = norm(dev(f.sig)) - f.sy;
+  EXPECT_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield,
+                                        2.0 * f.G, "stress", "dstress"),
+               std::runtime_error);
+  EXPECT_EQ(f.m.outputs().size(), 1u);
+  EXPECT_EQ(f.m.residual_equations().size(), 0u);
+  EXPECT_FALSE(f.m.algorithmic_tangent_enabled());
+  EXPECT_NO_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield,
+                                           2.0 * f.G, "stress2", "dstress"));
 }
 
 } // namespace numsim::codegen
