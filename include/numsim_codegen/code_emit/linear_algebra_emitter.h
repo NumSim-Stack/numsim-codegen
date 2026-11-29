@@ -110,6 +110,10 @@ public:
       }
     }
     os << ";\n";
+    // A non-finite residual must FAIL, not converge: `cwiseAbs().maxCoeff()`
+    // silently skips a NaN entry (Eigen's default NaN policy), so R = [0, NaN]
+    // would read as ‖R‖∞ = 0 < tol and report a bogus convergence.
+    os << "    if (!" << L("r") << ".allFinite()) {\n      break;\n    }\n";
     // Convergence on the residual ∞-norm (issue #85: record it).
     os << "    if (" << L("r") << ".cwiseAbs().maxCoeff() < " << tol
        << ") {\n      " << converged_flag << " = true;\n      break;\n    }\n";
@@ -181,19 +185,25 @@ public:
            << ") = " << jacobian_rhs[i][j] << ";\n";
       }
     }
+    // A non-finite residual must FAIL, not converge: arma::norm(·, "inf")
+    // skips NaN entries (see the Eigen sibling).
+    os << "    if (!" << L("r") << ".is_finite()) {\n      break;\n    }\n";
     // Convergence on the residual ∞-norm (issue #85: record it).
     os << "    if (arma::norm(" << L("r") << ", \"inf\") < " << tol
        << ") {\n      " << converged_flag << " = true;\n      break;\n    }\n";
     // issue #85: cap the update at max_iter (see the Eigen sibling).
     os << "    if (" << iter_var << " == " << max_iter
        << ") {\n      break;\n    }\n";
-    // Solve J·Δx = R via arma::solve's bool overload, which returns false on a
-    // singular / rank-deficient system (issue #85) — break rather than update
+    // Solve J·Δx = R via arma::solve's bool overload with `no_approx`: by
+    // default the bool overload does NOT fail on a singular system — it falls
+    // back to an approximate (least-squares) solution and returns true, so the
+    // Newton step would silently continue. `no_approx` makes it return false on
+    // a singular / rank-deficient system (issue #85) — break rather than update
     // with garbage. A near-singular-but-finite step is caught by the outer
     // convergence flag (the loop exhausts max_iter).
     os << "    arma::vec::fixed<" << n << "> " << L("dx") << ";\n";
     os << "    if (!arma::solve(" << L("dx") << ", " << L("J") << ", " << L("r")
-       << ")) {\n      break;\n    }\n";
+       << ", arma::solve_opts::no_approx)) {\n      break;\n    }\n";
     for (std::size_t i = 0; i < n; ++i) {
       os << "    " << unknowns[i] << " -= " << L("dx") << "(" << i << ");\n";
     }

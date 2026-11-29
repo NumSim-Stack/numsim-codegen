@@ -18,6 +18,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 #include <gtest/gtest.h>
 #include <tmech/tmech.h>
@@ -244,6 +245,30 @@ TEST(CompileCheckGenerated, CoupledNewtonMatchesAnalyticLinearSolve) {
   // off-diagonals) would NOT satisfy the residuals — a_ref != b_ref so the
   // answer is genuinely orientation-sensitive.
   EXPECT_GT(std::abs(a_ref - b_ref), 0.1);
+}
+
+// issue #85 review: the coupled path's convergence test must not read a
+// NON-FINITE residual as converged. Eigen's `cwiseAbs().maxCoeff()` skips a NaN
+// entry, so R = [0, NaN] (here: K2 = NaN, a_old = b_old = 0 ⇒ R_a = 0, R_b =
+// NaN at the initial guess) used to read as ‖R‖∞ = 0 < tol and return the
+// finite initial guess (0, 0) as a "converged" answer with no failure signal.
+TEST(CompileCheckGenerated, CoupledNewtonNonFiniteResidualSignalsNaN) {
+  double const K1 = 1.0, dt = 0.1;
+  double const K2 = std::numeric_limits<double>::quiet_NaN();
+  double a_out = 0.0, b_out = 0.0;
+  CoupledCheck_compute(K1, K2, /*a_old=*/0.0, /*b_old=*/0.0, dt, a_out, b_out);
+  EXPECT_TRUE(std::isnan(a_out)) << "a_out=" << a_out;
+  EXPECT_TRUE(std::isnan(b_out)) << "b_out=" << b_out;
+}
+
+// issue #85: a SINGULAR coupled Jacobian (K1·K2·dt² = 1 ⇒ det J = 0) with a
+// non-zero residual must signal failure, not return the last iterate.
+TEST(CompileCheckGenerated, CoupledNewtonSingularJacobianSignalsNaN) {
+  double const K1 = 10.0, K2 = 10.0, dt = 0.1;
+  double a_out = 0.0, b_out = 0.0;
+  CoupledCheck_compute(K1, K2, /*a_old=*/1.0, /*b_old=*/0.0, dt, a_out, b_out);
+  EXPECT_TRUE(std::isnan(a_out)) << "a_out=" << a_out;
+  EXPECT_TRUE(std::isnan(b_out)) << "b_out=" << b_out;
 }
 
 // CAS f3e799e catch-up (#275/#285): the `tensor_if_then_else` node — a SCALAR

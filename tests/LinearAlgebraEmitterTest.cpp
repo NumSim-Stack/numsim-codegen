@@ -56,6 +56,14 @@ TEST(LinearAlgebraEmitter, EigenEmitsDenseSolveBody) {
   EXPECT_NE(src.find("sys_converged = true"), std::string::npos) << src;
   EXPECT_NE(src.find("sys_iter == 25"), std::string::npos) << src;
   EXPECT_NE(src.find("sys_dx.allFinite()"), std::string::npos) << src;
+  // A non-finite residual is guarded BEFORE the (NaN-skipping) ∞-norm test.
+  {
+    auto const fin = src.find("!sys_r.allFinite()");
+    auto const conv = src.find("sys_r.cwiseAbs().maxCoeff()");
+    ASSERT_NE(fin, std::string::npos) << src;
+    ASSERT_NE(conv, std::string::npos) << src;
+    EXPECT_LT(fin, conv) << src;
+  }
   // Each unknown updated from the solution vector.
   EXPECT_NE(src.find("a -= sys_dx(0)"), std::string::npos) << src;
   EXPECT_NE(src.find("b -= sys_dx(1)"), std::string::npos) << src;
@@ -90,8 +98,19 @@ TEST(LinearAlgebraEmitter, ArmadilloEmitsDenseSolveBody) {
   EXPECT_NE(src.find("arma::norm(sys_r, \"inf\") < 1e-10"), std::string::npos)
       << src;
   // issue #85: the bool overload of arma::solve (out, A, B) — false on singular.
-  EXPECT_NE(src.find("arma::solve(sys_dx, sys_J, sys_r)"), std::string::npos)
+  // `no_approx` is load-bearing: the default bool overload returns TRUE on a
+  // singular system (approximate solution) and would never trip the guard.
+  EXPECT_NE(src.find("arma::solve(sys_dx, sys_J, sys_r, "
+                     "arma::solve_opts::no_approx)"),
+            std::string::npos)
       << src;
+  {
+    auto const fin = src.find("!sys_r.is_finite()");
+    auto const conv = src.find("arma::norm(sys_r");
+    ASSERT_NE(fin, std::string::npos) << src;
+    ASSERT_NE(conv, std::string::npos) << src;
+    EXPECT_LT(fin, conv) << src;
+  }
   EXPECT_NE(src.find("sys_converged = true"), std::string::npos) << src;
   EXPECT_NE(src.find("sys_iter == 25"), std::string::npos) << src;
   EXPECT_NE(src.find("a -= sys_dx(0)"), std::string::npos) << src;
