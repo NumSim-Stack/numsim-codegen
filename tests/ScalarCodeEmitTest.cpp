@@ -7,6 +7,11 @@
 
 #include <gtest/gtest.h>
 
+#include <cmath>
+#include <complex>
+#include <cstdlib>
+#include <limits>
+
 namespace numsim::codegen {
 
 TEST(ScalarCodeEmit, LeafScalarEmitsName) {
@@ -188,6 +193,44 @@ TEST(ScalarCodeEmit, NotEqualEmitsStaticCastDouble) {
   EXPECT_NE(rendered.find(" != "), std::string::npos) << "got: " << rendered;
 }
 
+// ─── Negation of a leading-minus operand (issue #136) ─────────────────
+//
+// Reachable TWO ways: (a) direct node construction of a negative literal
+// (the same public factory recipe.h uses for leaves), and (b) — found in
+// the follow-up review — ORDINARY subtraction: at the current cas pin the
+// sub simplifiers lower `0 - rhs` to `make_expression<*_negative>(rhs)`
+// with no already-negative check, so `0 - (-x)` builds
+// negative(negative(x)). Upstream, cas round-7 (001164d) fixed the scalar
+// and t2s domains after our pin; the tensor domain is cas#422. The guard
+// stays regardless (defense-in-depth — emitters must not rely on
+// simplifier invariants). Naive `-` + `-x` emitted an invalid `--x`.
+// Reachability path (b): plain operators, no direct node construction.
+TEST(ScalarCodeEmit, ZeroMinusNegativeParenthesizesViaOperators) {
+  CodeGenContext ctx;
+  ScalarCodeEmit emit(ctx);
+  auto x = cas::make_expression<cas::scalar>("x");
+  ctx.register_symbol_scalar(x, "x");
+  auto expr = cas::get_scalar_zero() - (-x); // → negative(negative(x))
+  auto result = emit.apply(expr);
+  auto rendered = ctx.render_statements();
+  EXPECT_EQ(result.find("--"), std::string::npos) << "got: " << result;
+  EXPECT_EQ(rendered.find("--"), std::string::npos) << "got: " << rendered;
+}
+
+TEST(ScalarCodeEmit, NegationOfNegativeLiteralParenthesizes) {
+  CodeGenContext ctx;
+  ScalarCodeEmit emit(ctx);
+  auto c = cas::make_expression<cas::scalar_constant>(-5.0);
+  ASSERT_EQ(emit.apply(c), "-5.0"); // sanity: the literal itself
+  auto n = cas::make_expression<cas::scalar_negative>(c);
+  auto result = emit.apply(n);
+  auto rendered = ctx.render_statements();
+  EXPECT_EQ(result.find("--"), std::string::npos) << "got: " << result;
+  EXPECT_EQ(rendered.find("--"), std::string::npos) << "got: " << rendered;
+  EXPECT_NE(rendered.find("-(-5.0)"), std::string::npos)
+      << "got: " << rendered;
+}
+
 // ─── Piecewise nodes ──────────────────────────────────────────────────
 
 TEST(ScalarCodeEmit, MaxEmitsStdMax) {
@@ -224,6 +267,78 @@ TEST(ScalarCodeEmit, IfThenElseEmitsTernary) {
   EXPECT_NE(rendered.find(" != 0.0 ? "), std::string::npos)
       << "got: " << rendered;
   EXPECT_NE(rendered.find(" : "), std::string::npos) << "got: " << rendered;
+}
+
+// ─── Literal round-trip (issue #131) ─────────────────────────────────────
+//
+// The emitted literal must parse back to the EXACT double. The previous
+// default-precision ostream formatting truncated to 6 significant digits —
+// a silently wrong physics constant in generated code. Values chosen so a
+// 6-digit emission fails: full-precision mantissas, 1/3, and a magnitude
+// that used to render as 1.23457e+08.
+TEST(ScalarCodeEmit, ConstantLiteralRoundTripsExactly) {
+  CodeGenContext ctx;
+  ScalarCodeEmit emit(ctx);
+  for (double v : {0.1234567890123456, 1.0 / 3.0, 123456789.123456,
+                   3.141592653589793, 1.0 / 7.0}) {
+    auto c = cas::make_expression<cas::scalar_constant>(v);
+    auto const lit = emit.apply(c);
+    EXPECT_EQ(std::strtod(lit.c_str(), nullptr), v)
+        << "emitted literal '" << lit << "' does not round-trip";
+  }
+}
+
+// Every spelling the formatter can produce must stay a valid, exact C++
+// literal: negative, tiny/huge exponent forms, integral-looking values
+// (".0" suffix), -0.0, denormals and the extreme finite values.
+TEST(ScalarCodeEmit, ConstantLiteralSpellingsStayValidAndExact) {
+  CodeGenContext ctx;
+  ScalarCodeEmit emit(ctx);
+  for (double v : {-0.1234567890123456, -5.0, 5.0, 1e-10, 1.5e-300, 1e16,
+                   1e300, 123456789012345680.0, -0.0,
+                   std::numeric_limits<double>::denorm_min(),
+                   std::numeric_limits<double>::max(),
+                   std::numeric_limits<double>::lowest(),
+                   std::numeric_limits<double>::min()}) {
+    auto c = cas::make_expression<cas::scalar_constant>(v);
+    auto const lit = emit.apply(c);
+    char *end = nullptr;
+    auto const parsed = std::strtod(lit.c_str(), &end);
+    EXPECT_EQ(*end, '\0') << "trailing junk in '" << lit << "'";
+    EXPECT_EQ(parsed, v) << "'" << lit << "' does not round-trip";
+    EXPECT_EQ(std::signbit(parsed), std::signbit(v)) << "'" << lit << "'";
+    // A C++ floating literal needs a '.', an exponent, or a suffix: a bare
+    // integer would change the literal's type (int) in contexts like `/`.
+    EXPECT_TRUE(lit.find_first_of(".eE") != std::string::npos)
+        << "'" << lit << "' would be an integer literal";
+  }
+}
+
+// NOTE: the emitter's complex-constant branch cannot be tested at the
+// current cas pin — `make_expression<scalar_constant>(std::complex<...>)`
+// throws "complex values are not supported" at construction, so the branch
+// is defensive dead code. It gets the same std::format + non-finite guard
+// treatment so it is correct if cas ever enables complex constants.
+
+// Non-finite constants have no C++ literal spelling — both the old and new
+// formatting emitted invalid text (`inf.0` / `nan.0`) silently. Reject
+// loudly at emit time instead (same policy as the targets' non-finite
+// parameter-default guards).
+TEST(ScalarCodeEmit, NonFiniteConstantThrows) {
+  CodeGenContext ctx;
+  ScalarCodeEmit emit(ctx);
+  for (double v : {std::numeric_limits<double>::infinity(),
+                   -std::numeric_limits<double>::infinity(),
+                   std::numeric_limits<double>::quiet_NaN()}) {
+    auto c = cas::make_expression<cas::scalar_constant>(v);
+    try {
+      emit.apply(c); // not [[nodiscard]] — plain discard is warning-free
+      ADD_FAILURE() << "expected non-finite constant " << v << " to throw";
+    } catch (std::runtime_error const &e) {
+      EXPECT_NE(std::string(e.what()).find("non-finite"), std::string::npos)
+          << e.what();
+    }
+  }
 }
 
 } // namespace numsim::codegen

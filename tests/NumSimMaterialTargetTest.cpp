@@ -366,7 +366,7 @@ TEST(NumSimMaterialTarget, EmitsModeBResidualMaterial) {
   EXPECT_NE(h.find("return {residual, jacobian};"), std::string::npos) << h;
   // Pin the RESIDUAL RHS, not just the jacobian — the load-bearing output. A
   // dropped coupling term or wrong sign must fail here, at the always-run unit
-  // layer (the tensor e2e is gcc-only). R = z − c·tr(ε): the rendered scalar
+  // layer (the tensor e2e is a separate, heavier layer). R = z − c·tr(ε): the rendered scalar
   // must reference the state z and the strain trace.
   EXPECT_NE(h.find("const value_type residual = "), std::string::npos) << h;
   EXPECT_NE(h.find("tmech::trace(strain)"), std::string::npos) << h;
