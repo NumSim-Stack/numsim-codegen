@@ -5,11 +5,14 @@
 #include <numsim_codegen/recipe.h>
 
 #include <cmath>
+#include <expected>
 #include <format>
+#include <optional>
 #include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace numsim::codegen {
 
@@ -471,12 +474,18 @@ auto emit_source(ConstitutiveModel const &model, std::string const &app_name,
   return os.str();
 }
 
-} // anonymous namespace
-
-// ─── Public methods ────────────────────────────────────────────
-
-auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
-    -> std::vector<EmittedFile> {
+// ─── Up-front scope guards ─────────────────────────────────────
+//
+// The recipe-SHAPE preconditions this backend rejects, computed ONCE and used
+// by both can_emit (returned as std::unexpected) and emit (thrown) — one
+// message, two transports, no drift (#137). Returns the first rejection
+// reason, or nullopt when the shape is in scope. Deeper emit-time validation
+// (tensor-rank storage mapping, non-finite parameter defaults, non-constant
+// state initials) throws from the emitters; can_emit sees it through the
+// base-class dry run. A new up-front guard goes here: it must RETURN (never
+// throw) its reason.
+auto scope_rejection(ConstitutiveModel const &model,
+                     std::string const &app_name) -> std::optional<std::string> {
   // issue #143: `app_name` lands inside the generated
   // `registerMooseObject("<app_name>", ...)` string literal. Strictly, only
   // `"`, `\` and control characters can break the literal — but MOOSE app
@@ -488,13 +497,12 @@ auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
   // deliberately stricter than literal-safety requires (a space or keyword
   // would be *safe* in the literal, just never a real MOOSE app name) —
   // relax to an escape-only policy if a real consumer ever hits it.
-  if (!SymbolValidationPass::is_valid_cxx_identifier(m_app_name)) {
-    throw std::runtime_error(
-        "MooseMaterialTarget: app_name '" + m_app_name +
-        "' is not an identifier. It is embedded in "
-        "registerMooseObject(\"<app_name>\", ...) and must match the MOOSE "
-        "app's registered class name, which is always identifier-shaped "
-        "(e.g. \"MyApp\").");
+  if (!SymbolValidationPass::is_valid_cxx_identifier(app_name)) {
+    return "MooseMaterialTarget: app_name '" + app_name +
+           "' is not an identifier. It is embedded in "
+           "registerMooseObject(\"<app_name>\", ...) and must match the MOOSE "
+           "app's registered class name, which is always identifier-shaped "
+           "(e.g. \"MyApp\").";
   }
 
   // issue #7: MOOSE's RankTwoTensor/RankFourTensor are ALWAYS 3D
@@ -503,26 +511,24 @@ auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
   // compile error. Reject loudly; plane-strain/axisymmetric models must
   // be authored as dim-3 recipes (embed the 2D state in a 3x3 tensor),
   // matching how MOOSE's own tensor-mechanics materials treat 2D.
-  auto reject_non_3d = [&](std::size_t dim, std::string const &what,
-                           std::string const &name) {
-    if (dim != 3) {
-      throw std::runtime_error(
-          "MooseMaterialTarget: " + what + " '" + name + "' has dim " +
-          std::to_string(dim) +
-          ", but MOOSE RankTwoTensor/RankFourTensor storage is always 3D "
-          "(LIBMESH_DIM = 3); emitting would silently miscompute at the "
-          "adaptor boundary. Author the recipe with dim = 3 (embed "
-          "plane-strain/axisymmetric states in a 3x3 tensor).");
-    }
+  auto const non_3d = [](std::size_t dim, std::string const &what,
+                         std::string const &name) -> std::optional<std::string> {
+    if (dim == 3) return std::nullopt;
+    return "MooseMaterialTarget: " + what + " '" + name + "' has dim " +
+           std::to_string(dim) +
+           ", but MOOSE RankTwoTensor/RankFourTensor storage is always 3D "
+           "(LIBMESH_DIM = 3); emitting would silently miscompute at the "
+           "adaptor boundary. Author the recipe with dim = 3 (embed "
+           "plane-strain/axisymmetric states in a 3x3 tensor).";
   };
   for (auto const &i : model.inputs()) {
     if (i.kind == SymbolDecl::Kind::Tensor) {
-      reject_non_3d(i.dim, "tensor input", i.name);
+      if (auto r = non_3d(i.dim, "tensor input", i.name)) return r;
     }
   }
   for (auto const &o : model.outputs()) {
     if (o.kind == OutputDecl::Kind::Tensor) {
-      reject_non_3d(o.dim, "tensor output", o.name);
+      if (auto r = non_3d(o.dim, "tensor output", o.name)) return r;
     }
   }
 
@@ -537,22 +543,20 @@ auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
   // pair, no stateful init). Guard both roles the same way (issue #15).
   for (auto const &i : model.inputs()) {
     if (i.role.is_stateful) {
-      throw std::runtime_error(
-          "MooseMaterialTarget: stateful role '" + i.role.name +
-          "' on input '" + i.name +
-          "' requires the History machinery (old/new MaterialProperty pair, "
-          "stateful initialisation) which is not implemented in this phase. "
-          "See the numsim-codegen Phase B roadmap.");
+      return "MooseMaterialTarget: stateful role '" + i.role.name +
+             "' on input '" + i.name +
+             "' requires the History machinery (old/new MaterialProperty pair, "
+             "stateful initialisation) which is not implemented in this phase. "
+             "See the numsim-codegen Phase B roadmap.";
     }
   }
   for (auto const &o : model.outputs()) {
     if (o.role.is_stateful) {
-      throw std::runtime_error(
-          "MooseMaterialTarget: stateful role '" + o.role.name +
-          "' on output '" + o.name +
-          "' requires the History machinery (old/new MaterialProperty pair, "
-          "stateful initialisation) which is not implemented in this phase. "
-          "See the numsim-codegen Phase B roadmap.");
+      return "MooseMaterialTarget: stateful role '" + o.role.name +
+             "' on output '" + o.name +
+             "' requires the History machinery (old/new MaterialProperty pair, "
+             "stateful initialisation) which is not implemented in this phase. "
+             "See the numsim-codegen Phase B roadmap.";
     }
   }
 
@@ -565,12 +569,11 @@ auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
   // residual/Jacobian-output mode is for external drivers via the
   // standalone target.
   if (!model.evolution_equations().empty() && !model.local_newton_enabled()) {
-    throw std::runtime_error(
-        "MooseMaterialTarget: recipe '" + model.name() +
-        "' has evolution equations but local Newton solving is not enabled. "
-        "Call enable_local_newton() so the generated MOOSE Material solves "
-        "its state variables internally. (The residual/Jacobian-output mode "
-        "is for external drivers — use StandaloneCxxTarget for that.)");
+    return "MooseMaterialTarget: recipe '" + model.name() +
+           "' has evolution equations but local Newton solving is not enabled. "
+           "Call enable_local_newton() so the generated MOOSE Material solves "
+           "its state variables internally. (The residual/Jacobian-output mode "
+           "is for external drivers — use StandaloneCxxTarget for that.)";
   }
   // issue #85: OnFailure::Throw emits `throw std::runtime_error`, which MOOSE
   // does not treat as a recoverable cutback (only MooseException is caught by
@@ -579,25 +582,23 @@ auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
   // first non-converged quadrature point; the NaN policy is the MOOSE-safe one.
   if (model.local_newton_enabled() &&
       model.newton_options().on_failure == NewtonOptions::OnFailure::Throw) {
-    throw std::runtime_error(
-        "MooseMaterialTarget: recipe '" + model.name() +
-        "' uses NewtonOptions::OnFailure::Throw, which emits "
-        "std::runtime_error — MOOSE does not recover from it (it is not a "
-        "MooseException) and would abort the run from inside the QP loop. Use "
-        "the default OnFailure::NaN (the host detects the non-finite state and "
-        "cuts back), or StandaloneCxxTarget for throw semantics.");
+    return "MooseMaterialTarget: recipe '" + model.name() +
+           "' uses NewtonOptions::OnFailure::Throw, which emits "
+           "std::runtime_error — MOOSE does not recover from it (it is not a "
+           "MooseException) and would abort the run from inside the QP loop. "
+           "Use the default OnFailure::NaN (the host detects the non-finite "
+           "state and cuts back), or StandaloneCxxTarget for throw semantics.";
   }
   // Phase 5 (issue #37): all consistent tangents map to the single framework
   // `_Jacobian_mult` property — more than one would emit a duplicate member /
   // property. MOOSE has exactly one consistent-tangent slot. (Tangents live in
   // `tangents()`, not `outputs()`, on the pre-pass model the backend sees.)
   if (model.tangents().size() > 1) {
-    throw std::runtime_error(
-        "MooseMaterialTarget: recipe '" + model.name() +
-        "' requests more than one consistent tangent "
-        "(roles::ConsistentTangent)."
-        " MOOSE has a single _Jacobian_mult slot, so only one tangent can be "
-        "wired. Emit additional tangents via StandaloneCxxTarget.");
+    return "MooseMaterialTarget: recipe '" + model.name() +
+           "' requests more than one consistent tangent "
+           "(roles::ConsistentTangent)."
+           " MOOSE has a single _Jacobian_mult slot, so only one tangent can "
+           "be wired. Emit additional tangents via StandaloneCxxTarget.";
   }
   // PR #82 review: when a tangent is wired, the backend emits a hardcoded
   // `_Jacobian_mult` member. A regular output literally named "Jacobian_mult"
@@ -606,13 +607,36 @@ auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
   if (!model.tangents().empty()) {
     for (auto const &o : model.outputs()) {
       if (o.name == "Jacobian_mult") {
-        throw std::runtime_error(
-            "MooseMaterialTarget: recipe '" + model.name() +
-            "' has both a consistent tangent and an output named "
-            "'Jacobian_mult', which collides with the framework consistent-"
-            "tangent member. Rename the output.");
+        return "MooseMaterialTarget: recipe '" + model.name() +
+               "' has both a consistent tangent and an output named "
+               "'Jacobian_mult', which collides with the framework consistent-"
+               "tangent member. Rename the output.";
       }
     }
+  }
+  // Shape guards of the self-contained pipeline emit_compute_function (implicit
+  // residual equations) — the same source emit() throws from.
+  return model.self_contained_rejection();
+}
+
+} // anonymous namespace
+
+// ─── Public methods ────────────────────────────────────────────
+
+auto MooseMaterialTarget::can_emit(ConstitutiveModel const &model) const
+    -> std::expected<void, std::string> {
+  // Cheap shape rejection first; the dry run in the base decides the rest
+  // (emit-time validation: rank storage, non-finite defaults, app_name, ...).
+  if (auto reason = scope_rejection(model, m_app_name)) {
+    return std::unexpected(std::move(*reason));
+  }
+  return Target::can_emit(model);
+}
+
+auto MooseMaterialTarget::emit(ConstitutiveModel const &model) const
+    -> std::vector<EmittedFile> {
+  if (auto const reason = scope_rejection(model, m_app_name)) {
+    throw std::runtime_error(*reason);
   }
   return {
       EmittedFile{model.name() + ".h", emit_header(model), "include/materials",

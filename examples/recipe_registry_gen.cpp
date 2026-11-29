@@ -3,7 +3,10 @@
 // emits its source via the target selected on argv.
 //
 // Usage:
-//   ./recipe_registry_gen <out-dir> <target: standalone|moose>
+//   ./recipe_registry_gen <out-dir> <target: numsim_material|standalone|moose|calculix>
+//
+// Exit codes: 0 ok (skips allowed), 1 usage/unknown target, 2 write failure,
+// 3 no recipe could be emitted.
 //
 // Files land under <out-dir>/<install_subdir>/<filename> following the
 // target's install convention (e.g. include/materials/<Name>.h for MOOSE).
@@ -12,6 +15,7 @@
 
 #include <numsim_codegen/targets/target_factory.h>
 
+#include <cstddef>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -77,14 +81,36 @@ int main(int argc, char **argv) {
   }
 
   int exit_code = 0;
+  std::size_t emitted = 0;
+  std::size_t skipped = 0;
   for (auto const &entry : numsim::examples::registry()) {
-    std::cout << entry.name << " -> " << target->target_name() << "\n";
     auto model = entry.build();
+    // Capability query BEFORE emit (#137): a recipe outside the target's
+    // scope is reported and skipped, so one unsupported recipe cannot abort
+    // the rest of the catalogue (#135). Deliberately NO try/catch around
+    // emit() — a recipe that passes can_emit but fails to emit is a defect,
+    // and the crash keeps this generator useful as a loud smoke check.
+    if (auto const supported = target->can_emit(model); !supported) {
+      std::cout << entry.name << " -> " << target->target_name()
+                << " SKIPPED (" << supported.error() << ")\n";
+      ++skipped;
+      continue;
+    }
+    std::cout << entry.name << " -> " << target->target_name() << "\n";
+    ++emitted;
     for (auto const &file : target->emit(model)) {
       if (!write_file(out_dir, file)) {
         exit_code = 2;
       }
     }
+  }
+  // Summary on stdout; exit 3 when NOTHING could be emitted so a CI step
+  // cannot mistake an all-skipped run for success (a partial skip is fine).
+  std::cout << emitted << " emitted, " << skipped << " skipped\n";
+  if (emitted == 0) {
+    std::cerr << "no recipe in the catalogue could be emitted via '"
+              << target_kind << "'\n";
+    return 3;
   }
   return exit_code;
 }

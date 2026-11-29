@@ -110,7 +110,7 @@ factories; one generator binary iterates the catalogue and emits source
 files for every recipe through a chosen target.
 
 ```bash
-./build/examples/recipe_registry_gen <out-dir> <target: numsim_material|standalone|moose>
+./build/examples/recipe_registry_gen <out-dir> <target: numsim_material|standalone|moose|calculix>
 ```
 
 Six worked recipes are shipped (linear-elastic shear, thermo-elastic shear,
@@ -120,7 +120,9 @@ upstream change needed to lift them. Add a new recipe by appending a
 factory + a registry entry — no other code changes required.
 
 A recipe outside a target's supported scope is reported as
-`SKIPPED (<reason>)` and the run continues. Note: the six shipped recipes
+`SKIPPED (<reason>)` and the run continues; the run ends with an
+`N emitted, M skipped` line, and exits 3 when nothing at all could be emitted
+(0 ok, 1 usage, 2 write failure). Note: the six shipped recipes
 all target `standalone`/`moose`; none currently fits `numsim_material`'s
 single-scalar-state-variable contract, so that target's worked examples
 live in `tests/generated/generate_numsim_material_check.cpp` instead.

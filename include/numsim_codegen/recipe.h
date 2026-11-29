@@ -734,6 +734,25 @@ public:
     pm.run(pctx);
   }
 
+  // Recipe shapes the self-contained pipeline (emit_compute_function — used by
+  // the standalone and MOOSE targets) cannot emit, as the exact reason
+  // emit_compute_function throws, or nullopt when the shape is in scope.
+  // Used by emit_compute_function as its first check (before any pass runs, so
+  // pass diagnostics keep their priority); Target::can_emit sees every other
+  // rejection through its dry run of emit().
+  [[nodiscard]] auto self_contained_rejection() const
+      -> std::optional<std::string> {
+    if (!m_residual_equations.empty()) {
+      return std::string(
+          "ConstitutiveModel::emit_compute_function: implicit residual "
+          "equations (add_scalar_residual_equation) are not supported by the "
+          "self-contained (standalone / MOOSE) code path — they would be "
+          "silently dropped. Strain-coupled residual materials are emitted "
+          "only by NumSimMaterialTarget (graph-coupled, Mode B).");
+    }
+    return std::nullopt;
+  }
+
   // Emit the generic compute function. Does not emit #include directives;
   // backends own the file-level framing (includes, namespacing, registration).
   //
@@ -759,13 +778,8 @@ public:
     // graph-coupled NumSimMaterialTarget (Mode B: material_ref<backward_euler> +
     // solve()); see the roadmap Phase D. Reject here rather than emit a partial
     // function.
-    if (!m_residual_equations.empty()) {
-      throw std::runtime_error(
-          "ConstitutiveModel::emit_compute_function: implicit residual "
-          "equations (add_scalar_residual_equation) are not supported by the "
-          "self-contained (standalone / MOOSE) code path — they would be "
-          "silently dropped. Strain-coupled residual materials are emitted only "
-          "by NumSimMaterialTarget (graph-coupled, Mode B).");
+    if (auto const reason = self_contained_rejection()) {
+      throw std::runtime_error(*reason);
     }
     ConstitutiveModel working_copy = *this;
     PassContext pctx{RecipeView{working_copy}, CodeGenContext{},
