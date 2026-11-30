@@ -1,5 +1,5 @@
 **
-** GOLD: Built-in *ELASTIC (E=1.855, nu=0.325) counterpart of 
+** GOLD: Built-in *ELASTIC (E=1.855, nu=0.325) counterpart of
 ** ../initial_stress.inp.
 **
 *NODE, NSET=NALL
