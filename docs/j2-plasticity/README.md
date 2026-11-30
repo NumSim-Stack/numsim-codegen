@@ -2,7 +2,7 @@
 
 Response of the **codegen-generated** J2 return-map materials (`J2Return`, `J2Voce`,
 `J2Swift` — see `tests/generated/generate_numsim_material_check.cpp`), driven through
-the real `numsim-materials` property graph and `backward_euler` solver. These are the
+the real `numsim-materials` property graph and `local_newton` solver. These are the
 same materials the e2e goldens (#90) FD-verify; the plots are a visual companion.
 
 ## Figures
@@ -30,9 +30,9 @@ is correct for each (validated by the e2e FD checks).
   tensor history (εᵖ) and no elastic⇄plastic switch — those are epic #102 / Phase E.
   Curves are monotonic loading, not cyclic hysteresis.
 - **Zero-strain / hydrostatic states are singular** (flow direction `n = s/‖s‖` is
-  `0/0` at `dev=0`); they are excluded, and the emitted `converged()` guard throws
+  `0/0` at `dev=0`); they are excluded, and the emitted convergence check throws
   there rather than emitting a NaN.
-- Nonlinear-hardening figures use gentle, well-conditioned params: `backward_euler`'s
+- Nonlinear-hardening figures use gentle, well-conditioned params: the emitted
   `max(x,0)` clamp is fragile near the elastic-plastic boundary for stiff hardening.
 
 ## Reproducing

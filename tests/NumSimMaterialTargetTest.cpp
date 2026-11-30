@@ -71,11 +71,16 @@ TEST(NumSimMaterialTarget, MaterialConformsToRkIntegratorContract) {
             std::string::npos)
       << src;
   // The two contract properties: rate (with compute callback) + rate_derivative.
-  EXPECT_NE(src.find("add_output<value_type>(\n            \"rate\", "
-                     "&LinearHardening::compute)"),
+  EXPECT_NE(src.find("add_output<value_type>(\n            \"rate\")"),
             std::string::npos)
       << src;
   EXPECT_NE(src.find("add_output<value_type>(\"rate_derivative\")"),
+            std::string::npos)
+      << src;
+  EXPECT_NE(src.find("add_callback(&LinearHardening::compute,\n"
+                     "                       m_rate,\n"
+                     "                       m_rate_derivative)\n"
+                     "        .reads(m_alpha);"),
             std::string::npos)
       << src;
   // State read from the integrator over a Local edge.
@@ -157,7 +162,8 @@ TEST(NumSimMaterialTarget, EmitsScalarOutputProperty) {
   m.add_scalar_evolution_equation(a, K * a.current);
   m.add_output("energy", K * a.current * a.current); // state + param, scalar
   auto const h = header_of(NumSimMaterialTarget{}.emit(m));
-  EXPECT_NE(h.find("\"energy\", &WithScalarOutput::update_energy"),
+  EXPECT_NE(h.find("add_callback(&WithScalarOutput::update_energy,\n"
+                   "                       m_out_energy)\n        .reads(m_a);"),
             std::string::npos)
       << h;
   EXPECT_NE(h.find("void update_energy() {"), std::string::npos) << h;
@@ -187,7 +193,12 @@ TEST(NumSimMaterialTarget, EmitsTensorStressOutput) {
       << h;
   // stress published as a tmech tensor property with its own callback
   EXPECT_NE(h.find("add_output<tmech::tensor<value_type, 3, 2>>(\n"
-                   "            \"stress\", &WithTensorStress::update_stress"),
+                   "            \"stress\")"),
+            std::string::npos)
+      << h;
+  EXPECT_NE(h.find("add_callback(&WithTensorStress::update_stress,\n"
+                   "                       m_out_stress)\n"
+                   "        .reads(m_a, m_strain);"),
             std::string::npos)
       << h;
   EXPECT_NE(h.find("void update_stress() {"), std::string::npos) << h;
@@ -287,8 +298,7 @@ TEST(NumSimMaterialTarget, EmitsConsistentTangent) {
   auto const h = header_of(NumSimMaterialTarget{}.emit(m));
   // rank-4 tensor property + its own callback
   EXPECT_NE(h.find("add_output<tmech::tensor<value_type, 3, 4>>(\n"
-                   "            \"dstress_dstrain\", "
-                   "&WithTangent::update_dstress_dstrain"),
+                   "            \"dstress_dstrain\")"),
             std::string::npos)
       << h;
   EXPECT_NE(h.find("void update_dstress_dstrain() {"), std::string::npos) << h;
@@ -351,7 +361,7 @@ TEST(NumSimMaterialTarget, FloatDefaultRoundTrips) {
 // ─── Phase 2a: Mode-B strain-coupled residual emission ───────────────────────
 
 // A return-map recipe R(z, ε) = z − c·tr(ε), σ = z·ε. The state z is solved
-// implicitly by backward_euler; the material drives the Newton loop itself.
+// implicitly by local_newton; the material drives the Newton loop itself.
 auto build_return_map() -> ConstitutiveModel {
   ConstitutiveModel m("ReturnMap");
   auto c = m.add_parameter("c", 2.0);
@@ -379,21 +389,30 @@ TEST(NumSimMaterialTarget, RejectsTensorToScalarOutputOnResidualPath) {
   EXPECT_NE(msg.find("tr_strain"), std::string::npos) << msg;
 }
 
-// The emitted residual material conforms to the Mode-B (backward_euler caller-
-// driven) contract: a material_ref<backward_euler>, a solve(eval) call, the
+// The emitted residual material conforms to the Mode-B (caller-driven)
+// contract: a material_ref<local_newton>, a solve(eval) call, the
 // residual and its jacobian inside the eval lambda, an owned history state, and
 // the stress output bound to compute().
 TEST(NumSimMaterialTarget, EmitsModeBResidualMaterial) {
   auto const h = header_of(NumSimMaterialTarget{}.emit(build_return_map()));
   // Mode-B structural surface.
-  EXPECT_NE(h.find("using solver_type = numsim::materials::backward_euler<Traits>"),
+  EXPECT_NE(h.find("using solver_type = numsim::materials::local_newton<Traits>"),
             std::string::npos) << h;
   EXPECT_NE(h.find("add_material_ref<solver_type>"), std::string::npos) << h;
   EXPECT_NE(h.find("m_solver.get().solve(eval)"), std::string::npos) << h;
   EXPECT_NE(h.find("add_history_output<value_type>(\"z\")"), std::string::npos)
       << h;
-  // The stress output drives the solve (carries &compute).
-  EXPECT_NE(h.find("\"stress\", &ReturnMap::compute"), std::string::npos) << h;
+  // One callback fills the stress and the state from the strain.
+  EXPECT_NE(h.find("add_callback(&ReturnMap::compute,\n"
+                   "                       m_out_stress,\n"
+                   "                       m_z)\n        .reads(m_strain);"),
+            std::string::npos)
+      << h;
+  // The clamp is the material's, on a converged solution only.
+  EXPECT_NE(h.find("if (!ncg_solution.converged)"), std::string::npos) << h;
+  EXPECT_NE(h.find("dz = std::max(ncg_solution.x, value_type{0});"),
+            std::string::npos)
+      << h;
   // The eval lambda returns {residual, jacobian}.
   EXPECT_NE(h.find("return {residual, jacobian};"), std::string::npos) << h;
   // Pin the RESIDUAL RHS, not just the jacobian — the load-bearing output. A
@@ -417,7 +436,7 @@ TEST(NumSimMaterialTarget, EmitsModeBResidualMaterial) {
 // rendered in its own CSE context (temps restart at t0), so without a nested
 // scope the second output redeclares `t0` — an uncompilable header the single-
 // output recipe never exercised. Each output must be brace-scoped, and EVERY
-// output must drive the solve (carry &compute), not just the first.
+// output must drive the solve (one callback fills them all), not just the first.
 TEST(NumSimMaterialTarget, MultiOutputResidualScopesCseAndDrivesAll) {
   ConstitutiveModel m("MultiOut");
   auto c = m.add_parameter("c", 2.0);
@@ -429,8 +448,11 @@ TEST(NumSimMaterialTarget, MultiOutputResidualScopesCseAndDrivesAll) {
   m.add_output("stress2", cos(z.current) * eps); // CSE temp
   auto const h = header_of(NumSimMaterialTarget{}.emit(m));
   // Both outputs drive the solve.
-  EXPECT_NE(h.find("\"stress\", &MultiOut::compute"), std::string::npos) << h;
-  EXPECT_NE(h.find("\"stress2\", &MultiOut::compute"), std::string::npos) << h;
+  EXPECT_NE(h.find("add_callback(&MultiOut::compute,\n"
+                   "                       m_out_stress,\n"
+                   "                       m_out_stress2,\n"),
+            std::string::npos)
+      << h;
   // The two CSE blocks are brace-scoped (each output writes inside a `{ }`),
   // so `t0` is private per block — count the opening braces of output blocks.
   std::size_t braces = 0;
@@ -643,11 +665,13 @@ TEST(NumSimMaterialTarget, EmitsConsistentTangentForResidualMaterial) {
   m.add_algorithmic_tangent("dstress_dstrain", "stress", "strain");
   auto const h = header_of(NumSimMaterialTarget{}.emit(m));
 
-  // Emitted as a rank-4 output, bound to compute() like every output.
+  // Emitted as a rank-4 output, filled by compute() like every output.
   EXPECT_NE(h.find("add_output<tmech::tensor<value_type, 3, 4>>"),
             std::string::npos)
       << h;
-  EXPECT_NE(h.find("\"dstress_dstrain\", &ReturnMap::compute"),
+  EXPECT_NE(h.find("add_callback(&ReturnMap::compute,\n"
+                   "                       m_out_stress,\n"
+                   "                       m_out_dstress_dstrain,\n"),
             std::string::npos)
       << h;
   EXPECT_NE(h.find("tmech::tensor<value_type, 3, 4>& m_out_dstress_dstrain;"),
@@ -685,13 +709,12 @@ TEST(NumSimMaterialTarget, EmitsConsistentTangentForResidualMaterial) {
 }
 
 // The coupling term is gated on the increment not having been clamped, and the
-// gate must not call the (possibly shared) solver a second time: a probe solve
-// would overwrite its converged() flag on every elastic step.
+// gate reads the first solve's result instead of calling the solver again.
 TEST(NumSimMaterialTarget, GatesTangentCouplingWithoutASecondSolve) {
   auto m = build_return_map();
   m.add_algorithmic_tangent("dstress_dstrain", "stress", "strain");
   auto const h = header_of(NumSimMaterialTarget{}.emit(m));
-  EXPECT_NE(h.find("const bool ncg_at_root = !(dz > ncg_last_increment);"),
+  EXPECT_NE(h.find("const bool ncg_at_root = !(ncg_solution.x < value_type{0});"),
             std::string::npos)
       << h;
   EXPECT_NE(h.find("if (ncg_at_root) {"), std::string::npos) << h;
@@ -701,7 +724,7 @@ TEST(NumSimMaterialTarget, GatesTangentCouplingWithoutASecondSolve) {
 
   // Without a tangent no gate is emitted.
   auto const plain = header_of(NumSimMaterialTarget{}.emit(build_return_map()));
-  EXPECT_EQ(plain.find("ncg_"), std::string::npos) << plain;
+  EXPECT_EQ(plain.find("ncg_at_root"), std::string::npos) << plain;
 }
 
 // The `ncg_` prefix is reserved for the emitted gate locals.

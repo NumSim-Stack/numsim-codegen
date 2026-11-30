@@ -38,7 +38,7 @@ ax2.grid(alpha=0.25)
 
 fig.suptitle(
     "Generated J2 radial-return material  (G=80 GPa, σᵧ=250 MPa, H=5 GPa)  "
-    "— codegen → numsim-materials → backward_euler",
+    "— codegen → numsim-materials → local_newton",
     fontsize=10)
 fig.tight_layout(rect=[0, 0, 1, 0.95])
 fig.savefig("/tmp/sc/j2_stress_strain.png", dpi=130)

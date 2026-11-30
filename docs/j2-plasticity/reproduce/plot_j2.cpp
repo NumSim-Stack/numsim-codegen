@@ -10,7 +10,7 @@
 
 #include <tmech/tmech.h>
 #include "numsim-materials/core/material_context.h"
-#include "numsim-materials/solvers/backward_euler.h"
+#include "numsim-materials/solvers/local_newton.h"
 #include "numsim-materials/materials/tensor_component_stepper.h"
 #include "J2Return.h"
 
@@ -45,7 +45,7 @@ int main() {
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-13});
   p.insert<int>("max_iter", 50);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
 
   p.clear();
   p.insert<std::string>("name", "J2");
@@ -57,12 +57,11 @@ int main() {
 
   auto& eps   = ctx.get_mutable<tensor2>("stepper", "strain");
   auto* eps_p = ctx.find_property("stepper", "strain");
-  auto* dg    = ctx.find_property("J2", "dgamma");
   const std::unordered_set<const numsim::materials::property_base*> excl{eps_p};
 
   auto sample = [&](tensor2 e) -> tensor2 {
     eps = e;
-    dg->revert();                                   // Δγ_old = 0 → monotonic σ(ε)
+    ctx.revert(); // Δγ_old = 0 → monotonic σ(ε); also clears a failed point
     ctx.update_property("J2", "stress", excl);
     return ctx.get<tensor2>("J2", "stress");
   };

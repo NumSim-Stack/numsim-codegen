@@ -8,7 +8,7 @@
 
 #include <tmech/tmech.h>
 #include "numsim-materials/core/material_context.h"
-#include "numsim-materials/solvers/backward_euler.h"
+#include "numsim-materials/solvers/local_newton.h"
 #include "numsim-materials/materials/tensor_component_stepper.h"
 #include "J2Return.h"
 #include "J2Voce.h"
@@ -33,7 +33,7 @@ void sweep(const char* tag, std::function<void(param&)> set_params) {
   p.clear();
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-13}); p.insert<int>("max_iter", 60);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
   p.clear();
   p.insert<std::string>("name", "M");
   p.insert<T>("G", G);
@@ -45,7 +45,6 @@ void sweep(const char* tag, std::function<void(param&)> set_params) {
 
   auto& eps = ctx.get_mutable<tensor2>("stepper", "strain");
   auto* ep  = ctx.find_property("stepper", "strain");
-  auto* dg  = ctx.find_property("M", "dgamma");
   const std::unordered_set<const numsim::materials::property_base*> excl{ep};
 
   const int N = 200; const T emax = T{0.02};
@@ -53,7 +52,7 @@ void sweep(const char* tag, std::function<void(param&)> set_params) {
     const T t = emax * T(k) / T(N);
     tensor2 e{}; e(0,0) = t;
     try {
-      eps = e; dg->revert();
+      eps = e; ctx.revert(); // also clears a failed point
       ctx.update_property("M", "stress", excl);
       tensor2 s = ctx.get<tensor2>("M", "stress");
       const T tr = s(0,0)+s(1,1)+s(2,2);

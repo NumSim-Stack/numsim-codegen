@@ -224,7 +224,7 @@ struct EvolutionEquation {
 
 // Phase D strain-coupled (verified-reachable 2026-06-15): an IMPLICIT evolution.
 // Instead of a rate `dx/dt = f(x)`, the state x is defined by a residual
-// `R(x, inputs) = 0` solved by a Newton solver (numsim-materials' backward_euler
+// `R(x, inputs) = 0` solved by a Newton solver (numsim-materials' local_newton
 // on the graph-coupled path). Unlike a rate — which the rk_integrator contract
 // forbids from referencing inputs (the integrator owns discretization) — a
 // residual is EXPECTED to depend on a tensor strain input (that is the coupling),
@@ -268,7 +268,7 @@ struct UpdateEquation {
 //
 // SCOPE (issue #85): these options drive ONLY the self-contained emitted loop.
 // The graph-coupled NumSimMaterialTarget (Mode B) delegates to numsim-materials'
-// `backward_euler`, which has its own convergence handling and ignores
+// `local_newton`, which has its own convergence handling and ignores
 // `on_failure` — a residual-equation recipe emitted there is unaffected by this
 // struct.
 //
@@ -775,7 +775,7 @@ public:
     // Newton solve, so a residual-only recipe would otherwise emit a compute
     // function that silently drops the declared state — a correctness hazard
     // (reject loudly, never drop). Implicit-residual emission lands only on the
-    // graph-coupled NumSimMaterialTarget (Mode B: material_ref<backward_euler> +
+    // graph-coupled NumSimMaterialTarget (Mode B: material_ref<local_newton> +
     // solve()); see the roadmap Phase D. Reject here rather than emit a partial
     // function.
     if (auto const reason = self_contained_rejection()) {
@@ -1110,7 +1110,7 @@ public:
   // `n = dev σ/‖dev σ‖` is singular (0/0 → NaN) at a purely volumetric trial
   // state; the loading must have a non-zero deviatoric trial stress. There is
   // no elastic/plastic KKT switch in the recipe: on a step whose trial state is
-  // INSIDE the yield surface (f(s_trial) < 0) backward_euler::solve() clamps
+  // INSIDE the yield surface (f(s_trial) < 0) the generated material clamps
   // Δγ to 0, so the stress is the elastic one, and NumSimMaterialTarget emits
   // the consistent tangent with its implicit coupling term gated on the
   // accepted increment being a root of R (not clamped), i.e. the elastic
