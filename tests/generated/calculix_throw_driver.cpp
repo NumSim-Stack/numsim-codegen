@@ -21,7 +21,9 @@ extern "C" void NCG_UMAT(
 // (which would terminate the analysis from inside Fortran).
 TEST(CalculiXThrow, ExceptionBecomesCutbackRequest) {
   std::array<double, 2> mprops{1.3, 0.7};
-  std::array<double, 6> stran1{0.01, 0, 0, 0, 0, 0}, stran0{}, beta{};
+  std::array<double, 6> stran1{0.01, 0, 0, 0, 0, 0}, stran0{};
+  // An initial stress must not leak into the zeroed outputs of a failed call.
+  std::array<double, 6> beta{-1e-3, 2e-3, -3e-3, 4e-3, -5e-3, 6e-3};
   std::array<double, 6> stre;
   std::array<double, 21> stiff;
   stre.fill(7.0); // sentinels: must be overwritten with zeros

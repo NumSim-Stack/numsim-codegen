@@ -15,6 +15,18 @@
       "doc": "pins the tensorial shear convention (abq_std<3,false>): S12 = 2*mu*eps12."
     },
     {
+      "name": "initial_stress",
+      "deck": "initial_stress.inp",
+      "gold": "gold/initial_stress.dat",
+      "gold_deck": "gold/gen_gold_initial_stress.inp"
+    },
+    {
+      "name": "initial_stress_nlgeom",
+      "deck": "initial_stress_nlgeom.inp",
+      "gold": "gold/initial_stress_nlgeom.dat",
+      "gold_deck": "gold/gen_gold_initial_stress_nlgeom.inp"
+    },
+    {
       "name": "negative_control_uniaxial",
       "deck": "uniaxial.inp",
       "gold": "gold/uniaxial.dat",
@@ -37,16 +49,24 @@
       "doc": "mu perturbed by 1.4%: the diff must notice."
     },
     {
+      "name": "negative_control_initial_stress",
+      "deck": "uniaxial.inp",
+      "gold": "gold/initial_stress.dat",
+      "expect": "mismatch",
+      "doc": "the same deck without the initial stress: dropping it must be noticed."
+    },
+    {
+      "name": "negative_control_initial_stress_nlgeom",
+      "deck": "no_initial_stress_nlgeom.inp",
+      "gold": "gold/initial_stress_nlgeom.dat",
+      "expect": "mismatch",
+      "doc": "the same deck without the initial stress: dropping it must be noticed."
+    },
+    {
       "name": "refuses_orientation",
       "deck": "orientation.inp",
       "expect": "refuse",
       "refuse_message": "iorien"
-    },
-    {
-      "name": "refuses_initial_stress",
-      "deck": "initial_stress.inp",
-      "expect": "refuse",
-      "refuse_message": "initial stress"
     },
     {
       "name": "refuses_wrong_constant_count",

@@ -53,8 +53,8 @@ and optional `abs_tol`/`rel_tol`. Optional `constants` replaces the deck's
 `*USER MATERIAL` values (its length must equal `CONSTANTS=n`). Optional `expect`:
 `"pass"` (default), `"mismatch"` (negative control: the diff must report a genuine
 mismatch) or `"refuse"` (no gold needed: the plugin must stop ccx with a nonzero
-exit and `refuse_message` in the output, e.g. `*ORIENTATION`, an initial stress,
-or a wrong constant count). Each case runs in a clean directory state: leftover
+exit and `refuse_message` in the output, e.g. `*ORIENTATION` or a wrong constant
+count). Each case runs in a clean directory state: leftover
 `job.*` files are deleted before every ccx run. Tolerances **default** to the harness values
 (`DEFAULT_ABS_TOL=1e-8`, `DEFAULT_REL_TOL=1e-6`); set `abs_tol`/`rel_tol` at the
 manifest level to override for a whole material, or per case to override that. A

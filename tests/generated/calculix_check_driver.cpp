@@ -274,14 +274,32 @@ TEST(CalculiXGate, RefusesOrientation) {
   expect_refused(opt, "iorien");
 }
 
-// *INITIAL CONDITIONS, TYPE=STRESS: beta was previously dropped silently.
-TEST(CalculiXGate, RefusesNonzeroInitialStress) {
+// *INITIAL CONDITIONS, TYPE=STRESS: ccx passes beta = -(initial stress), so
+// stre = law(strain) - beta. Six distinct values pin the sign and the order; the
+// tangent must not change; icmd == 3 (stress only) needs it too.
+TEST(CalculiXGate, InitialStressIsSuperposedOnTheLaw) {
+  auto const e = sample_strains().back(); // copy: don't bind a ref into a temporary
   ExtOptions opt;
-  opt.beta = {0.0, 0.0, 0.0, 0.0, 0.0, 1e-3}; // the LAST component counts too
-  expect_refused(opt, "initial stress");
+  opt.beta = {-1e-3, 2e-3, -3e-3, 4e-3, -5e-3, 6e-3};
+  T2 const sigma = isotropic_stress(strain_tensor_from_emec(e));
+  std::array<double, 6> const law{sigma(0, 0), sigma(1, 1), sigma(2, 2),
+                                  sigma(0, 1), sigma(0, 2), sigma(1, 2)};
+  for (int const icmd : {1, 3}) {
+    opt.icmd = icmd;
+    std::array<double, 6> stre{};
+    std::array<double, 21> stiff{};
+    call_ext(e, stre, stiff, kLambda, kMu, opt);
+    for (std::size_t i = 0; i < 6; ++i)
+      EXPECT_NEAR(stre[i], law[i] - opt.beta[i], 1e-12)
+          << "component " << i << ", icmd " << icmd;
+    if (icmd == 3) continue;
+    auto const expected = expected_stiff_column_major();
+    for (std::size_t k = 0; k < 21; ++k)
+      EXPECT_NEAR(stiff[k], expected[k], 1e-12) << "stiff changed at " << k;
+  }
 }
 
-TEST(CalculiXGate, AcceptsZeroInitialStressAndElasticIteration) {
+TEST(CalculiXGate, AcceptsElasticIteration) {
   // ielas = 1 (buckling/frequency): a stateless recipe is a pure strain->stress
   // map, so the answer is the same and must NOT be refused.
   ExtOptions opt;
