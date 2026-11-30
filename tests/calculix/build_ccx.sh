@@ -24,9 +24,27 @@ log() { echo "$@" >&2; }
 log "workdir : $WORK"
 mkdir -p "$WORK"; cd "$WORK"
 
-# ── Fetch sources ────────────────────────────────────────────────────────────
-[[ -f "ccx_${CCX_VER}.src.tar.bz2" ]] || wget -q "http://www.dhondt.de/ccx_${CCX_VER}.src.tar.bz2"
-[[ -f "spooles.2.2.tgz" ]] || wget -q "http://www.netlib.org/linalg/spooles/spooles.2.2.tgz"
+SRC="CalculiX/ccx_${CCX_VER}/src"
+CCX="$WORK/$SRC/ccx_${CCX_VER}"
+
+# Already built (CI restores only the binary from its cache): nothing to fetch.
+if [[ -x "$CCX" ]]; then
+  log "ccx (external-enabled): $CCX"
+  echo "$CCX"
+  exit 0
+fi
+
+# ── Fetch sources (checksummed: both hosts are plain-HTTP mirrors) ───────────
+fetch() { # url file sha256
+  [[ -f "$2" ]] || wget -q --tries=3 -O "$2.part" "$1"
+  [[ -f "$2" ]] || mv "$2.part" "$2"
+  echo "$3  $2" | sha256sum --check --status \
+    || { log "ERROR: $2 does not match its sha256; delete it and retry"; exit 1; }
+}
+fetch "http://www.dhondt.de/ccx_${CCX_VER}.src.tar.bz2" "ccx_${CCX_VER}.src.tar.bz2" \
+  3a94dcc775a31f570229734b341d6b06301ebdc759863df901c8b9bf1854c0bc
+fetch "http://www.netlib.org/linalg/spooles/spooles.2.2.tgz" "spooles.2.2.tgz" \
+  a84559a0e987a1e423055ef4fdf3035d55b65bbe4bf915efaa1a35bef7f8c5dd
 [[ -d "CalculiX" ]]    || tar xjf "ccx_${CCX_VER}.src.tar.bz2"
 [[ -d "SPOOLES.2.2" ]] || { mkdir -p SPOOLES.2.2 && tar xzf spooles.2.2.tgz -C SPOOLES.2.2; }
 
@@ -40,9 +58,6 @@ if [[ ! -f "SPOOLES.2.2/spooles.a" ]]; then
   popd >/dev/null
 fi
 
-SRC="CalculiX/ccx_${CCX_VER}/src"
-CCX="$WORK/$SRC/ccx_${CCX_VER}"
-
 # assert each sed actually changed the file — a ccx version bump would otherwise
 # silently no-op a patch (e.g. omit -DCALCULIX_EXTERNAL_BEHAVIOURS_SUPPORT).
 patch_or_die() { local before; before="$(md5sum "$2")"; sed -i "$1" "$2"; \
@@ -55,7 +70,7 @@ if [[ ! -x "$CCX" ]]; then
   patch_or_die 's#\.\./\.\./\.\./ARPACK/libarpack_INTEL\.a#-larpack -llapack -lblas#' "$SRC/Makefile" "ARPACK->system"
   patch_or_die "s#ccx_${CCX_VER}.a \$(LIBS) -fopenmp#ccx_${CCX_VER}.a \$(LIBS) -fopenmp -ldl#" "$SRC/Makefile" "add -ldl"
   pushd "$SRC" >/dev/null
-  make "ccx_${CCX_VER}" >ccx_build.log 2>&1 || { log "ccx build FAILED:"; tail -30 ccx_build.log >&2; exit 1; }
+  make -j"$(nproc)" "ccx_${CCX_VER}" >ccx_build.log 2>&1 || { log "ccx build FAILED:"; tail -30 ccx_build.log >&2; exit 1; }
   popd >/dev/null
 fi
 [[ -x "$CCX" ]] || { log "ERROR: ccx binary not produced"; exit 1; }
