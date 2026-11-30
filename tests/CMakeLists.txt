@@ -347,10 +347,11 @@ gtest_discover_tests(energy_check_driver)
 #      cannot collide with our tmech/Eigen). CI sets this ON.
 #   3. else SKIP.
 #
-# IMPORTANT (pins): numsim-core is pinned to a release. The numsim-materials side
-# of the contract is NOT on its `main` yet — that pin is a feature-branch SHA. The
-# SHAs are immutable so CI stays reproducible, but the numsim-materials one MUST be
-# re-pointed at a `main` tag once the contract lands upstream. Tracked in #89.
+# IMPORTANT (pins): numsim-core is pinned to a release, numsim-materials to an old
+# commit of its `main`. Its current `main` has moved on (the gate does not compile
+# against it), so that pin cannot be bumped alone: the emitted code and the gate
+# have to follow. Both are immutable SHAs so CI stays reproducible; a local
+# checkout at another commit only warns (#140).
 set(NUMSIM_MATERIALS_DIR "${CMAKE_SOURCE_DIR}/../numsim-materials"
     CACHE PATH "numsim-materials checkout (header-only) for the Phase B e2e gate")
 set(NUMSIM_CORE_DIR "${CMAKE_SOURCE_DIR}/../numsim-core"
@@ -359,7 +360,7 @@ option(NUMSIM_CODEGEN_FETCH_MATERIALS
     "CPM-fetch numsim-materials/numsim-core for the Phase B e2e gate when no \
 local checkout is present (headers only)" OFF)
 # See the IMPORTANT note above. Single source of truth.
-set(_ncg_materials_pin "aaa6614c1aa9eebaa62f8d07a6306bb9defe47ab") # feature/drucker-prager
+set(_ncg_materials_pin "aaa6614c1aa9eebaa62f8d07a6306bb9defe47ab") # old main
 set(_ncg_core_pin      "055fce46fb54dcf39288d3e855546b08b021afea") # v1.5.0
 
 set(_ncg_materials_inc "")
