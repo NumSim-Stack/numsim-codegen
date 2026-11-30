@@ -24,15 +24,18 @@ namespace numsim::codegen {
 // per-point slice.
 //
 // INITIAL STRESS (`*INITIAL CONDITIONS, TYPE=STRESS`) is superposed on the
-// recipe's stress: stre -= beta, where ccx passes beta = -(initial stress), as
-// its built-in linear elasticity does (linel.f).
+// recipe's stress: stre = law(strain) - beta, where ccx passes
+// beta = -(initial stress), as its built-in linear elasticity does (linel.f).
+// Its *HYPERELASTIC ignores it (rubber.f), so a hyperelastic recipe differs there.
+// A stateful path (#160) cannot add it afterwards: it belongs in the trial stress,
+// before the yield check (incplas_lin.f).
 //
 // REFUSED at run time (message + exit(-1), as ccx itself does): `*ORIENTATION`
 // (iorien != 0: the native hook leaves frame rotation to the material; anisotropic
-// recipes will need it, but none can be expressed yet) and a `*USER MATERIAL`
-// constant count different from the recipe's parameter count. `ielas` is not refused: a
-// stateless recipe is a pure strain->stress map. An exception from the recipe
-// call never reaches ccx: outputs are zeroed and PNEWDT = 0.25 requests a cutback.
+// recipes will need it, see #166) and a `*USER MATERIAL` constant count different
+// from the recipe's parameter count. `ielas` is not refused: a stateless recipe is
+// a pure strain->stress map. An exception from the recipe call never reaches ccx:
+// outputs are zeroed and PNEWDT = 0.25 requests a cutback.
 class CalculiXExternalTarget : public Target {
 public:
   explicit CalculiXExternalTarget(

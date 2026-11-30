@@ -228,9 +228,8 @@ auto CalculiXExternalTarget::emit(ConstitutiveModel const &model) const
   os << "  // No exception may cross into C/Fortran: ask ccx for a smaller increment.\n";
   os << "  try {\n";
   os << "    thread_state().evaluate(MPROPS, STRAN1, STRESS, DDSDDE, *icmd);\n";
-  os << "    // *INITIAL CONDITIONS, TYPE=STRESS: BETA is MINUS the initial stress, added\n";
-  os << "    // on top of the recipe's stress as ccx's own linel.f does. It is constant,\n";
-  os << "    // so the tangent is unchanged.\n";
+  os << "    // *INITIAL CONDITIONS, TYPE=STRESS: BETA = -(initial stress), as in ccx's\n";
+  os << "    // linel.f. Constant, so the tangent is unchanged.\n";
   os << "    if (BETA)\n";
   os << "      for (int i = 0; i < 6; ++i) STRESS[i] -= BETA[i];\n";
   os << "  } catch (...) {\n";

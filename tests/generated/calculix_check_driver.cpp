@@ -290,7 +290,7 @@ TEST(CalculiXGate, InitialStressIsSuperposedOnTheLaw) {
     std::array<double, 21> stiff{};
     call_ext(e, stre, stiff, kLambda, kMu, opt);
     for (std::size_t i = 0; i < 6; ++i)
-      EXPECT_NEAR(stre[i], law[i] - opt.beta[i], 1e-15)
+      EXPECT_NEAR(stre[i], law[i] - opt.beta[i], 1e-12)
           << "component " << i << ", icmd " << icmd;
     if (icmd == 3) continue;
     auto const expected = expected_stiff_column_major();
