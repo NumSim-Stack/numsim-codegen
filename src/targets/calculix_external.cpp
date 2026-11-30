@@ -230,8 +230,7 @@ auto CalculiXExternalTarget::emit(ConstitutiveModel const &model) const
   os << "    thread_state().evaluate(MPROPS, STRAN1, STRESS, DDSDDE, *icmd);\n";
   os << "    // *INITIAL CONDITIONS, TYPE=STRESS: BETA = -(initial stress), as in ccx's\n";
   os << "    // linel.f. Constant, so the tangent is unchanged.\n";
-  os << "    if (BETA)\n";
-  os << "      for (int i = 0; i < 6; ++i) STRESS[i] -= BETA[i];\n";
+  os << "    for (int i = 0; i < 6; ++i) STRESS[i] -= BETA[i];\n";
   os << "  } catch (...) {\n";
   os << "    ncg_zero(STRESS, DDSDDE);\n";
   os << "    std::fprintf(stderr,\n";

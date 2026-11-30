@@ -56,6 +56,13 @@
       "doc": "the same deck without the initial stress: dropping it must be noticed."
     },
     {
+      "name": "negative_control_initial_stress_nlgeom",
+      "deck": "no_initial_stress_nlgeom.inp",
+      "gold": "gold/initial_stress_nlgeom.dat",
+      "expect": "mismatch",
+      "doc": "the same deck without the initial stress: dropping it must be noticed."
+    },
+    {
       "name": "refuses_orientation",
       "deck": "orientation.inp",
       "expect": "refuse",
