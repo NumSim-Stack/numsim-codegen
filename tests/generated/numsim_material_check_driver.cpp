@@ -14,10 +14,12 @@
 #include <cmath>
 #include <string>
 #include <functional>
+#include <tuple>
+#include <unordered_set>
+#include <vector>
 
 #include "numsim-materials/core/material_context.h"
 #include "numsim-materials/core/history_property.h"
-#include "numsim-materials/solvers/butcher_tableau.h"
 #include "numsim-materials/solvers/rk_integrator.h"
 
 #include "LinearHardening.h" // generated: dα/dt = K·α (+ scalar output)
@@ -33,9 +35,8 @@
 // with a warning over a silent preprocessor compile-out.
 #define NCG_TENSOR_E2E 1
 #include <tmech/tmech.h>
-#include "numsim-materials/solvers/backward_euler.h"
+#include "numsim-materials/solvers/local_newton.h"
 #include "numsim-materials/materials/tensor_component_stepper.h"
-#include "numsim-materials/postprocessing/numerical_diff_checker.h"
 #include "Viscoelastic.h" // generated: σ = α·ε (tensor stress from scalar state)
 #include "ReturnMap.h"     // generated: implicit residual R(z,ε)=z−c·tr(ε), σ=z·ε
 #include "ReturnMapCubic.h" // generated: NONLINEAR residual R=z+z³−c·tr(ε)
@@ -73,19 +74,14 @@ constexpr T kK = T{-1.0};
 
 // Build a graph of rk_integrator + the generated material `Mat` (registered
 // under `name`, matching the integrator's "function"), with parameter K = kK.
-// NOTE: the integrator stores the ADDRESS of `tab` (its "tableau" param), so
-// `tab` must outlive every subsequent ctx.update(). integrate() satisfies this
-// by passing a call-argument temporary (alive for the whole integrate(...)
-// expression); emitted_values() uses a named local because build() and the use
-// are separate statements.
 template <typename Mat>
 void build(ctx_type& ctx, const std::string& name,
-           const numsim::materials::butcher_tableau& tab, T step_size) {
+           const std::string& tableau, T step_size) {
   param_type p;
   p.insert<std::string>("name", "integrator");
   p.insert<std::string>("function", name);
   p.insert<T>("step_size", step_size);
-  p.insert<const numsim::materials::butcher_tableau*>("tableau", &tab);
+  p.insert<std::string>("tableau", tableau);
   ctx.create<RK>(p);
 
   p.clear();
@@ -101,9 +97,9 @@ void build(ctx_type& ctx, const std::string& name,
 // wired to the generated material `Mat`. Returns α(1).
 template <typename Mat>
 T integrate(const std::string& name, int N,
-            const numsim::materials::butcher_tableau& tab) {
+            const std::string& tableau) {
   ctx_type ctx;
-  build<Mat>(ctx, name, tab, T{1.0} / T(N));
+  build<Mat>(ctx, name, tableau, T{1.0} / T(N));
 
   auto* hist = dynamic_cast<
       numsim_core::history_property<T, numsim::materials::property_traits>*>(
@@ -126,8 +122,7 @@ T integrate(const std::string& name, int N,
 template <typename Mat>
 std::pair<T, T> emitted_values(const std::string& name, T alpha) {
   ctx_type ctx;
-  const auto tab = numsim::materials::forward_euler(); // must outlive build()
-  build<Mat>(ctx, name, tab, T{0.1});
+  build<Mat>(ctx, name, "forward_euler", T{0.1});
 
   auto* hist = dynamic_cast<
       numsim_core::history_property<T, numsim::materials::property_traits>*>(
@@ -147,8 +142,7 @@ std::pair<T, T> emitted_values(const std::string& name, T alpha) {
 template <typename Mat>
 T emitted_output(const std::string& name, const std::string& prop, T alpha) {
   ctx_type ctx;
-  const auto tab = numsim::materials::forward_euler(); // must outlive build()
-  build<Mat>(ctx, name, tab, T{0.1});
+  build<Mat>(ctx, name, "forward_euler", T{0.1});
 
   auto* hist = dynamic_cast<
       numsim_core::history_property<T, numsim::materials::property_traits>*>(
@@ -169,7 +163,7 @@ const T kExactLinear = std::exp(-1.0); // α(1) for dα/dt = -α, α(0) = 1
 
 TEST(NumSimMaterialEndToEnd, LinearForwardEulerConverges) {
   EXPECT_NEAR(integrate<Linear>("LinearHardening", 1000,
-                                numsim::materials::forward_euler()),
+                                "forward_euler"),
               kExactLinear, 1e-3);
 }
 
@@ -177,7 +171,7 @@ TEST(NumSimMaterialEndToEnd, LinearForwardEulerConverges) {
 // the integrator's *trial* state (input_property::get() returns new_value).
 TEST(NumSimMaterialEndToEnd, LinearRK4HitsHighAccuracy) {
   EXPECT_NEAR(
-      integrate<Linear>("LinearHardening", 100, numsim::materials::rk4()),
+      integrate<Linear>("LinearHardening", 100, "rk4"),
       kExactLinear, 1e-8);
 }
 
@@ -185,7 +179,7 @@ TEST(NumSimMaterialEndToEnd, LinearRK4HitsHighAccuracy) {
 // fails here). Convergence alone does NOT verify its value — see the value test.
 TEST(NumSimMaterialEndToEnd, LinearImplicitEulerWiresRateDerivative) {
   EXPECT_NEAR(integrate<Linear>("LinearHardening", 1000,
-                                numsim::materials::implicit_euler()),
+                                "implicit_euler"),
               kExactLinear, 1e-3);
 }
 
@@ -206,7 +200,7 @@ TEST(NumSimMaterialEndToEnd, LinearEmittedScalarOutputIsCorrect) {
 TEST(NumSimMaterialEndToEnd, NonlinearRK4ConvergesToClosedForm) {
   // dα/dt = -α², α(0)=1 ⇒ α(t) = 1/(1+t), α(1) = 0.5.
   EXPECT_NEAR(
-      integrate<Nonlinear>("NonlinearDecay", 200, numsim::materials::rk4()),
+      integrate<Nonlinear>("NonlinearDecay", 200, "rk4"),
       T{0.5}, 1e-6);
 }
 
@@ -244,11 +238,10 @@ TEST(NumSimMaterialEndToEnd, TensorStressFromScalarStateAndStrain) {
   ctx.create<numsim::materials::tensor_component_stepper<2, policy>>(p);
 
   p.clear();
-  const auto tab = numsim::materials::forward_euler();
   p.insert<std::string>("name", "integrator");
   p.insert<std::string>("function", "Viscoelastic");
   p.insert<T>("step_size", T{0.1});
-  p.insert<const numsim::materials::butcher_tableau*>("tableau", &tab);
+  p.insert<std::string>("tableau", "forward_euler");
   ctx.create<RK>(p);
 
   p.clear();
@@ -288,12 +281,44 @@ TEST(NumSimMaterialEndToEnd, TensorStressFromScalarStateAndStrain) {
   EXPECT_NEAR(C(0, 0, 1, 1), T{0}, 1e-12);        // off-block zero
 }
 
+// Relative error of the emitted `<mat>::dstress_dstrain` against central differences
+// of `<mat>::stress` in the stepper's strain. Every sample restarts from the committed
+// histories; the graph is left as it was found.
+T tangent_rel_error(ctx_type& ctx, const std::string& mat) {
+  using tensor4 = tmech::tensor<T, 3, 4>;
+  using tmech::sequence;
+  auto& strain = ctx.get_mutable<tensor2>("stepper", "strain");
+  const std::unordered_set<const numsim::materials::property_base*> exclude{
+      ctx.find_property("stepper", "strain")};
+  const tensor2 saved = strain;
+  const tensor4 analytical = ctx.get<tensor4>(mat, "dstress_dstrain");
+  auto evaluate = [&](const tensor2& e) -> tensor2 {
+    strain = e;
+    ctx.revert();
+    ctx.update_property(mat, "stress", exclude);
+    return ctx.get<tensor2>(mat, "stress");
+  };
+  using direction = std::tuple<sequence<1, 2>, sequence<2, 1>>;
+  using result = std::tuple<sequence<3, 4, 1, 2>, sequence<4, 3, 1, 2>,
+                            sequence<3, 4, 2, 1>, sequence<4, 3, 2, 1>>;
+  const tensor4 numerical =
+      tmech::num_diff_sym_central<direction, result>(evaluate, saved, T{1e-7});
+  evaluate(saved);
+  const tensor4 diff = analytical - numerical;
+  T d = 0, n = 0;
+  for (std::size_t i = 0; i < diff.size(); ++i) {
+    d += diff.raw_data()[i] * diff.raw_data()[i];
+    n += analytical.raw_data()[i] * analytical.raw_data()[i];
+  }
+  return std::sqrt(d) / (n > T{1e-60} ? std::sqrt(n) : T{1});
+}
+
 // ── Strain-coupled implicit residual (Mode B) ────────────────────────────────
-// Proof the residual emit (material_ref<backward_euler> + solve(eval)) compiles
-// and runs against the REAL backward_euler in caller-driven mode: drive a strain
+// Proof the residual emit (material_ref<local_newton> + solve(eval)) compiles
+// and runs against the REAL local_newton: drive a strain
 // producer + the generated ReturnMap; the material solves R(z,ε)=z−c·tr(ε)=0
 // internally, so z = c·tr(ε) and σ = z·ε.
-TEST(NumSimMaterialEndToEnd, ResidualReturnMapSolvesAgainstBackwardEuler) {
+TEST(NumSimMaterialEndToEnd, ResidualReturnMapSolvesAgainstLocalNewton) {
   ctx_type ctx;
   param_type p;
 
@@ -303,12 +328,12 @@ TEST(NumSimMaterialEndToEnd, ResidualReturnMapSolvesAgainstBackwardEuler) {
   p.insert<std::vector<std::size_t>>("indices", {0, 0});
   ctx.create<numsim::materials::tensor_component_stepper<2, policy>>(p);
 
-  // caller-driven backward_euler (no "function" → the material drives solve()).
+  // The material drives solve().
   p.clear();
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-12});
   p.insert<int>("max_iter", 50);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
 
   p.clear();
   const T c = T{2.0};
@@ -333,7 +358,7 @@ TEST(NumSimMaterialEndToEnd, ResidualReturnMapSolvesAgainstBackwardEuler) {
 }
 
 // Phase 2b: the strain-coupled CONSISTENT TANGENT of the generated ReturnMap,
-// verified numerically through the real backward_euler solve. For σ = z·ε with
+// verified numerically through the real local_newton solve. For σ = z·ε with
 // z solving R = z − c·tr(ε) = 0:
 //   dσ/dε = ∂σ/∂ε + ∂σ/∂z ⊗ dz/dε = z·I⁴ˢ + ε ⊗ (c·I).
 // The second term is the implicit coupling a naive explicit ∂σ/∂ε drops. The
@@ -352,7 +377,7 @@ TEST(NumSimMaterialEndToEnd, ResidualReturnMapConsistentTangentHasCouplingTerm) 
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-12});
   p.insert<int>("max_iter", 50);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
 
   p.clear();
   const T c = T{2.0};
@@ -389,9 +414,7 @@ TEST(NumSimMaterialEndToEnd, ResidualReturnMapConsistentTangentHasCouplingTerm) 
 
 // Phase C (#90, roadmap D18): INDEPENDENT verification of the generated
 // consistent tangent. The prior tests pin specific components against a
-// hand-derived closed form; this instead points numsim-materials'
-// `numerical_diff_checker` at the generated ReturnMap material and finite-
-// differences the WHOLE dσ/dε through the real property graph — perturbing the
+// hand-derived closed form; this instead finite-differences the WHOLE dσ/dε through the real property graph — perturbing the
 // strain, re-solving the Newton (reverting the z history each sample so every
 // perturbation restarts from the same z_old), and comparing every rank-4
 // component against our emitted `dstress_dstrain`. This catches any component
@@ -410,7 +433,7 @@ TEST(NumSimMaterialEndToEnd, ResidualReturnMapTangentMatchesNumericalDiff) {
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-13});
   p.insert<int>("max_iter", 50);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
 
   p.clear();
   p.insert<std::string>("name", "ReturnMap");
@@ -419,26 +442,13 @@ TEST(NumSimMaterialEndToEnd, ResidualReturnMapTangentMatchesNumericalDiff) {
   p.insert<std::string>("strain_source", "stepper");
   ctx.create<ReturnMap>(p);
 
-  // The FD checker: FD-differentiate ReturnMap::stress w.r.t. stepper::strain and
-  // compare to the analytical ReturnMap::dstress_dstrain. Revert the z history
-  // between perturbations so each re-solve starts from the same previous state.
-  p.clear();
-  p.insert<std::string>("name", "checker");
-  p.insert<ctx_type*>("context", &ctx);
-  p.insert<std::string>("output_source", "ReturnMap::stress");
-  p.insert<std::string>("input_source", "stepper::strain");
-  p.insert<std::string>("analytical_source", "ReturnMap::dstress_dstrain");
-  p.insert<std::vector<std::string>>("history_sources", {"ReturnMap::z"});
-  p.insert<T>("epsilon", T{1e-7});
-  ctx.create<numsim::materials::tangent_checker<policy>>(p);
-
   ctx.finalize();
 
   // Step through several increments; the tangent must FD-match at every state.
   T max_rel = 0;
   for (int i = 0; i < 8; ++i) {
     ctx.update();
-    max_rel = std::max(max_rel, ctx.get<T>("checker", "rel_error"));
+    max_rel = std::max(max_rel, tangent_rel_error(ctx, "ReturnMap"));
     ctx.commit();
   }
   // Smooth response (z = c·tr(ε), no transitions), so central FD is tight.
@@ -465,7 +475,7 @@ TEST(NumSimMaterialEndToEnd, NonlinearResidualValidatesEmittedJacobian) {
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-13});
   p.insert<int>("max_iter", 12);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
 
   p.clear();
   const T c = T{2.0};
@@ -520,7 +530,7 @@ TEST(NumSimMaterialEndToEnd, NonlinearResidualValidatesEmittedJacobian) {
 //   (2) TANGENT: the emitted consistent tangent dσ/dε — which carries the full
 //       flow-direction structure (P_dev, n⊗n, geometric softening ∝ 1/‖s_trial‖)
 //       — FD-matches numerical differences through the real re-solve.
-// Loading is monotonic so the increment Δγ stays ≥ 0 (backward_euler's clamp
+// Loading is monotonic so the increment Δγ stays ≥ 0 (the emitted clamp
 // never activates) and the state stays on the plastic branch.
 TEST(NumSimMaterialEndToEnd, J2RadialReturnTangentMatchesNumericalDiff) {
   ctx_type ctx;
@@ -537,7 +547,7 @@ TEST(NumSimMaterialEndToEnd, J2RadialReturnTangentMatchesNumericalDiff) {
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-13});
   p.insert<int>("max_iter", 50);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
 
   p.clear();
   p.insert<std::string>("name", "J2Return");
@@ -548,15 +558,6 @@ TEST(NumSimMaterialEndToEnd, J2RadialReturnTangentMatchesNumericalDiff) {
   p.insert<std::string>("strain_source", "stepper");
   ctx.create<J2Return>(p);
 
-  p.clear();
-  p.insert<std::string>("name", "checker");
-  p.insert<ctx_type*>("context", &ctx);
-  p.insert<std::string>("output_source", "J2Return::stress");
-  p.insert<std::string>("input_source", "stepper::strain");
-  p.insert<std::string>("analytical_source", "J2Return::dstress_dstrain");
-  p.insert<std::vector<std::string>>("history_sources", {"J2Return::dgamma"});
-  p.insert<T>("epsilon", T{1e-7});
-  ctx.create<numsim::materials::tangent_checker<policy>>(p);
 
   ctx.finalize();
 
@@ -580,7 +581,7 @@ TEST(NumSimMaterialEndToEnd, J2RadialReturnTangentMatchesNumericalDiff) {
         << "step " << i << ": stress must lie on the yield surface";
 
     // (2) TANGENT — the emitted dσ/dε FD-matches through the real re-solve.
-    max_rel = std::max(max_rel, ctx.get<T>("checker", "rel_error"));
+    max_rel = std::max(max_rel, tangent_rel_error(ctx, "J2Return"));
     ctx.commit();
   }
   EXPECT_LT(max_rel, 1e-6) << "J2 consistent tangent disagrees with numerical diff";
@@ -590,7 +591,7 @@ TEST(NumSimMaterialEndToEnd, J2RadialReturnTangentMatchesNumericalDiff) {
 // author writes only the yield f = ‖dev σ‖ − (σy + H·Δγ), the helper derives
 // n = ∂f/∂σ, the consistency residual, the stress update and the tangent) must
 // reproduce the hand-written `J2Return` golden step-for-step through the real
-// backward_euler solver, and its consistent tangent must independently FD-match.
+// local_newton solver, and its consistent tangent must independently FD-match.
 TEST(NumSimMaterialEndToEnd, J2DerivedFromYieldReproducesHandWrittenGolden) {
   struct Step { T dgamma; tensor2 stress; T tangent_rel; T eps00; };
   const T G = T{80.0}, sy = T{1.0}, H = T{10.0};
@@ -607,7 +608,7 @@ TEST(NumSimMaterialEndToEnd, J2DerivedFromYieldReproducesHandWrittenGolden) {
     p.insert<std::string>("name", "solver");
     p.insert<T>("tolerance", T{1e-13});
     p.insert<int>("max_iter", 50);
-    ctx.create<numsim::materials::backward_euler<policy>>(p);
+    ctx.create<numsim::materials::local_newton<policy>>(p);
 
     p.clear();
     p.insert<std::string>("name", mat_name);
@@ -618,17 +619,6 @@ TEST(NumSimMaterialEndToEnd, J2DerivedFromYieldReproducesHandWrittenGolden) {
     p.insert<std::string>("strain_source", "stepper");
     ctx.create<Material>(p);
 
-    p.clear();
-    p.insert<std::string>("name", "checker");
-    p.insert<ctx_type*>("context", &ctx);
-    p.insert<std::string>("output_source", std::string(mat_name) + "::stress");
-    p.insert<std::string>("input_source", "stepper::strain");
-    p.insert<std::string>("analytical_source",
-                          std::string(mat_name) + "::dstress_dstrain");
-    p.insert<std::vector<std::string>>("history_sources",
-                                       {std::string(mat_name) + "::dgamma"});
-    p.insert<T>("epsilon", T{1e-7});
-    ctx.create<numsim::materials::tangent_checker<policy>>(p);
 
     ctx.finalize();
 
@@ -637,7 +627,7 @@ TEST(NumSimMaterialEndToEnd, J2DerivedFromYieldReproducesHandWrittenGolden) {
       ctx.update();
       trace.push_back({ctx.get<T>(mat_name, "dgamma"),
                        read_tensor(ctx, mat_name, "stress"),
-                       ctx.get<T>("checker", "rel_error"),
+                       tangent_rel_error(ctx, mat_name),
                        read_tensor(ctx, "stepper", "strain")(0, 0)});
       ctx.commit();
     }
@@ -706,10 +696,14 @@ public:
   template <typename... Args>
   explicit symmetric_component_stepper(Args &&...args)
       : base(std::forward<Args>(args)...),
-        m_tensor(base::template add_output<tensor>(
-            "strain", &symmetric_component_stepper::update)),
+        m_tensor(base::template add_output<tensor>("strain")),
         m_inc(base::template get_parameter<value_type>("increment")),
-        m_indices(base::template get_parameter<indices>("indices")) {}
+        m_indices(base::template get_parameter<indices>("indices")) {
+    // adds to its last value
+    base::add_callback(&symmetric_component_stepper::update, m_tensor)
+        .reads()
+        .stateful();
+  }
 
   static input_parameter_controller parameters() {
     input_parameter_controller para{base::parameters()};
@@ -720,7 +714,7 @@ public:
     return para;
   }
 
-  void update() override {
+  void update() {
     m_tensor(m_indices[0], m_indices[1]) += m_inc;
     if (m_indices[0] != m_indices[1])
       m_tensor(m_indices[1], m_indices[0]) += m_inc;
@@ -734,13 +728,13 @@ private:
 
 // ── Clamped-root (elastic) steps: consistent tangent of Mode-B residual materials ──
 //
-// backward_euler::solve() clamps its result to >= 0 and still reports converged()
-// when the UNCLAMPED root was negative (trial state inside the yield surface). The
+// compute() clamps the solved increment to >= 0 when the UNCLAMPED root is negative
+// (trial state inside the yield surface). The
 // state then does not react to ε, so dz/dε = 0 and the consistent tangent must be
 // the explicit ∂σ/∂ε only; the implicit coupling term is valid only where R = 0 at
 // the accepted increment. These tests drive real solves through elastic steps, the
 // elastic->plastic transition and a legitimate root at 0, each against the
-// finite-difference tangent_checker.
+// finite-difference tangent_rel_error.
 struct J2Step { T dgamma; tensor2 stress; tensor2 strain; T tangent_rel; };
 
 template <class Material>
@@ -757,7 +751,7 @@ std::vector<J2Step> run_j2_path(const char* mat_name,
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-13});
   p.insert<int>("max_iter", 50);
-  auto& solver = ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
   p.clear();
   p.insert<std::string>("name", mat_name);
   p.insert<T>("G", T{80.0});
@@ -766,27 +760,14 @@ std::vector<J2Step> run_j2_path(const char* mat_name,
   p.insert<std::string>("solver_source", "solver");
   p.insert<std::string>("strain_source", "stepper");
   ctx.create<Material>(p);
-  p.clear();
-  p.insert<std::string>("name", "checker");
-  p.insert<ctx_type*>("context", &ctx);
-  p.insert<std::string>("output_source", std::string(mat_name) + "::stress");
-  p.insert<std::string>("input_source", "stepper::strain");
-  p.insert<std::string>("analytical_source",
-                        std::string(mat_name) + "::dstress_dstrain");
-  p.insert<std::vector<std::string>>("history_sources",
-                                     {std::string(mat_name) + "::dgamma"});
-  p.insert<T>("epsilon", T{1e-7});
-  ctx.create<numsim::materials::tangent_checker<policy>>(p);
   ctx.finalize();
   std::vector<J2Step> trace;
   for (int i = 0; i < nsteps; ++i) {
     ctx.update();
-    EXPECT_TRUE(solver.converged())
-        << mat_name << " step " << i << ": solver flag must survive compute()";
     trace.push_back({ctx.get<T>(mat_name, "dgamma"),
                      read_tensor(ctx, mat_name, "stress"),
                      read_tensor(ctx, "stepper", "strain"),
-                     ctx.get<T>("checker", "rel_error")});
+                     tangent_rel_error(ctx, mat_name)});
     ctx.commit();
   }
   return trace;
@@ -812,6 +793,51 @@ TEST(NumSimMaterialEndToEnd, J2ElasticStepTangentMatchesNumericalDiff) {
   check(run_j2_path<J2ReturnDerived>("J2ReturnDerived", {0, 0}, T{0.001}, 1),
         "J2ReturnDerived");
   check(run_j2_path<J2Return>("J2Return", {0, 0}, T{0.001}, 1), "J2Return");
+}
+
+// One callback fills every output: pulling the TANGENT alone must solve and fill the
+// stress and the state too.
+TEST(NumSimMaterialEndToEnd, PullingOnlyTheTangentDrivesTheSolve) {
+  ctx_type ctx;
+  param_type p;
+  p.insert<std::string>("name", "stepper");
+  p.insert<T>("increment", T{0.02});
+  p.insert<std::vector<std::size_t>>("indices", {0, 0});
+  ctx.create<symmetric_component_stepper<policy>>(p);
+  p.clear();
+  p.insert<std::string>("name", "solver");
+  ctx.create<numsim::materials::local_newton<policy>>(p);
+  p.clear();
+  p.insert<std::string>("name", "J2Return");
+  p.insert<std::string>("solver_source", "solver");
+  p.insert<std::string>("strain_source", "stepper");
+  ctx.create<J2Return>(p);
+  ctx.finalize();
+  ctx.update_property("J2Return", "dstress_dstrain");
+  EXPECT_GT(ctx.get<T>("J2Return", "dgamma"), T{0});
+  EXPECT_GT(read_tensor(ctx, "J2Return", "stress")(0, 0), T{0});
+}
+
+// A Newton that runs out of iterations must throw, not feed a non-root into the graph.
+TEST(NumSimMaterialEndToEnd, NonConvergedSolveThrows) {
+  ctx_type ctx;
+  param_type p;
+  p.insert<std::string>("name", "stepper");
+  p.insert<T>("increment", T{0.5});
+  p.insert<std::vector<std::size_t>>("indices", {0, 0});
+  ctx.create<symmetric_component_stepper<policy>>(p);
+  p.clear();
+  p.insert<std::string>("name", "solver");
+  p.insert<int>("max_iter", 1); // R = z + z³ − c·tr(ε) needs several
+  ctx.create<numsim::materials::local_newton<policy>>(p);
+  p.clear();
+  p.insert<std::string>("name", "ReturnMapCubic");
+  p.insert<T>("c", T{2.0});
+  p.insert<std::string>("solver_source", "solver");
+  p.insert<std::string>("strain_source", "stepper");
+  ctx.create<ReturnMapCubic>(p);
+  ctx.finalize();
+  EXPECT_THROW(ctx.update(), std::runtime_error);
 }
 
 // Elastic steps, then the first plastic step after them (the clamp releases): the
@@ -874,7 +900,7 @@ TEST(NumSimMaterialEndToEnd, ResidualReturnMapRootAtZeroKeepsCouplingTerm) {
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-12});
   p.insert<int>("max_iter", 50);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
   p.clear();
   p.insert<std::string>("name", "ReturnMap");
   p.insert<T>("c", T{2.0});
@@ -899,8 +925,8 @@ TEST(NumSimMaterialEndToEnd, ResidualReturnMapRootAtZeroKeepsCouplingTerm) {
 // Same J2 golden with NONLINEAR isotropic hardening. Now σ_y(Δγ) is nonlinear, so
 // ∂R/∂Δγ is Δγ-dependent — the emitted jacobian AND the dΔγ/dε = −∂R/∂ε/∂R/∂Δγ
 // division in the tangent both exercise cas::diff of the hardening law (exp / pow).
-// The FD check would fail if either were wrong. Params are gentle so backward_
-// euler's clamped Newton stays well-conditioned on the plastic branch.
+// The FD check would fail if either were wrong. Params are gentle so the
+// Newton stays well-conditioned on the plastic branch.
 static void run_nonlinear_j2_golden(
     const char* mat, param_type mat_params,
     const std::function<T(T)>& sy_of_dgamma) {
@@ -915,7 +941,7 @@ static void run_nonlinear_j2_golden(
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-13});
   p.insert<int>("max_iter", 100);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
 
   mat_params.insert<std::string>("name", mat);
   mat_params.insert<std::string>("solver_source", "solver");
@@ -925,15 +951,6 @@ static void run_nonlinear_j2_golden(
   else
     ctx.create<J2Swift>(mat_params);
 
-  p.clear();
-  p.insert<std::string>("name", "checker");
-  p.insert<ctx_type*>("context", &ctx);
-  p.insert<std::string>("output_source", std::string(mat) + "::stress");
-  p.insert<std::string>("input_source", "stepper::strain");
-  p.insert<std::string>("analytical_source", std::string(mat) + "::dstress_dstrain");
-  p.insert<std::vector<std::string>>("history_sources", {std::string(mat) + "::dgamma"});
-  p.insert<T>("epsilon", T{1e-7});
-  ctx.create<numsim::materials::tangent_checker<policy>>(p);
   ctx.finalize();
 
   T max_rel = 0;
@@ -949,7 +966,7 @@ static void run_nonlinear_j2_golden(
     EXPECT_NEAR(dev_sig_norm, sy_of_dgamma(dgamma), 1e-9)
         << mat << " step " << i << ": stress off the nonlinear yield surface";
     // TANGENT: FD-match through the real re-solve.
-    max_rel = std::max(max_rel, ctx.get<T>("checker", "rel_error"));
+    max_rel = std::max(max_rel, tangent_rel_error(ctx, mat));
     ctx.commit();
   }
   EXPECT_LT(max_rel, 1e-6) << mat << " nonlinear-hardening tangent disagrees with FD";
@@ -1003,7 +1020,7 @@ TEST(NumSimMaterialEndToEnd, J2PathDependentRetainsPlasticStrainOnUnload) {
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-13});
   p.insert<int>("max_iter", 50);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
   p.clear();
   p.insert<std::string>("name", "J2");
   p.insert<T>("G", T{80}); p.insert<T>("sy", T{1.0}); p.insert<T>("H", T{10.0});
@@ -1042,12 +1059,10 @@ TEST(NumSimMaterialEndToEnd, J2PathDependentRetainsPlasticStrainOnUnload) {
 }
 
 // FD-verify the consistent tangent of the path-dependent material — the FD
-// checker must revert BOTH histories (α AND εᵖ) so each perturbation is taken at
+// samples must revert BOTH histories (α AND εᵖ) so each perturbation is taken at
 // fixed history, matching the analytical tangent (which holds εᵖ_old fixed).
-// NOTE: the emitted tangent is the PLASTIC-branch (algorithmic) tangent; on the
-// elastic branch (backward_euler's max(x,0) clamp gives Δγ=0) it does NOT match
-// the elastic FD tangent — that switch is the Kuhn-Tucker work (#35). So we load
-// solidly into yield (increment ≫ ε_yield) and only check plastic states.
+// The load is solidly plastic (increment ≫ ε_yield); the elastic branch is covered by
+// J2ElasticStepTangentMatchesNumericalDiff.
 TEST(NumSimMaterialEndToEnd, J2PathDependentTangentMatchesNumericalDiff) {
   ctx_type ctx;
   param_type p;
@@ -1059,31 +1074,20 @@ TEST(NumSimMaterialEndToEnd, J2PathDependentTangentMatchesNumericalDiff) {
   p.insert<std::string>("name", "solver");
   p.insert<T>("tolerance", T{1e-13});
   p.insert<int>("max_iter", 60);
-  ctx.create<numsim::materials::backward_euler<policy>>(p);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
   p.clear();
   p.insert<std::string>("name", "J2");
   p.insert<T>("G", T{80}); p.insert<T>("sy", T{1.0}); p.insert<T>("H", T{10.0});
   p.insert<std::string>("solver_source", "solver");
   p.insert<std::string>("strain_source", "stepper");
   ctx.create<J2PathDep>(p);
-  p.clear();
-  p.insert<std::string>("name", "checker");
-  p.insert<ctx_type*>("context", &ctx);
-  p.insert<std::string>("output_source", "J2::stress");
-  p.insert<std::string>("input_source", "stepper::strain");
-  p.insert<std::string>("analytical_source", "J2::dstress_dstrain");
-  // BOTH histories reverted per FD sample — the load-bearing part for a
-  // path-dependent material.
-  p.insert<std::vector<std::string>>("history_sources", {"J2::alpha", "J2::eps_p"});
-  p.insert<T>("epsilon", T{1e-7});
-  ctx.create<numsim::materials::tangent_checker<policy>>(p);
   ctx.finalize();
 
   T max_rel = 0;
   for (int i = 0; i < 6; ++i) {
     ctx.update();
     ASSERT_GT(ctx.get<T>("J2", "alpha"), T{0}) << "step " << i << ": expected plastic";
-    max_rel = std::max(max_rel, ctx.get<T>("checker", "rel_error"));
+    max_rel = std::max(max_rel, tangent_rel_error(ctx, "J2"));
     ctx.commit();
   }
   EXPECT_LT(max_rel, 1e-6) << "path-dependent J2 tangent disagrees with FD";

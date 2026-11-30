@@ -101,10 +101,10 @@ int main(int argc, char** argv) {
   }
 
   // Phase 2a: strain-coupled IMPLICIT residual material (Mode B). The state z is
-  // defined by R(z, ε) = z − c·tr(ε) = 0, solved by backward_euler (caller-
+  // defined by R(z, ε) = z − c·tr(ε) = 0, solved by local_newton (caller-
   // driven); the stress is σ = z·ε. Unlike the rate materials above, z is solved
   // implicitly inside the material's compute() — no rk_integrator. Exercises the
-  // material_ref<backward_euler> + solve(eval) emission end-to-end.
+  // material_ref<local_newton> + solve(eval) emission end-to-end.
   ConstitutiveModel returnmap("ReturnMap");
   {
     auto c = returnmap.add_parameter("c", 2.0);
@@ -242,7 +242,7 @@ int main(int argc, char** argv) {
   // derives n = ∂f/∂σ, the consistency residual R(Δγ) = f(s_trial) − 2G·Δγ, the
   // return-mapped stress σ = s_trial − 2G·Δγ·n, and wires the consistent tangent.
   // The driver asserts this reproduces the hand-written `J2Return` step-for-step
-  // through the REAL backward_euler solver.
+  // through the REAL local_newton solver.
   ConstitutiveModel j2d("J2ReturnDerived");
   {
     auto G = j2d.add_parameter("G", 80.0);

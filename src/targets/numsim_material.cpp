@@ -47,12 +47,12 @@ constexpr char const *integrator_source_param = "integrator_source";
 constexpr char const *material_base_include =
     "numsim-materials/core/material_base.h";
 // Mode-B (strain-coupled implicit residual) contract surface. The material
-// holds a material_ref<backward_euler> and drives the Newton loop itself via
-// solve(eval). Validated against numsim-materials `materials/
-// small_strain_plasticity.h` + `solvers/backward_euler.h`.
+// holds a material_ref<local_newton> and drives the Newton loop itself via
+// solve(eval). Validated against numsim-materials `materials/j2_plasticity.h` +
+// `solvers/local_newton.h`.
 constexpr char const *solver_source_param = "solver_source";
-constexpr char const *backward_euler_include =
-    "numsim-materials/solvers/backward_euler.h";
+constexpr char const *local_newton_include =
+    "numsim-materials/solvers/local_newton.h";
 constexpr char const *material_ref_include =
     "numsim-materials/core/material_ref.h";
 } // namespace contract
@@ -165,6 +165,20 @@ void emit_parameters_schema(std::ostream &h,
   h << "  }\n\n";
 }
 
+// Constructor-body binding of one callback to the members it fills and the input
+// members it reads (numsim-materials' add_callback(...).reads(...)).
+void emit_callback_binding(std::ostream &h, std::string const &cls,
+                           std::string const &callback,
+                           std::vector<std::string> const &filled,
+                           std::vector<std::string> const &reads) {
+  h << "    base::add_callback(&" << cls << "::" << callback;
+  for (auto const &m : filled) h << ",\n                       " << m;
+  h << ")\n        .reads(";
+  for (std::size_t i = 0; i < reads.size(); ++i)
+    h << (i == 0 ? "" : ", ") << reads[i];
+  h << ");\n";
+}
+
 // Emitted-member uniqueness guard: every generated `m_<base>` member basename
 // must be distinct, else the class gets duplicate members / initializers
 // (uncompilable). The recipe enforces symbol-name uniqueness, but the emitter
@@ -252,7 +266,7 @@ rate_scope_rejection(ConstitutiveModel const &model) {
 // ── Mode-B strain-coupled residual emission ────────────────────────────────
 // A recipe defined by an implicit residual R(x, ε)=0 (add_scalar_residual_
 // equation) is lowered to a numsim-materials material that holds a
-// material_ref<backward_euler> and drives the Newton loop itself in ONE
+// material_ref<local_newton> and drives the Newton loop itself in ONE
 // compute() (bound to the stress output — the always-pulled driver):
 //
 //   compute() {
@@ -260,7 +274,8 @@ rate_scope_rejection(ConstitutiveModel const &model) {
 //       value_type x = m_x.old_value() + dz;
 //       return std::pair{ R(x, ε), dR/dx(x, ε) };       // both t2s → scalar
 //     };
-//     value_type dz = m_solver.get().solve(eval);
+//     auto sol = m_solver.get().solve(eval);             // throws if !converged
+//     value_type dz = std::max(sol.x, 0);                // see the clamp note
 //     m_x.new_value() = m_x.old_value() + dz;
 //     m_out_stress = σ(x, ε); ...                        // every output, post-solve
 //   }
@@ -271,13 +286,13 @@ rate_scope_rejection(ConstitutiveModel const &model) {
 // where the solve-vs-apply order rides on hash order). The consistent tangent
 // dσ/dε is a follow-up (PR 2b) — tangents are rejected here.
 //
-// ⚠ backward_euler::solve() CLAMPS its result with std::max(x, 0) — a
-// plasticity convention (a plastic-multiplier increment is physically ≥0). A
-// generated residual material therefore correctly models only states whose
-// solved INCREMENT is non-negative; on the elastic branch (unclamped root < 0)
-// the state is 0 and the consistent tangent drops its implicit coupling term
-// (ncg_at_root in compute()). Negative-increment physics needs an unclamped solver
-// mode upstream (numsim-materials).
+// ⚠ The emitted compute() CLAMPS the solved increment with std::max(x, 0) — a
+// plasticity convention (a plastic-multiplier increment is physically ≥0);
+// local_newton itself does not clamp. A generated residual material therefore
+// correctly models only states whose solved INCREMENT is non-negative; on the
+// elastic branch (unclamped root < 0) the state is 0 and the consistent tangent
+// drops its implicit coupling term (ncg_at_root in compute()). Negative-increment
+// physics needs a recipe-level opt-out of the clamp.
 // ── Scope validation (residual contract) ──
 // Exactly ONE scalar Newton unknown (the residual's state). Any OTHER state
 // variable must be an INTERNAL variable — set by a post-solve update equation,
@@ -782,28 +797,28 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   h << "// Strain-coupled residual material for recipe \"" << cls
     << "\": state " << cur_name << " solves R(" << cur_name
     << ", inputs) = 0\n";
-  h << "// (implicit, Mode B). Holds a material_ref<backward_euler> and drives "
+  h << "// (implicit, Mode B). Holds a material_ref<local_newton> and drives "
        "the\n";
   h << "// Newton loop in compute() (bound to the '" << driver
     << "' output); the\n";
   h << "// converged state then feeds every output.\n";
   h << "//\n";
   h << "// CONTRACT: pull the '" << driver
-    << "' output to drive the solve. NOTE backward_euler::solve()\n";
-  h << "// clamps its increment to >= 0 (a plasticity convention), so a state "
+    << "' output to drive the solve. compute()\n";
+  h << "// clamps the increment to >= 0 (a plasticity convention), so a state "
        "whose\n";
-  h << "// unclamped root is negative (elastic branch) is returned as 0 and "
-       "still\n";
-  h << "// reported converged. The STRESS then is the explicit elastic one; the\n";
+  h << "// unclamped root is negative (elastic branch) does not change. The\n";
+  h << "// STRESS then is the explicit elastic one; the\n";
   h << "// CONSISTENT TANGENT (if emitted) adds the implicit coupling term only "
        "where\n";
   h << "// the accepted increment is a root of R (was not clamped); on a\n";
   h << "// clamped non-root it is the explicit dsigma/deps alone.\n";
   h << "#pragma once\n";
   h << "#include \"" << contract::material_base_include << "\"\n";
-  h << "#include \"" << contract::backward_euler_include << "\"\n";
+  h << "#include \"" << contract::local_newton_include << "\"\n";
   h << "#include \"" << contract::material_ref_include << "\"\n";
   h << "#include <tmech/tmech.h>\n";
+  h << "#include <algorithm>\n";
   h << "#include <stdexcept>\n";
   h << "#include <utility>\n\n";
   h << "namespace numsim::materials::generated {\n\n";
@@ -817,7 +832,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   h << "  using value_type = typename base::value_type;\n";
   h << "  using input_parameter_controller =\n"
        "      typename base::input_parameter_controller;\n";
-  h << "  using solver_type = numsim::materials::backward_euler<Traits>;\n\n";
+  h << "  using solver_type = numsim::materials::local_newton<Traits>;\n\n";
 
   // Constructor.
   h << "  template <typename... Args>\n";
@@ -829,12 +844,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
         o.is_tensor ? tensor_cxx_type(o.dim, o.rank) : "value_type";
     h << "        m_out_" << o.name << "(base::template add_output<" << ty
       << ">(\n";
-    // EVERY output carries &compute: pulling ANY output drives the one compute()
-    // that solves the state and sets all outputs. (compute() is idempotent
-    // within a graph evaluation — it re-solves to the same root — so a consumer
-    // pulling several outputs is correct, if mildly redundant.) Binding only the
-    // first output would leave the others stale when pulled in isolation.
-    h << "            \"" << o.name << "\", &" << cls << "::compute)),\n";
+    h << "            \"" << o.name << "\")),\n";
   }
   h << "        m_" << cur_name
     << "(base::template add_history_output<value_type>(\"" << cur_name
@@ -853,7 +863,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   h << "            base::template get_parameter<std::string>(\""
     << contract::solver_source_param << "\")))";
   if (tensor_inputs.empty()) {
-    h << " {}\n\n";
+    h << " {\n";
   } else {
     h << ",\n";
     for (std::size_t i = 0; i < tensor_inputs.size(); ++i) {
@@ -864,9 +874,20 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
         << "_source\"),\n";
       h << "            \"" << ti.name
         << "\", numsim::materials::EdgeKind::Global))"
-        << (i + 1 < tensor_inputs.size() ? ",\n" : " {}\n\n");
+        << (i + 1 < tensor_inputs.size() ? ",\n" : " {\n");
     }
   }
+  // ONE callback fills every output and history: pulling any of them drives the
+  // solve. Its outputs include history, so the engine never treats it as constant.
+  {
+    std::vector<std::string> filled, reads;
+    for (auto const &o : outputs) filled.push_back("m_out_" + o.name);
+    filled.push_back("m_" + cur_name);
+    for (auto const &iv : internals) filled.push_back("m_" + iv.name);
+    for (auto const &ti : tensor_inputs) reads.push_back("m_" + ti.name);
+    emit_callback_binding(h, cls, "compute", filled, reads);
+  }
+  h << "  }\n\n";
 
   // parameters() schema (shared writer, #139)
   emit_parameters_schema(h, params, tensor_inputs,
@@ -874,7 +895,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
 
   // compute()
   h << "  // Solves R(" << cur_name << ", inputs)=0 for the increment via\n";
-  h << "  // backward_euler::solve(), applies the state, then computes every "
+  h << "  // local_newton::solve(), applies the state, then computes every "
        "output.\n";
   h << "  void compute() {\n";
   for (auto const &ti : tensor_inputs) {
@@ -894,12 +915,8 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
       h << "    [[maybe_unused]] const value_type " << iv.old_name << " = m_"
         << iv.name << ".old_value();\n";
   }
-  if (has_coupled_tangent)
-    h << "    value_type ncg_last_increment{0};\n";
   h << "    auto eval = [&](value_type d" << cur_name
     << ") -> std::pair<value_type, value_type> {\n";
-  if (has_coupled_tangent)
-    h << "      ncg_last_increment = d" << cur_name << ";\n";
   h << "      const value_type " << cur_name << " = m_" << cur_name
     << ".old_value() + d" << cur_name << ";\n";
   if (!eval_decls.empty()) h << eval_decls;
@@ -907,30 +924,25 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   h << "      const value_type jacobian = " << jac_rhs << ";\n";
   h << "      return {residual, jacobian};\n";
   h << "    };\n";
-  h << "    const value_type d" << cur_name
-    << " = m_solver.get().solve(eval);\n";
+  h << "    const auto ncg_solution = m_solver.get().solve(eval);\n";
   // Reject loudly if the Newton solve did not converge: every output (stress AND
   // the consistent tangent) is evaluated at this state, so a non-converged root
-  // would silently feed a wrong stress / wrong stiffness into the graph. (The
-  // std::max(x,0) clamp returning a converged non-root on the elastic branch is
-  // not a failure; the tangent handles it via ncg_at_root below.)
-  h << "    if (!m_solver.get().converged())\n";
+  // would silently feed a wrong stress / wrong stiffness into the graph.
+  h << "    if (!ncg_solution.converged)\n";
   h << "      throw std::runtime_error(\"" << cls
-    << "::compute: backward_euler did not converge solving R(" << cur_name
+    << "::compute: local_newton did not converge solving R(" << cur_name
     << ", inputs)=0; stress/tangent would be evaluated at a non-root state.\");\n";
+  h << "    const value_type d" << cur_name
+    << " = std::max(ncg_solution.x, value_type{0});\n";
   if (has_coupled_tangent) {
-    // backward_euler::solve() returns std::max(x, 0) and still reports
-    // converged() when the UNCLAMPED root was negative (elastic branch), so the
-    // accepted increment need not be a root of R. The consistent tangent's
-    // implicit coupling dz/dε = −(∂R/∂ε)/(∂R/∂z) holds only where R = 0 at the
-    // accepted increment (implicit function theorem); on a clamped non-root the
-    // state does not react to ε (dz/dε = 0) and the tangent is the explicit
-    // ∂σ/∂ε. The solver's last evaluation is at the unclamped converged iterate,
-    // so the result was clamped iff it exceeds that iterate. solve() starts at 0
-    // and returns at once if R(0) is within tolerance, hence a legitimate root
-    // at 0 is never seen as clamped.
-    h << "    const bool ncg_at_root = !(d" << cur_name
-      << " > ncg_last_increment);\n";
+    // The clamp makes the accepted increment a non-root of R where the unclamped
+    // root is negative (elastic branch). The consistent tangent's implicit
+    // coupling dz/dε = −(∂R/∂ε)/(∂R/∂z) holds only where R = 0 at the accepted
+    // increment (implicit function theorem); on a clamped non-root the state does
+    // not react to ε (dz/dε = 0) and the tangent is the explicit ∂σ/∂ε. solve()
+    // starts at 0 and returns at once if R(0) is within tolerance, hence a
+    // legitimate root at 0 is never seen as clamped.
+    h << "    const bool ncg_at_root = !(ncg_solution.x < value_type{0});\n";
   }
   h << "    m_" << cur_name << ".new_value() = m_" << cur_name
     << ".old_value() + d" << cur_name << ";\n";
@@ -1004,13 +1016,13 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   std::ostringstream j;
   j << "{\n";
   j << "  \"_comment\": \"SCAFFOLD generated by numsim-codegen. The "
-       "backward_euler solver is created WITHOUT a 'function' (caller-driven "
-       "mode — the material drives the Newton loop). The '*_source' values are "
+       "local_newton solver is driven by the material, which owns the Newton "
+       "residual. The '*_source' values are "
        "PLACEHOLDER producer names; a material publishing a property of the "
        "matching name/type must exist in the graph. The 'type' names must be "
        "registered in the material factory.\",\n";
   j << "  \"materials\": [\n";
-  j << "    { \"name\": \"solver\", \"type\": \"backward_euler\",\n";
+  j << "    { \"name\": \"solver\", \"type\": \"local_newton\",\n";
   j << "      \"tolerance\": 1e-12, \"max_iter\": 50 },\n";
   j << "    { \"name\": \"" << cls << "\", \"type\": \"" << cls << "\",\n";
   j << "      \"" << contract::solver_source_param << "\": \"solver\"";
@@ -1353,8 +1365,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   h << "  explicit " << cls << "(Args&&... args)\n";
   h << "      : base(std::forward<Args>(args)...),\n";
   h << "        m_rate(base::template add_output<value_type>(\n";
-  h << "            \"" << contract::rate_property << "\", &" << cls
-    << "::compute)),\n";
+  h << "            \"" << contract::rate_property << "\")),\n";
   h << "        m_rate_derivative(\n";
   h << "            base::template add_output<value_type>(\""
     << contract::rate_derivative_property << "\")),\n";
@@ -1363,8 +1374,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
         o.is_tensor ? tensor_cxx_type(o.dim, o.rank) : "value_type";
     h << "        m_out_" << o.name << "(base::template add_output<" << ty
       << ">(\n";
-    h << "            \"" << o.name << "\", &" << cls << "::update_" << o.name
-      << ")),\n";
+    h << "            \"" << o.name << "\")),\n";
   }
   for (auto const &p : params) {
     h << "        m_" << p.name
@@ -1386,7 +1396,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     << "\",\n";
   h << "            numsim::materials::EdgeKind::Local))";
   if (tensor_inputs.empty()) {
-    h << " {}\n\n";
+    h << " {\n";
   } else {
     h << ",\n";
     // Tensor inputs (Global edge), read by property name = input name.
@@ -1396,9 +1406,20 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
         << tensor_cxx_type(ti.dim, ti.rank) << ">(\n";
       h << "            m_" << ti.name << "_source, \"" << ti.name << "\",\n";
       h << "            numsim::materials::EdgeKind::Global))"
-        << (i + 1 < tensor_inputs.size() ? ",\n" : " {}\n\n");
+        << (i + 1 < tensor_inputs.size() ? ",\n" : " {\n");
     }
   }
+  // Reads follow the locals each callback binds: the rate and scalar outputs read
+  // the state only, a tensor output the tensor inputs too.
+  emit_callback_binding(h, cls, "compute", {"m_rate", "m_rate_derivative"},
+                        {"m_" + cur_name});
+  for (auto const &o : outputs) {
+    std::vector<std::string> reads{"m_" + cur_name};
+    if (o.is_tensor)
+      for (auto const &ti : tensor_inputs) reads.push_back("m_" + ti.name);
+    emit_callback_binding(h, cls, "update_" + o.name, {"m_out_" + o.name}, reads);
+  }
+  h << "  }\n\n";
 
   // parameters() schema (shared writer, #139)
   emit_parameters_schema(h, params, tensor_inputs,

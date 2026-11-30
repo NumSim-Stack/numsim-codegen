@@ -26,7 +26,7 @@ ax.annotate("saturates (slope → 0)", xy=(1.85, 660), xytext=(1.0, 610),
 ax.set_xlabel("uniaxial strain  [%]")
 ax.set_ylabel("von Mises (hardening) stress  [MPa]")
 ax.set_title("Generated J2 material — nonlinear isotropic hardening laws\n"
-             "uniaxial, codegen → numsim-materials → backward_euler  (G=80 GPa)",
+             "uniaxial, codegen → numsim-materials → local_newton  (G=80 GPa)",
              fontsize=10)
 ax.legend(frameon=False, fontsize=9, loc="lower right")
 ax.grid(alpha=0.25)

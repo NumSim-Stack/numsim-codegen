@@ -11,7 +11,8 @@ namespace numsim::codegen {
 // time integration, and linear algebra live in numsim-materials. codegen's job
 // is to emit a constitutive *material* exposing the constitutive RATE and its
 // derivative as properties, plus the JSON wiring; the existing
-// `rk_integrator` (or `backward_euler`) drives the time stepping.
+// `rk_integrator` drives the time stepping (an implicit-residual material drives a
+// `local_newton` itself instead).
 //
 // First increment scope: a recipe with exactly ONE scalar state variable and
 // ONE scalar evolution equation `dx/dt = f(x, params)`. Emits a rate-function
