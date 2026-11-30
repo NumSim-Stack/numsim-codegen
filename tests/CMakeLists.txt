@@ -361,7 +361,7 @@ option(NUMSIM_CODEGEN_FETCH_MATERIALS
 local checkout is present (headers only)" OFF)
 # See the IMPORTANT note above. Single source of truth.
 set(_ncg_materials_pin "aaa6614c1aa9eebaa62f8d07a6306bb9defe47ab") # old main
-set(_ncg_core_pin      "055fce46fb54dcf39288d3e855546b08b021afea") # v1.5.0
+set(_ncg_core_pin      "055fce46fb54dcf39288d3e855546b08b021afea") # v1.5.0; tensor history needs the numsim-core#17 fix (#92)
 
 set(_ncg_materials_inc "")
 set(_ncg_core_inc "")
