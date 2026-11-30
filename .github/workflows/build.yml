@@ -140,3 +140,42 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure -j$(nproc)
+
+  # Real CalculiX (tests/calculix): builds ccx from source once (cached) and runs
+  # every emitted plugin against ccx's own built-in laws.
+  calculix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      # Only the binary: build_ccx.sh exits early when it exists.
+      - name: Cache ccx
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build/ccx_external/CalculiX/ccx_2.22/src/ccx_2.22
+          key: ccx-ubuntu-24.04-${{ hashFiles('tests/calculix/build_ccx.sh') }}
+
+      - name: Install compilers and ccx libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 gfortran libarpack2-dev liblapack-dev libblas-dev
+
+      - name: Build ccx
+        run: |
+          CCX=$(tests/calculix/build_ccx.sh)
+          echo "CCX=$CCX" >> "$GITHUB_ENV"
+
+      - name: Build numsim-codegen
+        env:
+          CC: gcc-14
+          CXX: g++-14
+        run: |
+          unset CPM_SOURCE_CACHE # sources in build/_deps, where the harness looks
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --target numsim_codegen -j$(nproc)
+
+      - name: Run the harness
+        env:
+          CXX: g++-14
+        run: python3 tests/run_harness.py --require-ccx
