@@ -145,7 +145,7 @@ int main(int argc, char** argv) {
   // PATH (accumulates under load, retained on unload) — not just the current
   // strain. α (accumulated plastic strain) is the scalar Newton unknown; εᵖ is a
   // tensor internal variable updated post-solve. Requires history_property<tensor>
-  // (numsim-core#16 fix) — hence the bumped _ncg_core_pin.
+  // (numsim-core#17), see _ncg_core_pin.
   ConstitutiveModel j2pd("J2PathDep");
   {
     auto G = j2pd.add_parameter("G", 80.0);
