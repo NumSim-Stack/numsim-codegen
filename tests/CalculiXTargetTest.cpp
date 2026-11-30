@@ -241,7 +241,7 @@ TEST(CalculiXTarget, EmitsBoundaryGuards) {
   auto const files = target.emit(build_full_elastic());
   auto const &src = files[0].contents;
   EXPECT_NE(src.find("*IORIEN != 0"), std::string::npos);
-  EXPECT_NE(src.find("BETA[i] != 0.0"), std::string::npos);
+  EXPECT_NE(src.find("STRESS[i] -= BETA[i]"), std::string::npos);
   EXPECT_NE(src.find("-static_cast<long long>(*KODE) - 100 != ncg_constants"),
             std::string::npos);
   EXPECT_NE(src.find("extern \"C\" NCG_EXPORT void NCG_UMAT("), std::string::npos);

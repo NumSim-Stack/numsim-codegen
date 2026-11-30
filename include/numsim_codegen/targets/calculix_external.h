@@ -23,10 +23,14 @@ namespace numsim::codegen {
 // passes the FULL xstate(nstate_, mi(1), #elements) arrays there, not a
 // per-point slice.
 //
+// INITIAL STRESS (`*INITIAL CONDITIONS, TYPE=STRESS`) is superposed on the
+// recipe's stress: stre -= beta, where ccx passes beta = -(initial stress), as
+// its built-in linear elasticity does (linel.f).
+//
 // REFUSED at run time (message + exit(-1), as ccx itself does): `*ORIENTATION`
-// (iorien != 0: the native hook leaves frame rotation to the material), a nonzero
-// `*INITIAL CONDITIONS, TYPE=STRESS` (beta), and a `*USER MATERIAL` constant
-// count different from the recipe's parameter count. `ielas` is not refused: a
+// (iorien != 0: the native hook leaves frame rotation to the material; anisotropic
+// recipes will need it, but none can be expressed yet) and a `*USER MATERIAL`
+// constant count different from the recipe's parameter count. `ielas` is not refused: a
 // stateless recipe is a pure strain->stress map. An exception from the recipe
 // call never reaches ccx: outputs are zeroed and PNEWDT = 0.25 requests a cutback.
 class CalculiXExternalTarget : public Target {
