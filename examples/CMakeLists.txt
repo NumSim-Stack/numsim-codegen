@@ -46,3 +46,19 @@ target_link_libraries(first_piola_svk PRIVATE numsim::codegen)
 
 add_executable(svk_from_energy svk_from_energy.cpp)
 target_link_libraries(svk_from_energy PRIVATE numsim::codegen)
+
+foreach(_ncg_example IN ITEMS
+        linear_elasticity
+        moose_linear_elastic
+        recipe_registry_gen
+        resin_curing
+        elastic_tangent
+        hencky_hyperelastic
+        stvenant_kirchhoff
+        first_piola_svk
+        svk_from_energy)
+    numsim_target_warnings(${_ncg_example})
+    # Partial aggregate init of recipe types is intended (see cmake/warnings.cmake).
+    target_compile_options(${_ncg_example} PRIVATE
+        $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wno-missing-field-initializers>)
+endforeach()

@@ -1,10 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
-# 3.25 minimum so that CPM's `SYSTEM YES` parameter actually propagates
-# SYSTEM-include semantics to numsim-cas's headers. CMake 3.25 added the
-# `SYSTEM` argument to `add_subdirectory()` and `FetchContent_Declare()`;
-# CPM forwards it through (see cmake/CPM.cmake around lines 974 and 1163).
-# On CMake 3.20-3.24 it would simply not be appended — no warning, no
-# effect. CI uses ubuntu-24.04 (CMake 3.28+), so no cost to bumping.
+# 3.25: numsim-cmake adds dependencies with FetchContent_Declare(SYSTEM), so
+# numsim-cas's headers are system includes and do not trip our warnings.
 
 project(NumSim_CodeGen
     VERSION 0.1.0
@@ -16,9 +12,12 @@ set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
-    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
-endif()
+# Shared NumSim CMake modules: ../numsim-cmake when present, else the pinned tag.
+include(cmake/numsim_bootstrap.cmake)
+include(NumSimOptimization)
+numsim_optimization()
+include(NumSimDependency)
+include(NumSimWarnings)
 
 # ─── Options ────────────────────────────────────────────────────────────────
 
@@ -31,7 +30,18 @@ option(NUMSIM_CODEGEN_WERROR "Treat first-party warnings as errors (forced on in
 # early so every first-party compiled target can link it PRIVATE.
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/warnings.cmake)
 
+# GoogleTest before CPM: with CPM's CMAKE_POLICY_DEFAULT_CMP0126=NEW, a fetched
+# googletest keeps FetchContent's gtest_SOURCE_DIR and misses its own sources.
+if(NUMSIM_CODEGEN_BUILD_TESTS)
+    include(NumSimGoogleTest)
+    numsim_googletest()
+endif()
+
 # ─── Dependency manager: CPM ───────────────────────────────────────────────
+#
+# CPM fetches the header-only test dependencies (Eigen, the Phase B e2e
+# siblings) without running their CMake (DOWNLOAD_ONLY), which
+# numsim_dependency cannot express.
 #
 # CPM.cmake is downloaded once at configure time and reused thereafter.
 # This is the pattern CPM's own README recommends — avoids vendoring a
@@ -91,55 +101,24 @@ endif()
 include("${CPM_DOWNLOAD_LOCATION}")
 
 # ─── numsim-cas dependency ──────────────────────────────────────────────────
-
+#
+# Pinned to a commit: bump it deliberately (issues #13, #21). numsim_dependency
+# never uses an installed copy here; -DFETCHCONTENT_SOURCE_DIR_NUMSIM_CAS=<dir>
+# or NUMSIM_CODEGEN_USE_LOCAL_CAS builds against a local checkout instead.
 if(NUMSIM_CODEGEN_USE_LOCAL_CAS)
-    # Suppress numsim-cas's own tests/examples in the local-checkout path.
-    # CPM scopes these via OPTIONS in the else-branch below.
-    set(NUMSIM_CAS_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(NUMSIM_CAS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
-    set(NUMSIM_CAS_BUILD_BENCHMARK OFF CACHE BOOL "" FORCE)
-    set(NUMSIM_CAS_INSTALL_LIBRARY OFF CACHE BOOL "" FORCE)
-
     if(NOT NUMSIM_CAS_SOURCE_DIR)
         message(FATAL_ERROR "NUMSIM_CODEGEN_USE_LOCAL_CAS=ON requires NUMSIM_CAS_SOURCE_DIR to be set")
     endif()
     message(STATUS "Using local numsim-cas at ${NUMSIM_CAS_SOURCE_DIR}")
-    add_subdirectory(${NUMSIM_CAS_SOURCE_DIR} numsim_cas_build EXCLUDE_FROM_ALL)
-else()
-    # Pin: bump this SHA deliberately. The previous `GIT_TAG main` made CI
-    # non-reproducible — a breaking upstream commit would have flipped CI
-    # red with no commit here. See issues #13, #21.
-    #
-    # GIT_SHALLOW is intentionally absent. CPM auto-disables shallow clones
-    # when GIT_TAG is a commit hash (a SHA pin cannot be fetched shallowly
-    # without server-side uploadpack.allowReachableSHA1InWant, which GitHub
-    # does not guarantee). See `cpm_is_git_tag_commit_hash` in cmake/CPM.cmake.
-    #
-    # SYSTEM YES marks numsim-cas's include directories as system-includes
-    # so its warnings don't surface in our builds (requires CMake 3.25+).
-    #
-    # EXCLUDE_FROM_ALL keeps numsim-cas's *own internal* targets (its tests,
-    # examples, benchmark) off the default build. The NumSim_CAS library
-    # itself is still pulled in transitively via the link dependency below
-    # (target_link_libraries(numsim_codegen INTERFACE NumSim_CAS)).
-    #
-    # OPTIONS forwards the four NUMSIM_CAS_* flags as plain (non-cache)
-    # variables into the subproject's directory scope; CPM forces
-    # CMP0077 NEW, so these override numsim-cas's `option()` defaults
-    # without touching the parent project's cache.
-    CPMAddPackage(
-        NAME numsim_cas
-        GITHUB_REPOSITORY NumSim-Stack/numsim-cas
-        GIT_TAG 56da0907b1021edcd80ac5dfde6771665222c112
-        SYSTEM YES
-        EXCLUDE_FROM_ALL YES
-        OPTIONS
-            "NUMSIM_CAS_BUILD_TESTS OFF"
-            "NUMSIM_CAS_BUILD_EXAMPLES OFF"
-            "NUMSIM_CAS_BUILD_BENCHMARK OFF"
-            "NUMSIM_CAS_INSTALL_LIBRARY OFF"
-    )
+    set(FETCHCONTENT_SOURCE_DIR_NUMSIM_CAS "${NUMSIM_CAS_SOURCE_DIR}")
 endif()
+numsim_dependency(numsim_cas
+    TARGET NumSim_CAS
+    GIT_REPOSITORY https://github.com/NumSim-Stack/numsim-cas.git
+    GIT_TAG 56da0907b1021edcd80ac5dfde6771665222c112
+    NO_FIND_PACKAGE
+    OPTIONS NUMSIM_CAS_BUILD_TESTS=OFF NUMSIM_CAS_BUILD_EXAMPLES=OFF
+            NUMSIM_CAS_BUILD_BENCHMARK=OFF NUMSIM_CAS_INSTALL_LIBRARY=OFF)
 
 # ─── Library ────────────────────────────────────────────────────────────────
 #

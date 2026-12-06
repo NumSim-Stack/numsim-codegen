@@ -165,11 +165,19 @@ cmake --build build -j
 ctest --test-dir build
 ```
 
-The build uses [CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) (downloaded
-once at configure time and SHA256-pinned in `CMakeLists.txt`) to pull
-numsim-cas. The first `cmake -B build` needs network access; subsequent
-configures reuse the cached copy. To share that cache across projects,
-point CPM at a local cache directory — either via env var:
+The build uses the shared NumSim CMake modules of
+[numsim-cmake](https://github.com/NumSim-Stack/numsim-cmake), taken from a
+sibling checkout `../numsim-cmake` when present, else fetched at the tag pinned
+in `cmake/numsim_bootstrap.cmake`. numsim-cas (pinned commit) and GoogleTest
+come in through its `numsim_dependency`; `-DFETCHCONTENT_SOURCE_DIR_NUMSIM_CAS=<dir>`
+builds against a local numsim-cas checkout instead.
+
+The header-only test dependencies (Eigen, the numsim-materials /
+numsim-core e2e pins) are pulled with
+[CPM.cmake](https://github.com/cpm-cmake/CPM.cmake) (downloaded once at
+configure time and SHA256-pinned in `CMakeLists.txt`). The first
+`cmake -B build` needs network access. To share CPM's cache across
+projects, point CPM at a local cache directory — either via env var:
 
 ```bash
 export CPM_SOURCE_CACHE=$HOME/.cache/CPM
