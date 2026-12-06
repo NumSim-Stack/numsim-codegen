@@ -260,9 +260,17 @@ void call_once(ExtOptions const &opt) {
   call_ext(sample_strains().back(), stre, stiff, kLambda, kMu, opt);
 }
 
+// POSIX keeps the low 8 bits of the status (255); Windows reports -1 itself.
+#ifdef _WIN32
+constexpr int kExitMinusOne = -1;
+#else
+constexpr int kExitMinusOne = 255;
+#endif
+
 void expect_refused(ExtOptions const &opt, char const *message_regex) {
   GTEST_FLAG_SET(death_test_style, "threadsafe");
-  EXPECT_EXIT(call_once(opt), ::testing::ExitedWithCode(255), message_regex);
+  EXPECT_EXIT(call_once(opt), ::testing::ExitedWithCode(kExitMinusOne),
+              message_regex);
 }
 } // namespace
 
