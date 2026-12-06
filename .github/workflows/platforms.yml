@@ -1,0 +1,49 @@
+name: Platforms
+# macOS and Windows builds with the test suite; Linux, the sanitizer job and
+# the CalculiX harness stay in build.yml.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    name: build-and-test (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: macos-appleclang, os: macos-latest }
+          - { name: windows-msvc, os: windows-latest }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Dependencies
+        if: runner.os == 'macOS'
+        run: brew install ninja
+
+      # numsim-cas, tmech, Eigen, GoogleTest and the e2e siblings come in
+      # through CPM / FetchContent at their pinned commits, as on Linux.
+      - name: Configure
+        run: |
+          args=(-S . -B build -DCMAKE_BUILD_TYPE=Release -DNUMSIM_CODEGEN_FETCH_MATERIALS=ON)
+          if [ "$RUNNER_OS" = macOS ]; then args+=(-G Ninja); fi
+          cmake "${args[@]}"
+
+      - name: Build
+        # Ninja keeps going after an error, so one run lists every file that fails.
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then cmake --build build --parallel 4 -- -k 0
+          else cmake --build build --config Release --parallel 4; fi
+
+      - name: Test
+        run: ctest --test-dir build -C Release --output-on-failure -j 4
