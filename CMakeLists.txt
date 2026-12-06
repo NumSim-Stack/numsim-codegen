@@ -35,10 +35,6 @@ include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/warnings.cmake)
 if(NUMSIM_CODEGEN_BUILD_TESTS)
     include(NumSimGoogleTest)
     numsim_googletest()
-    if(GTest_VERSION AND GTest_VERSION VERSION_LESS 1.11)
-        message(WARNING "Installed GTest ${GTest_VERSION} lacks GTEST_FLAG_SET (needed by the "
-                        "CalculiX drivers); configure with -DCMAKE_DISABLE_FIND_PACKAGE_GTest=ON to fetch it.")
-    endif()
 endif()
 
 # ─── Dependency manager: CPM ───────────────────────────────────────────────
