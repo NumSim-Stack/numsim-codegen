@@ -407,6 +407,7 @@ public:
   // which requires a compile-time-known integer exponent. We defer that
   // until a recipe needs it.
   void operator()(cas::tensor_pow const &v) override {
+    // numsim-cas refuses non-rank-2 powers at construction; this is a backstop.
     if (v.rank() != 2) {
       throw std::runtime_error(std::format(
           "TensorCodeEmit: tensor_pow of rank {} is not yet supported. "
