@@ -807,6 +807,16 @@ auto build_stateless_elastic() -> ConstitutiveModel {
   return m;
 }
 
+// Fourier law q = -k g: rank-1 input and output, so the conductivity is rank 2.
+auto build_stateless_fourier() -> ConstitutiveModel {
+  ConstitutiveModel m("StatelessFourier");
+  auto k = m.add_parameter("k", 2.5);
+  auto g = m.add_tensor_input("temperature_gradient", 3, 1);
+  m.add_output("heat_flux", -1.0 * k * g);
+  m.add_algorithmic_tangent("conductivity", "heat_flux", "temperature_gradient");
+  return m;
+}
+
 TEST(NumSimMaterialTarget, EmitsStatelessMaterial) {
   auto const m = build_stateless_elastic();
   auto const files = NumSimMaterialTarget{}.emit(m);
@@ -867,6 +877,33 @@ TEST(NumSimMaterialTarget, RejectsStatelessWithoutTangent) {
       << msg;
 }
 
+// Only stress-role outputs need a tangent; the rule is per output, not per
+// recipe.
+TEST(NumSimMaterialTarget, RejectsSecondStressWithoutTangent) {
+  ConstitutiveModel m("TwoStress");
+  auto mu = m.add_parameter("mu", 0.5);
+  auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
+  m.add_output("stress", 2 * mu * eps, roles::Stress);
+  m.add_algorithmic_tangent("tangent", "stress", "strain");
+  m.add_output("stress_b", mu * eps, roles::Stress);
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("stress output 'stress_b' has no consistent tangent"),
+            std::string::npos)
+      << msg;
+  auto const verdict = NumSimMaterialTarget{}.can_emit(m);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_EQ(verdict.error(), msg);
+}
+
+TEST(NumSimMaterialTarget, AcceptsNonStressOutputWithoutTangent) {
+  auto m = build_stateless_fourier();
+  auto g = m.tensor_symbol_map().front().second;
+  m.add_output("flux_copy", 2.0 * g);
+  EXPECT_TRUE(NumSimMaterialTarget{}.can_emit(m).has_value());
+  auto const h = header_of(NumSimMaterialTarget{}.emit(m));
+  EXPECT_NE(h.find("m_out_flux_copy"), std::string::npos) << h;
+}
+
 TEST(NumSimMaterialTarget, RejectsStatelessScalarOutput) {
   auto m = build_stateless_elastic();
   auto c = m.add_parameter("c", 1.0);
@@ -888,16 +925,6 @@ TEST(NumSimMaterialTarget, RejectsStatelessMemberCollision) {
   m.add_hyperelastic_potential("stress", mu * dot(eps), eps, "tangent");
   EXPECT_NE(emit_throw_message(m).find("would be duplicated"),
             std::string::npos);
-}
-
-// Fourier law q = -k g: rank-1 input and output, so the conductivity is rank 2.
-auto build_stateless_fourier() -> ConstitutiveModel {
-  ConstitutiveModel m("StatelessFourier");
-  auto k = m.add_parameter("k", 2.5);
-  auto g = m.add_tensor_input("temperature_gradient", 3, 1);
-  m.add_output("heat_flux", -1.0 * k * g);
-  m.add_algorithmic_tangent("conductivity", "heat_flux", "temperature_gradient");
-  return m;
 }
 
 TEST(NumSimMaterialTarget, StatelessTangentRankFollowsOperands) {
@@ -928,14 +955,23 @@ TEST(NumSimMaterialTarget, RateTangentRankFollowsOperands) {
   EXPECT_EQ(h.find("tmech::tensor<value_type, 3, 4>"), std::string::npos) << h;
 }
 
-TEST(NumSimMaterialTarget, StatelessAndStatefulRoutesAgreeOnCanEmit) {
+// can_emit and emit agree on the stateless route: an accepted recipe emits, and
+// a rejected one carries emit()'s message (also for emit-time rejections that
+// follow a passing scope check).
+TEST(NumSimMaterialTarget, StatelessCanEmitAgreesWithEmit) {
   NumSimMaterialTarget const t;
-  ConstitutiveModel m("NoTangent");
-  auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
-  m.add_output("stress", 2 * eps, roles::Stress);
-  auto const verdict = t.can_emit(m);
+  auto const ok = build_stateless_elastic();
+  EXPECT_TRUE(t.can_emit(ok).has_value());
+  EXPECT_NO_THROW([[maybe_unused]] auto const files = t.emit(ok));
+
+  ConstitutiveModel collide("Collide");
+  auto mu = collide.add_parameter("strain_source", 0.5);
+  auto eps = collide.add_tensor_input("strain", 3, 2, roles::Strain);
+  collide.add_hyperelastic_potential("stress", mu * dot(eps), eps, "tangent");
+  auto const verdict = t.can_emit(collide);
   ASSERT_FALSE(verdict.has_value());
-  EXPECT_EQ(verdict.error(), emit_throw_message(m));
+  EXPECT_NE(verdict.error().find("would be duplicated"), std::string::npos);
+  EXPECT_EQ(verdict.error(), emit_throw_message(collide));
 }
 
 } // namespace

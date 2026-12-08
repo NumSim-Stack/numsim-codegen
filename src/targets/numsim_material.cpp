@@ -1109,11 +1109,26 @@ bool is_stateless(ConstitutiveModel const &model) {
 
 std::optional<std::string>
 stateless_scope_rejection(ConstitutiveModel const &model) {
-  if (model.tangents().empty()) {
-    return "NumSimMaterialTarget: a recipe without state needs a tensor "
-           "output and its consistent tangent (add_algorithmic_tangent); "
-           "otherwise exactly one scalar state variable with one scalar "
-           "evolution equation (the rk_integrator rate contract) is required.";
+  constexpr char const *ways_out =
+      "otherwise declare exactly one scalar state variable with one scalar "
+      "evolution equation (the rk_integrator rate contract) or a residual "
+      "equation (the residual contract).";
+  if (model.outputs().empty()) {
+    return std::string("NumSimMaterialTarget: a recipe without state needs a "
+                       "tensor output; ") +
+           ways_out;
+  }
+  // A stress without a tangent is not a complete material for the graph.
+  for (auto const &o : model.outputs()) {
+    if (!(o.role == roles::Stress)) continue;
+    bool has_tangent = false;
+    for (auto const &t : model.tangents())
+      if (t.of_output == o.name) has_tangent = true;
+    if (!has_tangent) {
+      return "NumSimMaterialTarget: stress output '" + o.name +
+             "' has no consistent tangent; a recipe without state needs one "
+             "for every stress output (add_algorithmic_tangent), " + ways_out;
+    }
   }
   for (auto const &o : model.outputs()) {
     if (o.kind != OutputDecl::Kind::Tensor) {
@@ -1307,7 +1322,8 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
 auto NumSimMaterialTarget::can_emit(ConstitutiveModel const &model) const
     -> std::expected<void, std::string> {
   // Route exactly like emit(): residual recipes are judged against the Mode-B
-  // scope, everything else against the rate (rk_integrator) scope. Those shape
+  // scope, recipes without state against the stateless scope, everything else
+  // against the rate (rk_integrator) scope. Those shape
   // guards reject cheaply; emit-time validation (reserved-name / member
   // collisions, unbound expression leaves, non-finite defaults) is decided by
   // the base class's dry run of emit().
@@ -1323,9 +1339,10 @@ auto NumSimMaterialTarget::can_emit(ConstitutiveModel const &model) const
 
 auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     -> std::vector<EmittedFile> {
-  // Strain-coupled implicit-residual recipes take the Mode-B path; the rate
-  // (rk_integrator) path below handles the rest. Routing here (before the
-  // rate-scope guard) keeps each path's scope validation self-contained.
+  // Strain-coupled implicit-residual recipes take the Mode-B path, recipes
+  // without state the stateless path; the rate (rk_integrator) path below
+  // handles the rest. Routing here (before the rate-scope guard) keeps each
+  // path's scope validation self-contained.
   if (!model.residual_equations().empty()) {
     return emit_residual_material(model);
   }
