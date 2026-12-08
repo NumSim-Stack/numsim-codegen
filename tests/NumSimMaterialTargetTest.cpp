@@ -890,6 +890,44 @@ TEST(NumSimMaterialTarget, RejectsStatelessMemberCollision) {
             std::string::npos);
 }
 
+// Fourier law q = -k g: rank-1 input and output, so the conductivity is rank 2.
+auto build_stateless_fourier() -> ConstitutiveModel {
+  ConstitutiveModel m("StatelessFourier");
+  auto k = m.add_parameter("k", 2.5);
+  auto g = m.add_tensor_input("temperature_gradient", 3, 1);
+  m.add_output("heat_flux", -1.0 * k * g);
+  m.add_algorithmic_tangent("conductivity", "heat_flux", "temperature_gradient");
+  return m;
+}
+
+TEST(NumSimMaterialTarget, StatelessTangentRankFollowsOperands) {
+  auto const h =
+      header_of(NumSimMaterialTarget{}.emit(build_stateless_fourier()));
+  EXPECT_NE(h.find("tmech::tensor<value_type, 3, 2>& m_out_conductivity;"),
+            std::string::npos)
+      << h;
+  EXPECT_NE(h.find("tmech::tensor<value_type, 3, 1>& m_out_heat_flux;"),
+            std::string::npos)
+      << h;
+  EXPECT_EQ(h.find("tmech::tensor<value_type, 3, 4>"), std::string::npos) << h;
+}
+
+TEST(NumSimMaterialTarget, RateTangentRankFollowsOperands) {
+  ConstitutiveModel m("RateFourier");
+  auto K = m.add_parameter("K", -1.0);
+  auto alpha =
+      m.add_scalar_state_variable("alpha", make_expression<scalar_constant>(0.0));
+  m.add_scalar_evolution_equation(alpha, K * alpha.current);
+  auto g = m.add_tensor_input("temperature_gradient", 3, 1);
+  m.add_output("heat_flux", -1.0 * K * g);
+  m.add_algorithmic_tangent("conductivity", "heat_flux", "temperature_gradient");
+  auto const h = header_of(NumSimMaterialTarget{}.emit(m));
+  EXPECT_NE(h.find("tmech::tensor<value_type, 3, 2>& m_out_conductivity;"),
+            std::string::npos)
+      << h;
+  EXPECT_EQ(h.find("tmech::tensor<value_type, 3, 4>"), std::string::npos) << h;
+}
+
 TEST(NumSimMaterialTarget, StatelessAndStatefulRoutesAgreeOnCanEmit) {
   NumSimMaterialTarget const t;
   ConstitutiveModel m("NoTangent");

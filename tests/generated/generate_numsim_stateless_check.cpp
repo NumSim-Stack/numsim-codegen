@@ -1,13 +1,14 @@
 // End-to-end gate for stateless NumSimMaterialTarget materials — generator half.
 //
-// Emits three energy-derived materials (no state variable, no equation) and
-// writes their headers to argv[1..3]. The companion driver compiles them against
-// the real numsim-materials headers and compares them with the hand-written
-// materials of the same name.
+// Emits three energy-derived materials and a Fourier law (no state variable, no
+// equation) and writes their headers to argv[1..4]. The companion driver
+// compiles them against the real numsim-materials headers and compares the
+// energy-derived ones with the hand-written materials of the same name.
 //
 //   StatelessLinearElastic   psi = K/2 tr(eps)^2 + G dev(eps):dev(eps)
 //   StatelessSaintVenant     psi(F) = K/2 tr(E)^2 + G dev(E):dev(E), E = (F^T F - I)/2
 //   StatelessNeoHooke        psi(F) = G/2 (tr(F^T F) - 3) - G ln J + lambda/2 (ln J)^2
+//   StatelessFourier         q = -k g, rank-1 input and output, rank-2 tangent
 #include <numsim_codegen/numsim_codegen.h>
 
 #include <numsim_cas/scalar/scalar_operators.h>
@@ -48,9 +49,9 @@ bool write_header(ConstitutiveModel const &model, char const *path) {
 } // namespace
 
 int main(int argc, char **argv) {
-  if (argc < 4) {
+  if (argc < 5) {
     std::cerr << "usage: generate_numsim_stateless_check <linear.h> "
-                 "<svk.h> <neohooke.h>\n";
+                 "<svk.h> <neohooke.h> <fourier.h>\n";
     return 2;
   }
 
@@ -89,8 +90,18 @@ int main(int argc, char **argv) {
     nh.add_hyperelastic_potential("stress", psi, F, "tangent");
   }
 
+  ConstitutiveModel fourier("StatelessFourier");
+  {
+    auto k = fourier.add_parameter("k", 2.5);
+    auto g = fourier.add_tensor_input("temperature_gradient", 3, 1);
+    fourier.add_output("heat_flux", -1.0 * k * g);
+    fourier.add_algorithmic_tangent("conductivity", "heat_flux",
+                                    "temperature_gradient");
+  }
+
   if (!write_header(linear, argv[1])) return 1;
   if (!write_header(svk, argv[2])) return 1;
   if (!write_header(nh, argv[3])) return 1;
+  if (!write_header(fourier, argv[4])) return 1;
   return 0;
 }

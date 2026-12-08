@@ -1,7 +1,7 @@
 // End-to-end gate for stateless NumSimMaterialTarget materials — driver half.
 //
 // Compiles the generated StatelessLinearElastic / StatelessSaintVenant /
-// StatelessNeoHooke against the real numsim-materials headers, drives them
+// StatelessNeoHooke / StatelessFourier against the real numsim-materials headers, drives them
 // through a property graph and checks
 //   * stress and tangent against the hand-written numsim-materials material of
 //     the same law (relative 1e-10), and
@@ -21,6 +21,7 @@
 #include "numsim-materials/materials/neo_hooke.h"
 #include "numsim-materials/materials/saint_venant_kirchhoff.h"
 
+#include "StatelessFourier.h"
 #include "StatelessLinearElastic.h"
 #include "StatelessNeoHooke.h"
 #include "StatelessSaintVenant.h"
@@ -40,13 +41,14 @@ using tensor4 = tmech::tensor<T, 3, 4>;
 constexpr T kK = 10.0;
 constexpr T kG = 4.0;
 
-// Publishes one rank-2 property, set by the test through get_mutable.
-template <typename Traits>
-class tensor_source : public nm::material_base<tensor_source<Traits>, Traits> {
+// Publishes one rank-`Rank` property, set by the test through get_mutable.
+template <typename Traits, std::size_t Rank = 2>
+class tensor_source
+    : public nm::material_base<tensor_source<Traits, Rank>, Traits> {
 public:
-  using base = nm::material_base<tensor_source<Traits>, Traits>;
+  using base = nm::material_base<tensor_source<Traits, Rank>, Traits>;
   using input_parameter_controller = typename base::input_parameter_controller;
-  using tensor = tmech::tensor<typename base::value_type, base::Dim, 2>;
+  using tensor = tmech::tensor<typename base::value_type, base::Dim, Rank>;
 
   template <typename... Args>
   explicit tensor_source(Args &&...args)
@@ -66,6 +68,8 @@ private:
 };
 
 using source = tensor_source<policy>;
+using source1 = tensor_source<policy, 1>;
+using tensor1 = tmech::tensor<T, 3, 1>;
 
 // A graph holding the input producer "src" (publishing `property`) and one
 // material evaluated through "stress" / "tangent".
@@ -251,6 +255,57 @@ TEST(NumSimStatelessEndToEnd, NeoHookeMatchesHandWrittenAndFiniteDifferences) {
   EXPECT_LT(relative_error(gen.stress(), ref.stress()), 1e-10);
   EXPECT_LT(relative_error(gen.tangent(), ref.tangent()), 1e-10);
   EXPECT_LT(relative_error(gen.tangent(), numerical_tangent(gen, F, 1e-6)), 1e-7);
+}
+
+// Fourier law q = -k g: rank-1 in and out, so the conductivity is rank 2.
+TEST(NumSimStatelessEndToEnd, FourierMatchesClosedFormAndFiniteDifferences) {
+  constexpr T k = 2.5;
+  ctx_type ctx;
+  param_type src;
+  src.insert<std::string>("name", "src");
+  src.insert<std::string>("property", "temperature_gradient");
+  ctx.create<source1>(src);
+  param_type p;
+  p.insert<std::string>("name", "fourier");
+  p.insert<std::string>("temperature_gradient_source", "src");
+  p.insert<T>("k", k);
+  ctx.create<nm::generated::StatelessFourier<policy>>(p);
+  ctx.finalize();
+
+  auto evaluate = [&](const tensor1 &g) {
+    ctx.get_mutable<tensor1>("src", "temperature_gradient") = g;
+    ctx.revert();
+    const std::unordered_set<const nm::property_base *> exclude{
+        ctx.find_property("src", "temperature_gradient")};
+    ctx.update_property("fourier", "heat_flux", exclude);
+    ctx.update_property("fourier", "conductivity", exclude);
+  };
+
+  tensor1 g;
+  g(0) = 0.3;
+  g(1) = -1.2;
+  g(2) = 0.7;
+  evaluate(g);
+  const tensor1 q = ctx.get<tensor1>("fourier", "heat_flux");
+  const tensor2 conductivity = ctx.get<tensor2>("fourier", "conductivity");
+  for (std::size_t i = 0; i < 3; ++i) {
+    EXPECT_NEAR(q(i), -k * g(i), 1e-14);
+    for (std::size_t j = 0; j < 3; ++j)
+      EXPECT_NEAR(conductivity(i, j), i == j ? -k : T{0}, 1e-14);
+  }
+
+  constexpr T h = 1e-6;
+  for (std::size_t j = 0; j < 3; ++j) {
+    tensor1 gp = g, gm = g;
+    gp(j) += h;
+    gm(j) -= h;
+    evaluate(gp);
+    const tensor1 qp = ctx.get<tensor1>("fourier", "heat_flux");
+    evaluate(gm);
+    const tensor1 qm = ctx.get<tensor1>("fourier", "heat_flux");
+    for (std::size_t i = 0; i < 3; ++i)
+      EXPECT_NEAR(conductivity(i, j), (qp(i) - qm(i)) / (2 * h), 1e-8);
+  }
 }
 
 } // namespace

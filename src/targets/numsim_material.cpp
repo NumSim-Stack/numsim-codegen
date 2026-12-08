@@ -203,12 +203,13 @@ private:
   std::set<std::string> m_bases;
 };
 
-// The stress output, strain input and output dimension a tangent specification
-// resolves to. The scope guards verified both exist; a miss here means guard
-// and emitter drifted apart, reported rather than passed on to cas::diff.
+// The stress output, strain input, output dimension and tangent rank (output
+// rank + input rank) a tangent specification resolves to. The scope guards
+// verified both exist; a miss here means guard and emitter drifted apart,
+// reported rather than passed on to cas::diff.
 struct TangentOperands {
   cas::expression_holder<cas::tensor_expression> stress, strain;
-  std::size_t dim = 0;
+  std::size_t dim = 0, rank = 0;
 };
 
 TangentOperands resolve_tangent_operands(ConstitutiveModel const &model,
@@ -218,7 +219,11 @@ TangentOperands resolve_tangent_operands(ConstitutiveModel const &model,
     if (o.name == t.of_output && o.kind == OutputDecl::Kind::Tensor) {
       r.stress = std::get<cas::expression_holder<cas::tensor_expression>>(o.expr);
       r.dim = o.dim;
+      r.rank = o.rank;
     }
+  }
+  for (auto const &in : model.inputs()) {
+    if (in.name == t.wrt_input) r.rank += in.rank;
   }
   for (auto const &[name, h] : model.tensor_symbol_map()) {
     if (name == t.wrt_input) r.strain = h;
@@ -1164,7 +1169,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   for (auto const &t : model.tangents()) {
     auto const op = resolve_tangent_operands(model, t);
     outputs.push_back(
-        {t.name, cas::diff(op.stress, op.strain), op.dim, std::size_t{4}});
+        {t.name, cas::diff(op.stress, op.strain), op.dim, op.rank});
   }
 
   {
@@ -1522,14 +1527,14 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     }
   }
 
-  // Consistent tangents dσ/dε: a rank-4 tensor property = cas::diff(stress, strain).
-  // Folded into `outputs` as rank-4 tensor outputs, so the ctor/callback/member
+  // Consistent tangents dσ/dε: a tensor property of rank (σ + ε) =
+  // cas::diff(stress, strain). Folded into `outputs` as tensor outputs, so the ctor/callback/member
   // emission below handles them uniformly. The strain's roles::Strain symmetric
   // space makes diff return the minor-symmetric rank-4 identity (P_sym), so the
   // tangent is minor-symmetric as a stress-strain tangent must be.
   for (auto const &t : model.tangents()) {
-    auto const [sigma, eps, tdim] = resolve_tangent_operands(model, t);
-    auto const tangent_expr = cas::diff(sigma, eps); // rank-4 ∂σ/∂ε
+    auto const [sigma, eps, tdim, trank] = resolve_tangent_operands(model, t);
+    auto const tangent_expr = cas::diff(sigma, eps); // ∂σ/∂ε
 
     CodeGenContext tc;
     CodeEmitPipeline tp(tc);
@@ -1539,7 +1544,8 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     }
     tc.reset();
     auto const trhs = tp.tensor().apply(tangent_expr);
-    outputs.push_back({t.name, tc.render_statements("    "), trhs, true, tdim, 4});
+    outputs.push_back(
+        {t.name, tc.render_statements("    "), trhs, true, tdim, trank});
   }
 
   bool has_tensor = !tensor_inputs.empty();

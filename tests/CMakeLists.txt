@@ -458,23 +458,27 @@ if(_ncg_materials_inc AND _ncg_core_inc)
         ${CMAKE_CURRENT_BINARY_DIR}/generated/StatelessSaintVenant.h)
     set(GENERATED_STATELESS_NEOHOOKE_HEADER
         ${CMAKE_CURRENT_BINARY_DIR}/generated/StatelessNeoHooke.h)
+    set(GENERATED_STATELESS_FOURIER_HEADER
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/StatelessFourier.h)
     add_custom_command(
         OUTPUT ${GENERATED_STATELESS_LINEAR_HEADER}
                ${GENERATED_STATELESS_SVK_HEADER}
                ${GENERATED_STATELESS_NEOHOOKE_HEADER}
+               ${GENERATED_STATELESS_FOURIER_HEADER}
         COMMAND ${CMAKE_COMMAND} -E make_directory
                 ${CMAKE_CURRENT_BINARY_DIR}/generated
         COMMAND $<TARGET_FILE:generate_numsim_stateless_check>
                 ${GENERATED_STATELESS_LINEAR_HEADER}
                 ${GENERATED_STATELESS_SVK_HEADER}
                 ${GENERATED_STATELESS_NEOHOOKE_HEADER}
+                ${GENERATED_STATELESS_FOURIER_HEADER}
         DEPENDS generate_numsim_stateless_check
         COMMENT "Generating stateless numsim-materials materials via NumSimMaterialTarget"
         VERBATIM)
     add_executable(numsim_stateless_check_driver
         generated/numsim_stateless_check_driver.cpp
         ${GENERATED_STATELESS_LINEAR_HEADER} ${GENERATED_STATELESS_SVK_HEADER}
-        ${GENERATED_STATELESS_NEOHOOKE_HEADER})
+        ${GENERATED_STATELESS_NEOHOOKE_HEADER} ${GENERATED_STATELESS_FOURIER_HEADER})
     target_include_directories(numsim_stateless_check_driver SYSTEM PRIVATE
         ${_ncg_materials_inc}
         ${_ncg_core_inc}
