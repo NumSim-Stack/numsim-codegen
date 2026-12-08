@@ -19,12 +19,14 @@
 #include <cmath>
 #include <expected>
 #include <format>
+#include <functional>
 #include <optional>
 #include <ostream>
 #include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -134,12 +136,12 @@ void reject_non_finite_default(SymbolDecl const &p) {
 
 // parameters() schema: every scalar parameter (default → set_default, else
 // is_required), the path's fixed source parameter (`solver_source` /
-// `integrator_source`; none when null), and one required `<input>_source` per
+// `integrator_source`; none when empty), and one required `<input>_source` per
 // tensor input.
 void emit_parameters_schema(std::ostream &h,
                             std::vector<SymbolDecl> const &params,
                             std::vector<SymbolDecl> const &tensor_inputs,
-                            char const *source_param) {
+                            std::optional<std::string_view> source_param) {
   h << "  static input_parameter_controller parameters() {\n";
   h << "    input_parameter_controller para{base::parameters()};\n";
   for (auto const &p : params) {
@@ -157,7 +159,7 @@ void emit_parameters_schema(std::ostream &h,
     }
   }
   if (source_param) {
-    h << "    para.template insert<std::string>(\"" << source_param << "\")\n";
+    h << "    para.template insert<std::string>(\"" << *source_param << "\")\n";
     h << "        .template add<numsim_core::is_required>();\n";
   }
   for (auto const &ti : tensor_inputs) {
@@ -166,6 +168,146 @@ void emit_parameters_schema(std::ostream &h,
   }
   h << "    return para;\n";
   h << "  }\n\n";
+}
+
+// Class opening common to every path: template header, CRTP base, aliases.
+void emit_class_preamble(std::ostream &h, std::string const &cls) {
+  h << "template <typename Traits>\n";
+  h << "class " << cls << " final\n";
+  h << "    : public numsim::materials::material_base<" << cls
+    << "<Traits>, Traits> {\n";
+  h << "public:\n";
+  h << "  using base = numsim::materials::material_base<" << cls
+    << "<Traits>, Traits>;\n";
+  h << "  using value_type = typename base::value_type;\n";
+  h << "  using input_parameter_controller =\n"
+       "      typename base::input_parameter_controller;\n";
+}
+
+void emit_class_footer(std::ostream &h) {
+  h << "};\n\n";
+  h << "} // namespace numsim::materials::generated\n";
+}
+
+// Constructor initialisers, one per member, without the separator that follows.
+void emit_output_init(std::ostream &h, std::string const &name,
+                      std::string const &type) {
+  h << "        m_out_" << name << "(base::template add_output<" << type
+    << ">(\n";
+  h << "            \"" << name << "\"))";
+}
+
+void emit_param_init(std::ostream &h, SymbolDecl const &p) {
+  h << "        m_" << p.name << "(base::template get_parameter<value_type>(\""
+    << p.name << "\"))";
+}
+
+void emit_source_init(std::ostream &h, SymbolDecl const &ti) {
+  h << "        m_" << ti.name << "_source(\n";
+  h << "            base::template get_parameter<std::string>(\"" << ti.name
+    << "_source\"))";
+}
+
+// Tensor input on a Global edge, read by property name = input name.
+void emit_input_init(std::ostream &h, SymbolDecl const &ti) {
+  h << "        m_" << ti.name << "(base::template add_input<"
+    << tensor_cxx_type(ti.dim, ti.rank) << ">(\n";
+  h << "            m_" << ti.name << "_source, \"" << ti.name << "\",\n";
+  h << "            numsim::materials::EdgeKind::Global))";
+}
+
+void emit_output_member(std::ostream &h, std::string const &name,
+                        std::string const &type) {
+  h << "  " << type << "& m_out_" << name << ";\n";
+}
+
+// [[maybe_unused]]: a parameter no expression references is still stored (it
+// stays in the schema/JSON); suppress -Wunused-private-field in a -Werror
+// consumer build.
+void emit_param_member(std::ostream &h, SymbolDecl const &p) {
+  h << "  [[maybe_unused]] const value_type& m_" << p.name << ";\n";
+}
+
+void emit_source_member(std::ostream &h, SymbolDecl const &ti) {
+  h << "  const std::string& m_" << ti.name << "_source;\n";
+}
+
+void emit_input_member(std::ostream &h, SymbolDecl const &ti) {
+  h << "  const numsim::materials::input_property<"
+    << tensor_cxx_type(ti.dim, ti.rank) << ",\n";
+  h << "      numsim::materials::property_traits>& m_" << ti.name << ";\n";
+}
+
+// compute()-local bindings of the tensor inputs, named like the recipe symbol.
+void emit_input_bindings(std::ostream &h,
+                         std::vector<SymbolDecl> const &tensor_inputs) {
+  for (auto const &ti : tensor_inputs) {
+    h << "    [[maybe_unused]] const auto& " << ti.name << " = m_" << ti.name
+      << ".get();\n";
+  }
+}
+
+// Closes the JSON material entry: placeholder producers for the tensor inputs
+// and a value for every parameter that has a default (a required parameter
+// must be supplied by the user, not faked with 0).
+void emit_json_instance_tail(std::ostream &j,
+                             std::vector<SymbolDecl> const &tensor_inputs,
+                             std::vector<SymbolDecl> const &params) {
+  for (auto const &ti : tensor_inputs)
+    j << ",\n      \"" << ti.name << "_source\": \"" << ti.name << "_producer\"";
+  for (auto const &p : params) {
+    if (p.default_value.has_value())
+      j << ",\n      \"" << p.name << "\": " << fmt(*p.default_value);
+  }
+  j << " }\n";
+  j << "  ]\n";
+  j << "}\n";
+}
+
+// Emit-context setup: reserved names (so a symbol named like a CSE temporary
+// is never redeclared), parameters as their `m_<name>` member, every other
+// scalar and every tensor under its bare name.
+void register_scalar_symbols(CodeGenContext &c, ConstitutiveModel const &model,
+                             std::set<std::string> const &param_names,
+                             std::set<std::string> const &reserved_names) {
+  for (auto const &n : reserved_names) c.reserve_name(n);
+  for (auto const &[name, expr] : model.scalar_symbol_map()) {
+    c.register_symbol_scalar(expr,
+                             param_names.contains(name) ? "m_" + name : name);
+  }
+}
+
+void register_tensor_symbols(CodeGenContext &c,
+                             ConstitutiveModel const &model) {
+  for (auto const &[name, expr] : model.tensor_symbol_map())
+    c.register_symbol_tensor(expr, name);
+}
+
+// Which leaves a path binds, and how a rejection ends ("which is not ...").
+struct LeafRule {
+  std::function<bool(std::string const &)> accepts;
+  std::string rejection;
+};
+
+// Every scalar and tensor leaf of `lc` must be bound; the first that is not is
+// reported against `what` (e.g. "tensor output 'stress'") rather than emitted
+// as an unbound identifier.
+void check_leaves(std::string const &what, LeafCollector const &lc,
+                  LeafRule const &scalars, LeafRule const &tensors) {
+  for (auto const &n : lc.scalar_names()) {
+    if (!scalars.accepts(n)) {
+      throw std::runtime_error("NumSimMaterialTarget: " + what +
+                               " references scalar '" + n + "', " +
+                               scalars.rejection);
+    }
+  }
+  for (auto const &n : lc.tensor_names()) {
+    if (!tensors.accepts(n)) {
+      throw std::runtime_error("NumSimMaterialTarget: " + what +
+                               " references tensor '" + n + "', " +
+                               tensors.rejection);
+    }
+  }
 }
 
 // Constructor-body binding of one callback to the members it fills and the input
@@ -522,19 +664,8 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   auto const reserved_names =
       detail::emission_reserved_names(RecipeView{model});
   auto register_all = [&](CodeGenContext &c) {
-    for (auto const &n : reserved_names) {
-      c.reserve_name(n);
-    }
-    for (auto const &[name, expr] : model.scalar_symbol_map()) {
-      if (param_names.contains(name)) {
-        c.register_symbol_scalar(expr, "m_" + name);
-      } else {
-        c.register_symbol_scalar(expr, name);
-      }
-    }
-    for (auto const &[name, expr] : model.tensor_symbol_map()) {
-      c.register_symbol_tensor(expr, name);
-    }
+    register_scalar_symbols(c, model, param_names, reserved_names);
+    register_tensor_symbols(c, model);
   };
 
   // Leaf-guard predicates: a scalar leaf must be the Newton state (current), its
@@ -550,26 +681,18 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   auto bound_tensor = [&](std::string const &n) {
     return tensor_input_names.contains(n) || internal_tensor_old.contains(n);
   };
+  LeafRule const residual_tensor_rule{
+      bound_tensor,
+      "which is not a declared tensor input or an internal variable's "
+      "previous value."};
   {
     LeafCollector rlc;
     rlc.collect_t2s(req.residual);
-    for (auto const &n : rlc.scalar_names()) {
-      if (!bound_scalar(n)) {
-        throw std::runtime_error(
-            "NumSimMaterialTarget: the residual references scalar '" + n +
-            "', which is not the state '" + cur_name +
-            "', its previous value, a parameter, or an internal variable's "
-            "previous value.");
-      }
-    }
-    for (auto const &n : rlc.tensor_names()) {
-      if (!bound_tensor(n)) {
-        throw std::runtime_error(
-            "NumSimMaterialTarget: the residual references tensor '" + n +
-            "', which is not a declared tensor input or an internal variable's "
-            "previous value.");
-      }
-    }
+    check_leaves("the residual", rlc,
+                 {bound_scalar, "which is not the state '" + cur_name +
+                                    "', its previous value, a parameter, or "
+                                    "an internal variable's previous value."},
+                 residual_tensor_rule);
   }
 
   // Residual R and jacobian ∂R/∂x rendered with one shared CSE block (both live
@@ -644,24 +767,11 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
           std::get<cas::expression_holder<cas::tensor_expression>>(o.expr);
       LeafCollector olc;
       olc.collect_tensor(oexpr);
-      for (auto const &n : olc.scalar_names()) {
-        if (!bound_scalar(n)) {
-          throw std::runtime_error(
-              "NumSimMaterialTarget: tensor output '" + o.name +
-              "' references scalar '" + n +
-              "', which is not the state, its previous value, a parameter, or "
-              "an internal variable's previous value.");
-        }
-      }
-      for (auto const &n : olc.tensor_names()) {
-        if (!bound_tensor(n)) {
-          throw std::runtime_error(
-              "NumSimMaterialTarget: tensor output '" + o.name +
-              "' references tensor '" + n +
-              "', which is not a declared tensor input or an internal "
-              "variable's previous value.");
-        }
-      }
+      check_leaves("tensor output '" + o.name + "'", olc,
+                   {bound_scalar,
+                    "which is not the state, its previous value, a parameter, "
+                    "or an internal variable's previous value."},
+                   residual_tensor_rule);
       oc.reset();
       auto const orhs = op.tensor().apply(oexpr);
       outputs.push_back(
@@ -871,16 +981,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   h << "#include <stdexcept>\n";
   h << "#include <utility>\n\n";
   h << "namespace numsim::materials::generated {\n\n";
-  h << "template <typename Traits>\n";
-  h << "class " << cls << " final\n";
-  h << "    : public numsim::materials::material_base<" << cls
-    << "<Traits>, Traits> {\n";
-  h << "public:\n";
-  h << "  using base = numsim::materials::material_base<" << cls
-    << "<Traits>, Traits>;\n";
-  h << "  using value_type = typename base::value_type;\n";
-  h << "  using input_parameter_controller =\n"
-       "      typename base::input_parameter_controller;\n";
+  emit_class_preamble(h, cls);
   h << "  using solver_type = numsim::materials::local_newton<Traits>;\n\n";
 
   // Constructor.
@@ -891,9 +992,8 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     auto const &o = outputs[i];
     std::string const ty =
         o.is_tensor ? tensor_cxx_type(o.dim, o.rank) : "value_type";
-    h << "        m_out_" << o.name << "(base::template add_output<" << ty
-      << ">(\n";
-    h << "            \"" << o.name << "\")),\n";
+    emit_output_init(h, o.name, ty);
+    h << ",\n";
   }
   h << "        m_" << cur_name
     << "(base::template add_history_output<value_type>(\"" << cur_name
@@ -905,8 +1005,8 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
       << ">(\"" << iv.name << "\")),\n";
   }
   for (auto const &p : params) {
-    h << "        m_" << p.name
-      << "(base::template get_parameter<value_type>(\"" << p.name << "\")),\n";
+    emit_param_init(h, p);
+    h << ",\n";
   }
   h << "        m_solver(base::template add_material_ref<solver_type>(\n";
   h << "            base::template get_parameter<std::string>(\""
@@ -947,10 +1047,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   h << "  // local_newton::solve(), applies the state, then computes every "
        "output.\n";
   h << "  void compute() {\n";
-  for (auto const &ti : tensor_inputs) {
-    h << "    [[maybe_unused]] const auto& " << ti.name << " = m_" << ti.name
-      << ".get();\n";
-  }
+  emit_input_bindings(h, tensor_inputs);
   // #92: bind the previous-step values. `<state>_old` and every internal
   // variable's `_old` are captured by the eval lambda (residual may reference
   // them) AND used post-solve (outputs + updates).
@@ -1038,9 +1135,8 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   // members
   h << "private:\n";
   for (auto const &o : outputs) {
-    std::string const ty =
-        o.is_tensor ? tensor_cxx_type(o.dim, o.rank) : "value_type";
-    h << "  " << ty << "& m_out_" << o.name << ";\n";
+    emit_output_member(
+        h, o.name, o.is_tensor ? tensor_cxx_type(o.dim, o.rank) : "value_type");
   }
   h << "  numsim_core::history_property<value_type>& m_" << cur_name << ";\n";
   for (auto const &iv : internals) { // #92 internal-variable histories
@@ -1049,17 +1145,10 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     h << "  numsim_core::history_property<" << ty << ">& m_" << iv.name
       << ";\n";
   }
-  for (auto const &p : params) {
-    h << "  [[maybe_unused]] const value_type& m_" << p.name << ";\n";
-  }
+  for (auto const &p : params) emit_param_member(h, p);
   h << "  numsim::materials::material_ref<solver_type, Traits>& m_solver;\n";
-  for (auto const &ti : tensor_inputs) {
-    h << "  const numsim::materials::input_property<"
-      << tensor_cxx_type(ti.dim, ti.rank) << ",\n";
-    h << "      numsim::materials::property_traits>& m_" << ti.name << ";\n";
-  }
-  h << "};\n\n";
-  h << "} // namespace numsim::materials::generated\n";
+  for (auto const &ti : tensor_inputs) emit_input_member(h, ti);
+  emit_class_footer(h);
 
   // ── JSON config scaffold ──
   std::ostringstream j;
@@ -1075,17 +1164,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   j << "      \"tolerance\": 1e-12, \"max_iter\": 50 },\n";
   j << "    { \"name\": \"" << cls << "\", \"type\": \"" << cls << "\",\n";
   j << "      \"" << contract::solver_source_param << "\": \"solver\"";
-  for (auto const &ti : tensor_inputs) {
-    j << ",\n      \"" << ti.name << "_source\": \"" << ti.name << "_producer\"";
-  }
-  for (auto const &p : params) {
-    if (p.default_value.has_value()) {
-      j << ",\n      \"" << p.name << "\": " << fmt(*p.default_value);
-    }
-  }
-  j << " }\n";
-  j << "  ]\n";
-  j << "}\n";
+  emit_json_instance_tail(j, tensor_inputs, params);
 
   return {
       EmittedFile{cls + ".h", h.str(), "include/materials",
@@ -1148,26 +1227,12 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
 
   // Every tensor leaf must be a declared input and every scalar leaf a
   // parameter, else the callback would reference an unbound identifier.
-  auto check_leaves = [&](std::string const &what,
-                          cas::expression_holder<cas::tensor_expression> const
-                              &expr) {
-    LeafCollector lc;
-    lc.collect_tensor(expr);
-    for (auto const &n : lc.scalar_names()) {
-      if (!param_names.contains(n)) {
-        throw std::runtime_error("NumSimMaterialTarget: " + what +
-                                 " references scalar '" + n +
-                                 "', which is not a parameter.");
-      }
-    }
-    for (auto const &n : lc.tensor_names()) {
-      if (!tensor_input_names.contains(n)) {
-        throw std::runtime_error("NumSimMaterialTarget: " + what +
-                                 " references tensor '" + n +
-                                 "', which is not a declared tensor input.");
-      }
-    }
-  };
+  LeafRule const scalar_rule{
+      [&](std::string const &n) { return param_names.contains(n); },
+      "which is not a parameter."};
+  LeafRule const tensor_rule{
+      [&](std::string const &n) { return tensor_input_names.contains(n); },
+      "which is not a declared tensor input."};
 
   struct StatelessOutput {
     std::string name;
@@ -1178,7 +1243,9 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   for (auto const &o : model.outputs()) {
     auto const &e =
         std::get<cas::expression_holder<cas::tensor_expression>>(o.expr);
-    check_leaves("output '" + o.name + "'", e);
+    LeafCollector lc;
+    lc.collect_tensor(e);
+    check_leaves("output '" + o.name + "'", lc, scalar_rule, tensor_rule);
     outputs.push_back({o.name, e, o.dim, o.rank});
   }
   for (auto const &t : model.tangents()) {
@@ -1198,18 +1265,11 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   }
 
   // One shared emit context: stress and tangent reuse common subexpressions.
-  // Declared names are reserved so a symbol named like a CSE temporary is never
-  // redeclared.
   CodeGenContext ctx;
   CodeEmitPipeline pipeline(ctx);
-  for (auto const &n : detail::emission_reserved_names(RecipeView{model}))
-    ctx.reserve_name(n);
-  for (auto const &[name, expr] : model.scalar_symbol_map()) {
-    ctx.register_symbol_scalar(expr, param_names.contains(name) ? "m_" + name
-                                                                : name);
-  }
-  for (auto const &[name, expr] : model.tensor_symbol_map())
-    ctx.register_symbol_tensor(expr, name);
+  register_scalar_symbols(ctx, model, param_names,
+                          detail::emission_reserved_names(RecipeView{model}));
+  register_tensor_symbols(ctx, model);
   ctx.reset();
   std::vector<std::string> rhs;
   for (auto const &o : outputs) rhs.push_back(pipeline.tensor().apply(o.expr));
@@ -1226,36 +1286,27 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   h << "#include <tmech/tmech.h>\n";
   h << "#include <utility>\n\n";
   h << "namespace numsim::materials::generated {\n\n";
-  h << "template <typename Traits>\n";
-  h << "class " << cls << " final\n";
-  h << "    : public numsim::materials::material_base<" << cls
-    << "<Traits>, Traits> {\n";
-  h << "public:\n";
-  h << "  using base = numsim::materials::material_base<" << cls
-    << "<Traits>, Traits>;\n";
-  h << "  using value_type = typename base::value_type;\n";
-  h << "  using input_parameter_controller =\n"
-       "      typename base::input_parameter_controller;\n\n";
+  emit_class_preamble(h, cls);
+  h << "\n";
 
+  // Member-declaration order (below) matches the initialisation order; each
+  // input wires against its `<name>_source` member, initialised just before it.
   h << "  template <typename... Args>\n";
   h << "  explicit " << cls << "(Args&&... args)\n";
   h << "      : base(std::forward<Args>(args)...)";
   for (auto const &o : outputs) {
-    h << ",\n        m_out_" << o.name << "(base::template add_output<"
-      << tensor_cxx_type(o.dim, o.rank) << ">(\"" << o.name << "\"))";
+    h << ",\n";
+    emit_output_init(h, o.name, tensor_cxx_type(o.dim, o.rank));
   }
   for (auto const &p : params) {
-    h << ",\n        m_" << p.name
-      << "(base::template get_parameter<value_type>(\"" << p.name << "\"))";
+    h << ",\n";
+    emit_param_init(h, p);
   }
   for (auto const &ti : tensor_inputs) {
-    h << ",\n        m_" << ti.name << "_source(\n"
-      << "            base::template get_parameter<std::string>(\"" << ti.name
-      << "_source\"))";
-    h << ",\n        m_" << ti.name << "(base::template add_input<"
-      << tensor_cxx_type(ti.dim, ti.rank) << ">(\n"
-      << "            m_" << ti.name << "_source, \"" << ti.name
-      << "\", numsim::materials::EdgeKind::Global))";
+    h << ",\n";
+    emit_source_init(h, ti);
+    h << ",\n";
+    emit_input_init(h, ti);
   }
   h << " {\n";
   std::vector<std::string> filled, reads;
@@ -1264,33 +1315,24 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   emit_callback_binding(h, cls, "compute", filled, reads);
   h << "  }\n\n";
 
-  emit_parameters_schema(h, params, tensor_inputs, nullptr);
+  emit_parameters_schema(h, params, tensor_inputs, std::nullopt);
 
   h << "  void compute() {\n";
-  for (auto const &ti : tensor_inputs) {
-    h << "    [[maybe_unused]] const auto& " << ti.name << " = m_" << ti.name
-      << ".get();\n";
-  }
+  emit_input_bindings(h, tensor_inputs);
   if (!decls.empty()) h << decls;
   for (std::size_t i = 0; i < outputs.size(); ++i)
     h << "    m_out_" << outputs[i].name << " = " << rhs[i] << ";\n";
   h << "  }\n\n";
 
   h << "private:\n";
-  for (auto const &o : outputs) {
-    h << "  " << tensor_cxx_type(o.dim, o.rank) << "& m_out_" << o.name
-      << ";\n";
-  }
-  for (auto const &p : params)
-    h << "  [[maybe_unused]] const value_type& m_" << p.name << ";\n";
+  for (auto const &o : outputs)
+    emit_output_member(h, o.name, tensor_cxx_type(o.dim, o.rank));
+  for (auto const &p : params) emit_param_member(h, p);
   for (auto const &ti : tensor_inputs) {
-    h << "  const std::string& m_" << ti.name << "_source;\n";
-    h << "  const numsim::materials::input_property<"
-      << tensor_cxx_type(ti.dim, ti.rank) << ",\n";
-    h << "      numsim::materials::property_traits>& m_" << ti.name << ";\n";
+    emit_source_member(h, ti);
+    emit_input_member(h, ti);
   }
-  h << "};\n\n";
-  h << "} // namespace numsim::materials::generated\n";
+  emit_class_footer(h);
 
   std::ostringstream j;
   j << "{\n";
@@ -1300,15 +1342,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
        "factory before create_from_json can instantiate it.\",\n";
   j << "  \"materials\": [\n";
   j << "    { \"name\": \"" << cls << "\", \"type\": \"" << cls << "\"";
-  for (auto const &ti : tensor_inputs)
-    j << ",\n      \"" << ti.name << "_source\": \"" << ti.name << "_producer\"";
-  for (auto const &p : params) {
-    if (p.default_value.has_value())
-      j << ",\n      \"" << p.name << "\": " << fmt(*p.default_value);
-  }
-  j << " }\n";
-  j << "  ]\n";
-  j << "}\n";
+  emit_json_instance_tail(j, tensor_inputs, params);
 
   return {
       EmittedFile{cls + ".h", h.str(), "include/materials",
@@ -1424,16 +1458,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
       detail::emission_reserved_names(RecipeView{model});
   CodeGenContext ctx;
   CodeEmitPipeline pipeline(ctx);
-  for (auto const &n : reserved_names) {
-    ctx.reserve_name(n);
-  }
-  for (auto const &[name, expr] : model.scalar_symbol_map()) {
-    if (param_names.contains(name)) {
-      ctx.register_symbol_scalar(expr, "m_" + name);
-    } else {
-      ctx.register_symbol_scalar(expr, name); // cur_name (a local) + the rest
-    }
-  }
+  register_scalar_symbols(ctx, model, param_names, reserved_names);
   ctx.reset(); // clear CSE + statements; keep symbol registrations + counter
   auto const rate_rhs = pipeline.scalar().apply(eq.rate);
   auto const drate_rhs = pipeline.scalar().apply(cas::diff(eq.rate, cur_expr));
@@ -1442,16 +1467,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   // Register the scalar symbols (state→local, params→m_<name>) into a fresh
   // emit context — shared by every per-output render below.
   auto register_scalars = [&](CodeGenContext &c) {
-    for (auto const &n : reserved_names) {
-      c.reserve_name(n);
-    }
-    for (auto const &[name, expr] : model.scalar_symbol_map()) {
-      if (param_names.contains(name)) {
-        c.register_symbol_scalar(expr, "m_" + name);
-      } else {
-        c.register_symbol_scalar(expr, name);
-      }
-    }
+    register_scalar_symbols(c, model, param_names, reserved_names);
   };
 
   // Outputs become their own `<name>` property + `update_<name>()` callback,
@@ -1516,27 +1532,19 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
       // the state or a parameter; tensor leaves must be declared tensor inputs.
       LeafCollector olc;
       olc.collect_tensor(oexpr);
-      for (auto const &n : olc.scalar_names()) {
-        if (n != cur_name && !param_names.contains(n)) {
-          throw std::runtime_error(
-              "NumSimMaterialTarget: tensor output '" + o.name +
-              "' references scalar '" + n + "', which is neither the state '" +
-              cur_name + "' nor a parameter.");
-        }
-      }
-      for (auto const &n : olc.tensor_names()) {
-        if (!tensor_input_names.contains(n)) {
-          throw std::runtime_error(
-              "NumSimMaterialTarget: tensor output '" + o.name +
-              "' references tensor '" + n +
-              "', which is not a declared tensor input.");
-        }
-      }
+      check_leaves("tensor output '" + o.name + "'", olc,
+                   {[&](std::string const &n) {
+                      return n == cur_name || param_names.contains(n);
+                    },
+                    "which is neither the state '" + cur_name +
+                        "' nor a parameter."},
+                   {[&](std::string const &n) {
+                      return tensor_input_names.contains(n);
+                    },
+                    "which is not a declared tensor input."});
       // Register tensor inputs by their bare local name (bound in the callback
       // from m_<name>.get()).
-      for (auto const &[name, expr] : model.tensor_symbol_map()) {
-        oc.register_symbol_tensor(expr, name);
-      }
+      register_tensor_symbols(oc, model);
       oc.reset();
       auto const orhs = op.tensor().apply(oexpr);
       outputs.push_back(
@@ -1556,9 +1564,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     CodeGenContext tc;
     CodeEmitPipeline tp(tc);
     register_scalars(tc);
-    for (auto const &[name, expr] : model.tensor_symbol_map()) {
-      tc.register_symbol_tensor(expr, name);
-    }
+    register_tensor_symbols(tc, model);
     tc.reset();
     auto const trhs = tp.tensor().apply(tangent_expr);
     outputs.push_back(
@@ -1609,16 +1615,8 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   if (has_tensor) h << "#include <tmech/tmech.h>\n";
   h << "#include <utility>\n\n";
   h << "namespace numsim::materials::generated {\n\n";
-  h << "template <typename Traits>\n";
-  h << "class " << cls << " final\n";
-  h << "    : public numsim::materials::material_base<" << cls
-    << "<Traits>, Traits> {\n";
-  h << "public:\n";
-  h << "  using base = numsim::materials::material_base<" << cls
-    << "<Traits>, Traits>;\n";
-  h << "  using value_type = typename base::value_type;\n";
-  h << "  using input_parameter_controller =\n"
-       "      typename base::input_parameter_controller;\n\n";
+  emit_class_preamble(h, cls);
+  h << "\n";
 
   // Constructor. Member-declaration order (below) matches the initialization
   // order; m_<state>'s add_input depends on m_integrator_source, which is
@@ -1632,15 +1630,13 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   h << "            base::template add_output<value_type>(\""
     << contract::rate_derivative_property << "\")),\n";
   for (auto const &o : outputs) {
-    std::string const ty =
-        o.is_tensor ? tensor_cxx_type(o.dim, o.rank) : "value_type";
-    h << "        m_out_" << o.name << "(base::template add_output<" << ty
-      << ">(\n";
-    h << "            \"" << o.name << "\")),\n";
+    emit_output_init(
+        h, o.name, o.is_tensor ? tensor_cxx_type(o.dim, o.rank) : "value_type");
+    h << ",\n";
   }
   for (auto const &p : params) {
-    h << "        m_" << p.name
-      << "(base::template get_parameter<value_type>(\"" << p.name << "\")),\n";
+    emit_param_init(h, p);
+    h << ",\n";
   }
   h << "        m_integrator_source(\n";
   h << "            base::template get_parameter<std::string>(\""
@@ -1648,9 +1644,8 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   // Tensor-input source-name params (declared/initialized before the input
   // members that wire against them).
   for (auto const &ti : tensor_inputs) {
-    h << "        m_" << ti.name << "_source(\n";
-    h << "            base::template get_parameter<std::string>(\"" << ti.name
-      << "_source\")),\n";
+    emit_source_init(h, ti);
+    h << ",\n";
   }
   // The integrator state input (Local edge).
   h << "        m_" << cur_name << "(base::template add_input<value_type>(\n";
@@ -1663,12 +1658,8 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     h << ",\n";
     // Tensor inputs (Global edge), read by property name = input name.
     for (std::size_t i = 0; i < tensor_inputs.size(); ++i) {
-      auto const &ti = tensor_inputs[i];
-      h << "        m_" << ti.name << "(base::template add_input<"
-        << tensor_cxx_type(ti.dim, ti.rank) << ">(\n";
-      h << "            m_" << ti.name << "_source, \"" << ti.name << "\",\n";
-      h << "            numsim::materials::EdgeKind::Global))"
-        << (i + 1 < tensor_inputs.size() ? ",\n" : " {\n");
+      emit_input_init(h, tensor_inputs[i]);
+      h << (i + 1 < tensor_inputs.size() ? ",\n" : " {\n");
     }
   }
   // Reads follow the locals each callback binds: the rate and scalar outputs read
@@ -1710,12 +1701,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     h << "  void update_" << o.name << "() {\n";
     h << "    [[maybe_unused]] const auto " << cur_name << " = m_" << cur_name
       << ".get();\n";
-    if (o.is_tensor) {
-      for (auto const &ti : tensor_inputs) {
-        h << "    [[maybe_unused]] const auto& " << ti.name << " = m_" << ti.name
-          << ".get();\n";
-      }
-    }
+    if (o.is_tensor) emit_input_bindings(h, tensor_inputs);
     if (!o.decls.empty()) h << o.decls;
     h << "    m_out_" << o.name << " = " << o.rhs << ";\n";
     h << "  }\n\n";
@@ -1726,29 +1712,16 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   h << "  value_type& m_rate;\n";
   h << "  value_type& m_rate_derivative;\n";
   for (auto const &o : outputs) {
-    std::string const ty =
-        o.is_tensor ? tensor_cxx_type(o.dim, o.rank) : "value_type";
-    h << "  " << ty << "& m_out_" << o.name << ";\n";
+    emit_output_member(
+        h, o.name, o.is_tensor ? tensor_cxx_type(o.dim, o.rank) : "value_type");
   }
-  for (auto const &p : params) {
-    // [[maybe_unused]]: a parameter declared but not referenced by the rate is
-    // still stored (it stays in the schema/JSON) — suppress clang's
-    // -Wunused-private-field in a -Werror consumer build.
-    h << "  [[maybe_unused]] const value_type& m_" << p.name << ";\n";
-  }
+  for (auto const &p : params) emit_param_member(h, p);
   h << "  const std::string& m_integrator_source;\n";
-  for (auto const &ti : tensor_inputs) {
-    h << "  const std::string& m_" << ti.name << "_source;\n";
-  }
+  for (auto const &ti : tensor_inputs) emit_source_member(h, ti);
   h << "  const numsim::materials::input_property<value_type,\n";
   h << "      numsim::materials::property_traits>& m_" << cur_name << ";\n";
-  for (auto const &ti : tensor_inputs) {
-    h << "  const numsim::materials::input_property<"
-      << tensor_cxx_type(ti.dim, ti.rank) << ",\n";
-    h << "      numsim::materials::property_traits>& m_" << ti.name << ";\n";
-  }
-  h << "};\n\n";
-  h << "} // namespace numsim::materials::generated\n";
+  for (auto const &ti : tensor_inputs) emit_input_member(h, ti);
+  emit_class_footer(h);
 
   // ── JSON config (a SCAFFOLD — placeholder integration policy) ──────
   std::ostringstream j;
@@ -1764,21 +1737,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   j << "      \"tolerance\": 1e-12, \"max_iter\": 50 },\n";
   j << "    { \"name\": \"" << cls << "\", \"type\": \"" << cls << "\",\n";
   j << "      \"" << contract::integrator_source_param << "\": \"integrator\"";
-  for (auto const &ti : tensor_inputs) {
-    // PLACEHOLDER producer name — a material publishing a `<name>` property of
-    // the matching tmech type must exist in the graph.
-    j << ",\n      \"" << ti.name << "_source\": \"" << ti.name << "_producer\"";
-  }
-  for (auto const &p : params) {
-    // Only emit a value for parameters that HAVE a default; a required
-    // parameter must be supplied by the user, not faked with 0.
-    if (p.default_value.has_value()) {
-      j << ",\n      \"" << p.name << "\": " << fmt(*p.default_value);
-    }
-  }
-  j << " }\n";
-  j << "  ]\n";
-  j << "}\n";
+  emit_json_instance_tail(j, tensor_inputs, params);
 
   return {
       EmittedFile{cls + ".h", h.str(), "include/materials",
