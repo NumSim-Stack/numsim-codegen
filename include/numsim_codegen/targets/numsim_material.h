@@ -30,6 +30,10 @@ namespace numsim::codegen {
 // add_hyperelastic_potential) takes a third, stateless path: tensor outputs
 // (stress) and their consistent tangents, filled by one callback from the tensor
 // inputs, with no integrator or solver. Every stress-role output needs a tangent.
+// Limitation: the generated material declares what it reads but no partial
+// derivatives for numsim-materials' derivative planner (like the hand-written
+// finite-strain materials, unlike `linear_elasticity`), so it cannot yet stand
+// in for `linear_elasticity` in a graph that needs derivative plans.
 class NumSimMaterialTarget : public Target {
 public:
   [[nodiscard]] auto emit(ConstitutiveModel const &model) const

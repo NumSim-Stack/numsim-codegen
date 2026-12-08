@@ -33,6 +33,12 @@ boundary using tmech's adaptors (`full`, `voigt`, `abq_std`).
 | `AnsysUSERMATTarget`  | planned | Fortran-callable USERMAT |
 | `LSDynaUMATTarget`    | planned | LS-DYNA convention |
 
+A stateless `NumSimMaterialTarget` material declares what it reads, but no
+partial derivatives for numsim-materials' derivative planner. Like the
+hand-written finite-strain materials, and unlike `linear_elasticity`, it
+cannot yet stand in for `linear_elasticity` in a graph that needs derivative
+plans.
+
 ## Status
 
 Working today: scalar / tensor / tensor-to-scalar emission with pointer-based
