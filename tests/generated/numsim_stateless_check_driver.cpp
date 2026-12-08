@@ -1,0 +1,256 @@
+// End-to-end gate for stateless NumSimMaterialTarget materials — driver half.
+//
+// Compiles the generated StatelessLinearElastic / StatelessSaintVenant /
+// StatelessNeoHooke against the real numsim-materials headers, drives them
+// through a property graph and checks
+//   * stress and tangent against the hand-written numsim-materials material of
+//     the same law (relative 1e-10), and
+//   * the tangent against central differences of the stress.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <string>
+#include <unordered_set>
+
+#include <tmech/tmech.h>
+
+#include "numsim-materials/core/material_base.h"
+#include "numsim-materials/core/material_context.h"
+#include "numsim-materials/materials/deformation_gradient_kinematics.h"
+#include "numsim-materials/materials/linear_elasticity.h"
+#include "numsim-materials/materials/neo_hooke.h"
+#include "numsim-materials/materials/saint_venant_kirchhoff.h"
+
+#include "StatelessLinearElastic.h"
+#include "StatelessNeoHooke.h"
+#include "StatelessSaintVenant.h"
+
+#include <gtest/gtest.h>
+
+namespace {
+
+namespace nm = numsim::materials;
+using policy = nm::material_policy_default;
+using T = policy::value_type;
+using ctx_type = nm::material_context<policy>;
+using param_type = policy::ParameterHandler;
+using tensor2 = tmech::tensor<T, 3, 2>;
+using tensor4 = tmech::tensor<T, 3, 4>;
+
+constexpr T kK = 10.0;
+constexpr T kG = 4.0;
+
+// Publishes one rank-2 property, set by the test through get_mutable.
+template <typename Traits>
+class tensor_source : public nm::material_base<tensor_source<Traits>, Traits> {
+public:
+  using base = nm::material_base<tensor_source<Traits>, Traits>;
+  using input_parameter_controller = typename base::input_parameter_controller;
+  using tensor = tmech::tensor<typename base::value_type, base::Dim, 2>;
+
+  template <typename... Args>
+  explicit tensor_source(Args &&...args)
+      : base(std::forward<Args>(args)...),
+        m_value(base::template add_output<tensor>(
+            base::template get_parameter<std::string>("property"))) {}
+
+  static input_parameter_controller parameters() {
+    input_parameter_controller para{base::parameters()};
+    para.template insert<std::string>("property")
+        .template add<numsim_core::is_required>();
+    return para;
+  }
+
+private:
+  tensor &m_value;
+};
+
+using source = tensor_source<policy>;
+
+// A graph holding the input producer "src" (publishing `property`) and one
+// material evaluated through "stress" / "tangent".
+struct graph {
+  ctx_type ctx;
+  std::string material;
+  std::string property;
+
+  void add_source(const std::string &prop) {
+    property = prop;
+    param_type p;
+    p.insert<std::string>("name", "src");
+    p.insert<std::string>("property", prop);
+    ctx.create<source>(p);
+  }
+
+  void evaluate(const tensor2 &input) {
+    ctx.get_mutable<tensor2>("src", property) = input;
+    ctx.revert();
+    const std::unordered_set<const nm::property_base *> exclude{
+        ctx.find_property("src", property)};
+    ctx.update_property(material, "stress", exclude);
+    ctx.update_property(material, "tangent", exclude);
+  }
+  tensor2 stress() { return ctx.get<tensor2>(material, "stress"); }
+  tensor4 tangent() { return ctx.get<tensor4>(material, "tangent"); }
+};
+
+T relative_error(const tensor2 &a, const tensor2 &b) {
+  T d = 0, n = 0;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    d += (a.raw_data()[i] - b.raw_data()[i]) * (a.raw_data()[i] - b.raw_data()[i]);
+    n += b.raw_data()[i] * b.raw_data()[i];
+  }
+  return std::sqrt(d / n);
+}
+
+T relative_error(const tensor4 &a, const tensor4 &b) {
+  T d = 0, n = 0;
+  for (std::size_t i = 0; i < a.size(); ++i) {
+    d += (a.raw_data()[i] - b.raw_data()[i]) * (a.raw_data()[i] - b.raw_data()[i]);
+    n += b.raw_data()[i] * b.raw_data()[i];
+  }
+  return std::sqrt(d / n);
+}
+
+// Central differences of the stress in every component of the (non-symmetric)
+// input: A(i,j,k,l) = d stress_ij / d input_kl.
+tensor4 numerical_tangent(graph &g, const tensor2 &x0, T h) {
+  tensor4 A;
+  for (std::size_t k = 0; k < 3; ++k) {
+    for (std::size_t l = 0; l < 3; ++l) {
+      tensor2 xp = x0, xm = x0;
+      xp(k, l) += h;
+      xm(k, l) -= h;
+      g.evaluate(xp);
+      const tensor2 sp = g.stress();
+      g.evaluate(xm);
+      const tensor2 sm = g.stress();
+      for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+          A(i, j, k, l) = (sp(i, j) - sm(i, j)) / (2 * h);
+    }
+  }
+  g.evaluate(x0);
+  return A;
+}
+
+// Symmetric central differences for a symmetric-strain input: the tangent of a
+// symmetric argument is the minor-symmetric projection of the full derivative.
+tensor4 symmetrized(const tensor4 &A) {
+  tensor4 S;
+  for (std::size_t i = 0; i < 3; ++i)
+    for (std::size_t j = 0; j < 3; ++j)
+      for (std::size_t k = 0; k < 3; ++k)
+        for (std::size_t l = 0; l < 3; ++l)
+          S(i, j, k, l) = 0.5 * (A(i, j, k, l) + A(i, j, l, k));
+  return S;
+}
+
+tensor2 from_rows(const std::array<std::array<T, 3>, 3> &rows) {
+  tensor2 t;
+  for (std::size_t i = 0; i < 3; ++i)
+    for (std::size_t j = 0; j < 3; ++j) t(i, j) = rows[i][j];
+  return t;
+}
+
+tensor2 sample_strain() {
+  return from_rows({{{0.012, 0.004, -0.003},
+                     {0.004, -0.008, 0.005},
+                     {-0.003, 0.005, 0.02}}});
+}
+
+tensor2 sample_deformation_gradient() {
+  return from_rows({{{1.08, 0.12, -0.05},
+                     {-0.03, 0.94, 0.09},
+                     {0.07, -0.11, 1.15}}});
+}
+
+void make_generated(graph &g, const std::string &input_name, const std::string &type_name) {
+  g.add_source(input_name);
+  param_type p;
+  p.insert<std::string>("name", type_name);
+  p.insert<std::string>(input_name + "_source", "src");
+  p.insert<T>("K", kK);
+  p.insert<T>("G", kG);
+  g.material = type_name;
+  if (type_name == "StatelessLinearElastic")
+    g.ctx.create<nm::generated::StatelessLinearElastic<policy>>(p);
+  else if (type_name == "StatelessSaintVenant")
+    g.ctx.create<nm::generated::StatelessSaintVenant<policy>>(p);
+  else
+    g.ctx.create<nm::generated::StatelessNeoHooke<policy>>(p);
+  g.ctx.finalize();
+}
+
+TEST(NumSimStatelessEndToEnd, LinearElasticMatchesHandWrittenAndFiniteDifferences) {
+  graph gen, ref;
+  make_generated(gen, "strain", "StatelessLinearElastic");
+
+  ref.add_source("strain");
+  ref.material = "ref";
+  param_type p;
+  p.insert<std::string>("name", "ref");
+  p.insert<T>("K", kK);
+  p.insert<T>("G", kG);
+  p.insert<std::string>("strain_producer_name", "src");
+  ref.ctx.create<nm::linear_elasticity<policy>>(p);
+  ref.ctx.finalize();
+
+  const tensor2 eps = sample_strain();
+  gen.evaluate(eps);
+  ref.evaluate(eps);
+  EXPECT_LT(relative_error(gen.stress(), ref.stress()), 1e-10);
+  EXPECT_LT(relative_error(gen.tangent(), ref.tangent()), 1e-10);
+  EXPECT_LT(relative_error(gen.tangent(), symmetrized(numerical_tangent(gen, eps, 1e-6))), 1e-7);
+}
+
+TEST(NumSimStatelessEndToEnd, SaintVenantMatchesHandWrittenAndFiniteDifferences) {
+  graph gen, ref;
+  make_generated(gen, "deformation_gradient", "StatelessSaintVenant");
+
+  ref.add_source("deformation_gradient");
+  ref.material = "ref";
+  param_type p;
+  p.insert<std::string>("name", "ref");
+  p.insert<T>("K", kK);
+  p.insert<T>("G", kG);
+  p.insert<std::string>("deformation_gradient_source", "src");
+  ref.ctx.create<nm::saint_venant_kirchhoff<policy>>(p);
+  ref.ctx.finalize();
+
+  const tensor2 F = sample_deformation_gradient();
+  gen.evaluate(F);
+  ref.evaluate(F);
+  EXPECT_LT(relative_error(gen.stress(), ref.stress()), 1e-10);
+  EXPECT_LT(relative_error(gen.tangent(), ref.tangent()), 1e-10);
+  EXPECT_LT(relative_error(gen.tangent(), numerical_tangent(gen, F, 1e-6)), 1e-7);
+}
+
+TEST(NumSimStatelessEndToEnd, NeoHookeMatchesHandWrittenAndFiniteDifferences) {
+  graph gen, ref;
+  make_generated(gen, "deformation_gradient", "StatelessNeoHooke");
+
+  ref.add_source("deformation_gradient");
+  ref.material = "ref";
+  param_type p;
+  p.insert<std::string>("name", "kin");
+  p.insert<std::string>("deformation_gradient_source", "src");
+  ref.ctx.create<nm::deformation_gradient_kinematics<policy>>(p);
+  p.clear();
+  p.insert<std::string>("name", "ref");
+  p.insert<T>("K", kK);
+  p.insert<T>("G", kG);
+  p.insert<std::string>("deformation_gradient_source", "src");
+  p.insert<std::string>("kinematics_source", "kin");
+  ref.ctx.create<nm::neo_hooke<policy>>(p);
+  ref.ctx.finalize();
+
+  const tensor2 F = sample_deformation_gradient();
+  gen.evaluate(F);
+  ref.evaluate(F);
+  EXPECT_LT(relative_error(gen.stress(), ref.stress()), 1e-10);
+  EXPECT_LT(relative_error(gen.tangent(), ref.tangent()), 1e-10);
+  EXPECT_LT(relative_error(gen.tangent(), numerical_tangent(gen, F, 1e-6)), 1e-7);
+}
+
+} // namespace
