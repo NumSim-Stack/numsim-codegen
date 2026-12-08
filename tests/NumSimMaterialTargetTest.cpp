@@ -12,6 +12,8 @@
 #include <numsim_cas/scalar/scalar_operators.h>
 #include <numsim_cas/scalar/scalar_std.h>
 #include <numsim_cas/tensor/tensor_definitions.h>
+#include <numsim_cas/tensor/tensor_functions.h>
+#include <numsim_cas/tensor/tensor_operators.h>
 #include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
 #include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
 
@@ -789,6 +791,256 @@ TEST(NumSimMaterialTarget, RejectsScalarInputOnResidualMaterial) {
   m.add_scalar_residual_equation(z, z.current - c * trace(eps) - temp);
   m.add_output("stress", z.current * eps);
   EXPECT_NE(emit_throw_message(m).find("scalar input"), std::string::npos);
+}
+
+// ── Stateless materials (no state variable, no equation) ───────────────────
+
+// ψ = K/2 tr(ε)² + G dev(ε):dev(ε) → stress and tangent from one callback.
+auto build_stateless_elastic() -> ConstitutiveModel {
+  ConstitutiveModel m("StatelessElastic");
+  auto K = m.add_parameter("K", 10.0);
+  auto G = m.add_parameter("G", 4.0);
+  auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
+  auto const tr = trace(eps);
+  m.add_hyperelastic_potential("stress", 0.5 * K * tr * tr + G * dot(dev(eps)),
+                               eps, "tangent");
+  return m;
+}
+
+// Fourier law q = -k g: rank-1 input and output, so the conductivity is rank 2.
+auto build_stateless_fourier() -> ConstitutiveModel {
+  ConstitutiveModel m("StatelessFourier");
+  auto k = m.add_parameter("k", 2.5);
+  auto g = m.add_tensor_input("temperature_gradient", 3, 1);
+  m.add_output("heat_flux", -1.0 * k * g);
+  m.add_algorithmic_tangent("conductivity", "heat_flux", "temperature_gradient");
+  return m;
+}
+
+TEST(NumSimMaterialTarget, EmitsStatelessMaterial) {
+  auto const m = build_stateless_elastic();
+  auto const files = NumSimMaterialTarget{}.emit(m);
+  ASSERT_EQ(files.size(), 2u);
+  auto const h = header_of(files);
+  // One callback fills both outputs and reads the strain.
+  EXPECT_NE(h.find("add_callback(&StatelessElastic::compute,\n"
+                   "                       m_out_stress,\n"
+                   "                       m_out_tangent)\n"
+                   "        .reads(m_strain);"),
+            std::string::npos)
+      << h;
+  EXPECT_NE(h.find("\"tangent\""), std::string::npos) << h;
+  EXPECT_NE(h.find("add_output<tmech::tensor<value_type, 3, 4>>"),
+            std::string::npos)
+      << h;
+  EXPECT_NE(h.find("insert<std::string>(\"strain_source\")"),
+            std::string::npos)
+      << h;
+  // No integrator, no solver.
+  EXPECT_EQ(h.find("integrator_source"), std::string::npos) << h;
+  EXPECT_EQ(h.find("solver_source"), std::string::npos) << h;
+  EXPECT_EQ(h.find("\"rate\""), std::string::npos) << h;
+  EXPECT_NE(h.find("insert<value_type>(\"K\")"), std::string::npos) << h;
+}
+
+TEST(NumSimMaterialTarget, StatelessConfigHasNoSolverMaterial) {
+  auto const files = NumSimMaterialTarget{}.emit(build_stateless_elastic());
+  std::string json;
+  for (auto const &f : files)
+    if (f.kind == EmittedFile::Kind::Other) json = f.contents;
+  EXPECT_NE(json.find("\"type\": \"StatelessElastic\""), std::string::npos)
+      << json;
+  EXPECT_NE(json.find("\"strain_source\": \"strain_producer\""),
+            std::string::npos)
+      << json;
+  EXPECT_NE(json.find("\"K\": 10"), std::string::npos) << json;
+  EXPECT_EQ(json.find("integrator"), std::string::npos) << json;
+  EXPECT_EQ(json.find("solver"), std::string::npos) << json;
+}
+
+TEST(NumSimMaterialTarget, CanEmitAcceptsStatelessMaterial) {
+  EXPECT_TRUE(NumSimMaterialTarget{}
+                  .can_emit(build_stateless_elastic())
+                  .has_value());
+}
+
+// A stress without a tangent is not a complete elastic material for the
+// numsim-materials graph; the rejection also names the rate contract.
+TEST(NumSimMaterialTarget, RejectsStatelessWithoutTangent) {
+  ConstitutiveModel m("NoTangent");
+  auto mu = m.add_parameter("mu", 0.5);
+  auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
+  m.add_output("stress", 2 * mu * eps, roles::Stress);
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("consistent tangent"), std::string::npos) << msg;
+  EXPECT_NE(msg.find("exactly one scalar state variable"), std::string::npos)
+      << msg;
+}
+
+// Only stress-role outputs need a tangent; the rule is per output, not per
+// recipe.
+TEST(NumSimMaterialTarget, RejectsSecondStressWithoutTangent) {
+  ConstitutiveModel m("TwoStress");
+  auto mu = m.add_parameter("mu", 0.5);
+  auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
+  m.add_output("stress", 2 * mu * eps, roles::Stress);
+  m.add_algorithmic_tangent("tangent", "stress", "strain");
+  m.add_output("stress_b", mu * eps, roles::Stress);
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("stress output 'stress_b' has no consistent tangent"),
+            std::string::npos)
+      << msg;
+  auto const verdict = NumSimMaterialTarget{}.can_emit(m);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_EQ(verdict.error(), msg);
+}
+
+TEST(NumSimMaterialTarget, AcceptsNonStressOutputWithoutTangent) {
+  auto m = build_stateless_fourier();
+  auto g = m.tensor_symbol_map().front().second;
+  m.add_output("flux_copy", 2.0 * g);
+  EXPECT_TRUE(NumSimMaterialTarget{}.can_emit(m).has_value());
+  auto const h = header_of(NumSimMaterialTarget{}.emit(m));
+  EXPECT_NE(h.find("m_out_flux_copy"), std::string::npos) << h;
+}
+
+// Two inputs of different dimension: a tangent across them cannot compile.
+auto add_mixed_dim_tangents(ConstitutiveModel &m) {
+  auto mu = m.add_parameter("mu", 0.5);
+  auto e = m.add_tensor_input("e", 3, 2, roles::Strain);
+  m.add_tensor_input("e2", 2, 2, roles::Strain);
+  m.add_output("stress", mu * e, roles::Stress);
+  m.add_algorithmic_tangent("C", "stress", "e");
+  m.add_algorithmic_tangent("C2", "stress", "e2");
+}
+
+void expect_dimension_rejection(ConstitutiveModel const &m) {
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("consistent tangent 'C2': output 'stress' (dim 3) and "
+                     "input 'e2' (dim 2) have different tensor dimensions"),
+            std::string::npos)
+      << msg;
+  auto const verdict = NumSimMaterialTarget{}.can_emit(m);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_EQ(verdict.error(), msg);
+}
+
+TEST(NumSimMaterialTarget, RejectsStatelessTangentDimensionMismatch) {
+  ConstitutiveModel m("MixedDim");
+  add_mixed_dim_tangents(m);
+  expect_dimension_rejection(m);
+}
+
+TEST(NumSimMaterialTarget, RejectsRateTangentDimensionMismatch) {
+  ConstitutiveModel m("MixedDimRate");
+  auto K = m.add_parameter("K", -1.0);
+  auto alpha =
+      m.add_scalar_state_variable("alpha", make_expression<scalar_constant>(0.0));
+  m.add_scalar_evolution_equation(alpha, K * alpha.current);
+  add_mixed_dim_tangents(m);
+  expect_dimension_rejection(m);
+}
+
+TEST(NumSimMaterialTarget, RejectsStatelessStatefulOutputRole) {
+  ConstitutiveModel m("StatefulOut");
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_output("h_new", eps, roles::History);
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("stateful role 'history' on output 'h_new'"),
+            std::string::npos)
+      << msg;
+  auto const verdict = NumSimMaterialTarget{}.can_emit(m);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_EQ(verdict.error(), msg);
+}
+
+TEST(NumSimMaterialTarget, RejectsStatelessStatefulInputRole) {
+  auto m = build_stateless_elastic();
+  m.add_tensor_input("h", 3, 2, roles::History);
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("stateful role 'history' on input 'h'"),
+            std::string::npos)
+      << msg;
+}
+
+// The tensor kind is judged before the missing tangent, so the first message
+// is the final one.
+TEST(NumSimMaterialTarget, ScalarStressOutputIsReportedAsNotATensor) {
+  ConstitutiveModel m("ScalarStress");
+  auto c = m.add_parameter("c", 1.0);
+  m.add_output("stress", c + c, roles::Stress);
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("'stress' is not a tensor"), std::string::npos) << msg;
+}
+
+TEST(NumSimMaterialTarget, RejectsStatelessScalarOutput) {
+  auto m = build_stateless_elastic();
+  auto c = m.add_parameter("c", 1.0);
+  m.add_output("twice", c + c);
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("'twice' is not a tensor"), std::string::npos) << msg;
+}
+
+TEST(NumSimMaterialTarget, RejectsStatelessScalarInput) {
+  auto m = build_stateless_elastic();
+  m.add_scalar_input("temperature");
+  EXPECT_NE(emit_throw_message(m).find("scalar input"), std::string::npos);
+}
+
+TEST(NumSimMaterialTarget, RejectsStatelessMemberCollision) {
+  ConstitutiveModel m("Collide");
+  auto mu = m.add_parameter("strain_source", 0.5);
+  auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
+  m.add_hyperelastic_potential("stress", mu * dot(eps), eps, "tangent");
+  EXPECT_NE(emit_throw_message(m).find("would be duplicated"),
+            std::string::npos);
+}
+
+TEST(NumSimMaterialTarget, StatelessTangentRankFollowsOperands) {
+  auto const h =
+      header_of(NumSimMaterialTarget{}.emit(build_stateless_fourier()));
+  EXPECT_NE(h.find("tmech::tensor<value_type, 3, 2>& m_out_conductivity;"),
+            std::string::npos)
+      << h;
+  EXPECT_NE(h.find("tmech::tensor<value_type, 3, 1>& m_out_heat_flux;"),
+            std::string::npos)
+      << h;
+  EXPECT_EQ(h.find("tmech::tensor<value_type, 3, 4>"), std::string::npos) << h;
+}
+
+TEST(NumSimMaterialTarget, RateTangentRankFollowsOperands) {
+  ConstitutiveModel m("RateFourier");
+  auto K = m.add_parameter("K", -1.0);
+  auto alpha =
+      m.add_scalar_state_variable("alpha", make_expression<scalar_constant>(0.0));
+  m.add_scalar_evolution_equation(alpha, K * alpha.current);
+  auto g = m.add_tensor_input("temperature_gradient", 3, 1);
+  m.add_output("heat_flux", -1.0 * K * g);
+  m.add_algorithmic_tangent("conductivity", "heat_flux", "temperature_gradient");
+  auto const h = header_of(NumSimMaterialTarget{}.emit(m));
+  EXPECT_NE(h.find("tmech::tensor<value_type, 3, 2>& m_out_conductivity;"),
+            std::string::npos)
+      << h;
+  EXPECT_EQ(h.find("tmech::tensor<value_type, 3, 4>"), std::string::npos) << h;
+}
+
+// can_emit and emit agree on the stateless route: an accepted recipe emits, and
+// a rejected one carries emit()'s message (also for emit-time rejections that
+// follow a passing scope check).
+TEST(NumSimMaterialTarget, StatelessCanEmitAgreesWithEmit) {
+  NumSimMaterialTarget const t;
+  auto const ok = build_stateless_elastic();
+  EXPECT_TRUE(t.can_emit(ok).has_value());
+  EXPECT_NO_THROW([[maybe_unused]] auto const files = t.emit(ok));
+
+  ConstitutiveModel collide("Collide");
+  auto mu = collide.add_parameter("strain_source", 0.5);
+  auto eps = collide.add_tensor_input("strain", 3, 2, roles::Strain);
+  collide.add_hyperelastic_potential("stress", mu * dot(eps), eps, "tangent");
+  auto const verdict = t.can_emit(collide);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_NE(verdict.error().find("would be duplicated"), std::string::npos);
+  EXPECT_EQ(verdict.error(), emit_throw_message(collide));
 }
 
 } // namespace

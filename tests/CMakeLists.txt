@@ -445,6 +445,55 @@ if(_ncg_materials_inc AND _ncg_core_inc)
     target_link_libraries(numsim_material_check_driver
         PRIVATE numsim_codegen_warnings_light GTest::gtest GTest::gtest_main)
     gtest_discover_tests(numsim_material_check_driver)
+
+    # Stateless (elastic / hyperelastic) materials: no integrator or solver; the
+    # driver compares them with numsim-materials' hand-written equivalents.
+    add_executable(generate_numsim_stateless_check
+        generated/generate_numsim_stateless_check.cpp)
+    target_link_libraries(generate_numsim_stateless_check
+        PRIVATE numsim::codegen numsim_codegen_warnings)
+    set(GENERATED_STATELESS_LINEAR_HEADER
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/StatelessLinearElastic.h)
+    set(GENERATED_STATELESS_SVK_HEADER
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/StatelessSaintVenant.h)
+    set(GENERATED_STATELESS_NEOHOOKE_HEADER
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/StatelessNeoHooke.h)
+    set(GENERATED_STATELESS_FOURIER_HEADER
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/StatelessFourier.h)
+    set(GENERATED_STATELESS_MIXED_HEADER
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/StatelessMixedRank.h)
+    add_custom_command(
+        OUTPUT ${GENERATED_STATELESS_LINEAR_HEADER}
+               ${GENERATED_STATELESS_SVK_HEADER}
+               ${GENERATED_STATELESS_NEOHOOKE_HEADER}
+               ${GENERATED_STATELESS_FOURIER_HEADER}
+               ${GENERATED_STATELESS_MIXED_HEADER}
+        COMMAND ${CMAKE_COMMAND} -E make_directory
+                ${CMAKE_CURRENT_BINARY_DIR}/generated
+        COMMAND $<TARGET_FILE:generate_numsim_stateless_check>
+                ${GENERATED_STATELESS_LINEAR_HEADER}
+                ${GENERATED_STATELESS_SVK_HEADER}
+                ${GENERATED_STATELESS_NEOHOOKE_HEADER}
+                ${GENERATED_STATELESS_FOURIER_HEADER}
+                ${GENERATED_STATELESS_MIXED_HEADER}
+        DEPENDS generate_numsim_stateless_check
+        COMMENT "Generating stateless numsim-materials materials via NumSimMaterialTarget"
+        VERBATIM)
+    add_executable(numsim_stateless_check_driver
+        generated/numsim_stateless_check_driver.cpp
+        ${GENERATED_STATELESS_LINEAR_HEADER} ${GENERATED_STATELESS_SVK_HEADER}
+        ${GENERATED_STATELESS_NEOHOOKE_HEADER} ${GENERATED_STATELESS_FOURIER_HEADER}
+        ${GENERATED_STATELESS_MIXED_HEADER})
+    target_include_directories(numsim_stateless_check_driver SYSTEM PRIVATE
+        ${_ncg_materials_inc}
+        ${_ncg_core_inc}
+        ${eigen3_SOURCE_DIR}
+        ${tmech_SOURCE_DIR}/include)
+    target_include_directories(numsim_stateless_check_driver PRIVATE
+        ${CMAKE_CURRENT_BINARY_DIR}/generated)
+    target_link_libraries(numsim_stateless_check_driver
+        PRIVATE numsim_codegen_warnings_light GTest::gtest GTest::gtest_main)
+    gtest_discover_tests(numsim_stateless_check_driver)
     message(STATUS "Phase B e2e gate ENABLED")
 else()
     message(STATUS "Phase B e2e gate SKIPPED: no local checkout at "
