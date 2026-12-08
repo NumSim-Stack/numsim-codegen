@@ -28,7 +28,7 @@ namespace {
 using namespace numsim::cas;
 
 // σ = 2μ ε — in scope for StandaloneCxx and MOOSE; out of scope for
-// NumSimMaterial's rate contract (no state variable / evolution equation).
+// NumSimMaterial, whose stateless scope needs a tangent for every stress.
 auto build_elastic_shear() -> ConstitutiveModel {
   ConstitutiveModel m("ElasticShear");
   auto mu = m.add_parameter("mu", 0.5);
@@ -187,7 +187,7 @@ TEST(CanEmit, NumSimAcceptsRateRecipe) {
 
 TEST(CanEmit, NumSimRejectsStatelessRecipeWithEmitMessage) {
   NumSimMaterialTarget const t;
-  auto const m = build_elastic_shear(); // no state variable → rate scope fails
+  auto const m = build_elastic_shear(); // stress without a tangent
   auto const verdict = t.can_emit(m);
   ASSERT_FALSE(verdict.has_value());
   EXPECT_NE(verdict.error().find("exactly one scalar state variable"),
