@@ -199,11 +199,19 @@ TEST(NegativePath, EmitRejectsRank4Inverse) {
 }
 
 TEST(NegativePath, EmitRejectsRank4Power) {
-  ConstitutiveModel m("PowRank4");
-  auto c = m.add_tensor_input("C", 3, 4, roles::Other);
-  m.add_output("y", pow(c, cas::make_expression<cas::scalar_constant>(2.0)),
-               roles::Other);
-  expect_emit_error(m, "tensor_pow of rank 4");
+  // numsim-cas may refuse the power at construction; the emitter guard is the
+  // second line. Either way no code is generated.
+  try {
+    ConstitutiveModel m("PowRank4");
+    auto c = m.add_tensor_input("C", 3, 4, roles::Other);
+    m.add_output("y", pow(c, cas::make_expression<cas::scalar_constant>(2.0)),
+                 roles::Other);
+    [[maybe_unused]] auto const discarded = m.emit_compute_function();
+    ADD_FAILURE() << "expected a rank-4 power to be rejected";
+  } catch (std::exception const &e) {
+    EXPECT_NE(std::string_view{e.what()}.find("rank 4"), std::string_view::npos)
+        << e.what();
+  }
 }
 
 TEST(NegativePath, EmitRejectsRank3Identity) {
