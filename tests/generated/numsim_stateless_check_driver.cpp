@@ -1,7 +1,7 @@
 // End-to-end gate for stateless NumSimMaterialTarget materials — driver half.
 //
 // Compiles the generated StatelessLinearElastic / StatelessSaintVenant /
-// StatelessNeoHooke / StatelessFourier against the real numsim-materials headers, drives them
+// StatelessNeoHooke / StatelessFourier / StatelessMixedRank against the real numsim-materials headers, drives them
 // through a property graph and checks
 //   * stress and tangent against the hand-written numsim-materials material of
 //     the same law (relative 1e-10), and
@@ -23,6 +23,7 @@
 
 #include "StatelessFourier.h"
 #include "StatelessLinearElastic.h"
+#include "StatelessMixedRank.h"
 #include "StatelessNeoHooke.h"
 #include "StatelessSaintVenant.h"
 
@@ -70,6 +71,7 @@ private:
 using source = tensor_source<policy>;
 using source1 = tensor_source<policy, 1>;
 using tensor1 = tmech::tensor<T, 3, 1>;
+using tensor3 = tmech::tensor<T, 3, 3>;
 
 // A graph holding the input producer "src" (publishing `property`) and one
 // material evaluated through "stress" / "tangent".
@@ -305,6 +307,86 @@ TEST(NumSimStatelessEndToEnd, FourierMatchesClosedFormAndFiniteDifferences) {
     const tensor1 qm = ctx.get<tensor1>("fourier", "heat_flux");
     for (std::size_t i = 0; i < 3; ++i)
       EXPECT_NEAR(conductivity(i, j), (qp(i) - qm(i)) / (2 * h), 1e-8);
+  }
+}
+
+// v = a F g with a non-symmetric F: dv/dg = a F (rank 2) and dv_i/dF_jk =
+// a delta_ij g_k (rank 3) are not invariant under swapping their indices.
+TEST(NumSimStatelessEndToEnd, MixedRankTangentsKeepTheirIndexOrder) {
+  constexpr T a = 1.7;
+  ctx_type ctx;
+  param_type sf;
+  sf.insert<std::string>("name", "srcF");
+  sf.insert<std::string>("property", "F");
+  ctx.create<source>(sf);
+  param_type sg;
+  sg.insert<std::string>("name", "srcg");
+  sg.insert<std::string>("property", "g");
+  ctx.create<source1>(sg);
+  param_type p;
+  p.insert<std::string>("name", "mixed");
+  p.insert<std::string>("F_source", "srcF");
+  p.insert<std::string>("g_source", "srcg");
+  p.insert<T>("a", a);
+  ctx.create<nm::generated::StatelessMixedRank<policy>>(p);
+  ctx.finalize();
+
+  auto evaluate = [&](const tensor2 &F, const tensor1 &g) {
+    ctx.get_mutable<tensor2>("srcF", "F") = F;
+    ctx.get_mutable<tensor1>("srcg", "g") = g;
+    ctx.revert();
+    const std::unordered_set<const nm::property_base *> exclude{
+        ctx.find_property("srcF", "F"), ctx.find_property("srcg", "g")};
+    for (const char *out : {"v", "dv_dg", "dv_dF"})
+      ctx.update_property("mixed", out, exclude);
+  };
+  auto value = [&] { return ctx.get<tensor1>("mixed", "v"); };
+
+  const tensor2 F = sample_deformation_gradient();
+  tensor1 g;
+  g(0) = 0.3;
+  g(1) = -1.2;
+  g(2) = 0.7;
+  evaluate(F, g);
+  const tensor1 v = value();
+  const tensor2 dv_dg = ctx.get<tensor2>("mixed", "dv_dg");
+  const tensor3 dv_dF = ctx.get<tensor3>("mixed", "dv_dF");
+
+  for (std::size_t i = 0; i < 3; ++i) {
+    T expected = 0;
+    for (std::size_t j = 0; j < 3; ++j) {
+      expected += a * F(i, j) * g(j);
+      EXPECT_NEAR(dv_dg(i, j), a * F(i, j), 1e-13);
+      for (std::size_t k = 0; k < 3; ++k)
+        EXPECT_NEAR(dv_dF(i, j, k), i == j ? a * g(k) : T{0}, 1e-13);
+    }
+    EXPECT_NEAR(v(i), expected, 1e-13);
+  }
+
+  constexpr T h = 1e-6;
+  for (std::size_t j = 0; j < 3; ++j) {
+    tensor1 gp = g, gm = g;
+    gp(j) += h;
+    gm(j) -= h;
+    evaluate(F, gp);
+    const tensor1 vp = value();
+    evaluate(F, gm);
+    const tensor1 vm = value();
+    for (std::size_t i = 0; i < 3; ++i)
+      EXPECT_NEAR(dv_dg(i, j), (vp(i) - vm(i)) / (2 * h), 1e-8);
+  }
+  for (std::size_t j = 0; j < 3; ++j) {
+    for (std::size_t k = 0; k < 3; ++k) {
+      tensor2 Fp = F, Fm = F;
+      Fp(j, k) += h;
+      Fm(j, k) -= h;
+      evaluate(Fp, g);
+      const tensor1 vp = value();
+      evaluate(Fm, g);
+      const tensor1 vm = value();
+      for (std::size_t i = 0; i < 3; ++i)
+        EXPECT_NEAR(dv_dF(i, j, k), (vp(i) - vm(i)) / (2 * h), 1e-8);
+    }
   }
 }
 

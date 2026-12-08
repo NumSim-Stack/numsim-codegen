@@ -1,7 +1,7 @@
 // End-to-end gate for stateless NumSimMaterialTarget materials — generator half.
 //
-// Emits three energy-derived materials and a Fourier law (no state variable, no
-// equation) and writes their headers to argv[1..4]. The companion driver
+// Emits three energy-derived materials, a Fourier law and a mixed-rank map (no state variable, no
+// equation) and writes their headers to argv[1..5]. The companion driver
 // compiles them against the real numsim-materials headers and compares the
 // energy-derived ones with the hand-written materials of the same name.
 //
@@ -9,6 +9,8 @@
 //   StatelessSaintVenant     psi(F) = K/2 tr(E)^2 + G dev(E):dev(E), E = (F^T F - I)/2
 //   StatelessNeoHooke        psi(F) = G/2 (tr(F^T F) - 3) - G ln J + lambda/2 (ln J)^2
 //   StatelessFourier         q = -k g, rank-1 input and output, rank-2 tangent
+//   StatelessMixedRank       v = a F g, tangents w.r.t. g (rank 2, non-symmetric)
+//                            and F (rank 3): the index order is observable
 #include <numsim_codegen/numsim_codegen.h>
 
 #include <numsim_cas/scalar/scalar_operators.h>
@@ -49,9 +51,9 @@ bool write_header(ConstitutiveModel const &model, char const *path) {
 } // namespace
 
 int main(int argc, char **argv) {
-  if (argc < 5) {
+  if (argc < 6) {
     std::cerr << "usage: generate_numsim_stateless_check <linear.h> "
-                 "<svk.h> <neohooke.h> <fourier.h>\n";
+                 "<svk.h> <neohooke.h> <fourier.h> <mixed.h>\n";
     return 2;
   }
 
@@ -99,9 +101,20 @@ int main(int argc, char **argv) {
                                     "temperature_gradient");
   }
 
+  ConstitutiveModel mixed("StatelessMixedRank");
+  {
+    auto a = mixed.add_parameter("a", 1.7);
+    auto F = mixed.add_tensor_input("F", 3, 2);
+    auto g = mixed.add_tensor_input("g", 3, 1);
+    mixed.add_output("v", a * inner_product(F, sequence{2}, g, sequence{1}));
+    mixed.add_algorithmic_tangent("dv_dg", "v", "g");
+    mixed.add_algorithmic_tangent("dv_dF", "v", "F");
+  }
+
   if (!write_header(linear, argv[1])) return 1;
   if (!write_header(svk, argv[2])) return 1;
   if (!write_header(nh, argv[3])) return 1;
   if (!write_header(fourier, argv[4])) return 1;
+  if (!write_header(mixed, argv[5])) return 1;
   return 0;
 }
