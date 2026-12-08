@@ -25,6 +25,11 @@ namespace numsim::codegen {
 // #11/#12), declared outputs/tangents/inputs, and a rate depending on dt or the
 // old-state — is REJECTED at emit time with a clear message, never silently
 // dropped.
+//
+// A recipe with no state variable and no equation (elastic, or hyperelastic via
+// add_hyperelastic_potential) takes a third, stateless path: tensor outputs
+// (stress) and their consistent tangents, filled by one callback from the tensor
+// inputs, with no integrator or solver. A tangent is required.
 class NumSimMaterialTarget : public Target {
 public:
   [[nodiscard]] auto emit(ConstitutiveModel const &model) const
