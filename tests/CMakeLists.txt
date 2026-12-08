@@ -661,3 +661,12 @@ add_test(
         "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
         -P ${CMAKE_SOURCE_DIR}/cmake/check_pin_drift.cmake
 )
+
+# ─── numsim-cas parser linkage ───────────────────────────────────────────────
+if(NUMSIM_CODEGEN_BUILD_CAS_PARSER)
+    add_executable(numsim_cas_parser_test CasParserTest.cpp main.cpp)
+    target_link_libraries(numsim_cas_parser_test
+        PRIVATE numsim::codegen NumSim_CAS::Parser
+                numsim_codegen_warnings GTest::gtest)
+    gtest_discover_tests(numsim_cas_parser_test)
+endif()

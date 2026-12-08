@@ -24,6 +24,7 @@ include(NumSimWarnings)
 option(NUMSIM_CODEGEN_BUILD_TESTS "Build numsim-codegen tests" ON)
 option(NUMSIM_CODEGEN_BUILD_EXAMPLES "Build numsim-codegen examples" ON)
 option(NUMSIM_CODEGEN_USE_LOCAL_CAS "Use a local numsim-cas checkout (set NUMSIM_CAS_SOURCE_DIR)" OFF)
+option(NUMSIM_CODEGEN_BUILD_CAS_PARSER "Build numsim-cas with its string parser and the parser test" OFF)
 option(NUMSIM_CODEGEN_WERROR "Treat first-party warnings as errors (forced on in Debug)" OFF)
 
 # First-party warning set (numsim_codegen_warnings INTERFACE target). Defined
@@ -112,13 +113,15 @@ if(NUMSIM_CODEGEN_USE_LOCAL_CAS)
     message(STATUS "Using local numsim-cas at ${NUMSIM_CAS_SOURCE_DIR}")
     set(FETCHCONTENT_SOURCE_DIR_NUMSIM_CAS "${NUMSIM_CAS_SOURCE_DIR}")
 endif()
+include(cmake/numsim_cas_pin.cmake)
 numsim_dependency(numsim_cas
     TARGET NumSim_CAS
     GIT_REPOSITORY https://github.com/NumSim-Stack/numsim-cas.git
-    GIT_TAG 56da0907b1021edcd80ac5dfde6771665222c112
+    GIT_TAG ${NUMSIM_CODEGEN_CAS_PIN}
     NO_FIND_PACKAGE
     OPTIONS NUMSIM_CAS_BUILD_TESTS=OFF NUMSIM_CAS_BUILD_EXAMPLES=OFF
-            NUMSIM_CAS_BUILD_BENCHMARK=OFF NUMSIM_CAS_INSTALL_LIBRARY=OFF)
+            NUMSIM_CAS_BUILD_BENCHMARK=OFF NUMSIM_CAS_INSTALL_LIBRARY=OFF
+            NUMSIM_CAS_BUILD_PARSER=${NUMSIM_CODEGEN_BUILD_CAS_PARSER})
 
 # ─── Library ────────────────────────────────────────────────────────────────
 #
