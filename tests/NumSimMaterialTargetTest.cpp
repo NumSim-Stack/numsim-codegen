@@ -904,6 +904,75 @@ TEST(NumSimMaterialTarget, AcceptsNonStressOutputWithoutTangent) {
   EXPECT_NE(h.find("m_out_flux_copy"), std::string::npos) << h;
 }
 
+// Two inputs of different dimension: a tangent across them cannot compile.
+auto add_mixed_dim_tangents(ConstitutiveModel &m) {
+  auto mu = m.add_parameter("mu", 0.5);
+  auto e = m.add_tensor_input("e", 3, 2, roles::Strain);
+  m.add_tensor_input("e2", 2, 2, roles::Strain);
+  m.add_output("stress", mu * e, roles::Stress);
+  m.add_algorithmic_tangent("C", "stress", "e");
+  m.add_algorithmic_tangent("C2", "stress", "e2");
+}
+
+void expect_dimension_rejection(ConstitutiveModel const &m) {
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("consistent tangent 'C2': output 'stress' (dim 3) and "
+                     "input 'e2' (dim 2) have different tensor dimensions"),
+            std::string::npos)
+      << msg;
+  auto const verdict = NumSimMaterialTarget{}.can_emit(m);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_EQ(verdict.error(), msg);
+}
+
+TEST(NumSimMaterialTarget, RejectsStatelessTangentDimensionMismatch) {
+  ConstitutiveModel m("MixedDim");
+  add_mixed_dim_tangents(m);
+  expect_dimension_rejection(m);
+}
+
+TEST(NumSimMaterialTarget, RejectsRateTangentDimensionMismatch) {
+  ConstitutiveModel m("MixedDimRate");
+  auto K = m.add_parameter("K", -1.0);
+  auto alpha =
+      m.add_scalar_state_variable("alpha", make_expression<scalar_constant>(0.0));
+  m.add_scalar_evolution_equation(alpha, K * alpha.current);
+  add_mixed_dim_tangents(m);
+  expect_dimension_rejection(m);
+}
+
+TEST(NumSimMaterialTarget, RejectsStatelessStatefulOutputRole) {
+  ConstitutiveModel m("StatefulOut");
+  auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
+  m.add_output("h_new", eps, roles::History);
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("stateful role 'history' on output 'h_new'"),
+            std::string::npos)
+      << msg;
+  auto const verdict = NumSimMaterialTarget{}.can_emit(m);
+  ASSERT_FALSE(verdict.has_value());
+  EXPECT_EQ(verdict.error(), msg);
+}
+
+TEST(NumSimMaterialTarget, RejectsStatelessStatefulInputRole) {
+  auto m = build_stateless_elastic();
+  m.add_tensor_input("h", 3, 2, roles::History);
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("stateful role 'history' on input 'h'"),
+            std::string::npos)
+      << msg;
+}
+
+// The tensor kind is judged before the missing tangent, so the first message
+// is the final one.
+TEST(NumSimMaterialTarget, ScalarStressOutputIsReportedAsNotATensor) {
+  ConstitutiveModel m("ScalarStress");
+  auto c = m.add_parameter("c", 1.0);
+  m.add_output("stress", c + c, roles::Stress);
+  auto const msg = emit_throw_message(m);
+  EXPECT_NE(msg.find("'stress' is not a tensor"), std::string::npos) << msg;
+}
+
 TEST(NumSimMaterialTarget, RejectsStatelessScalarOutput) {
   auto m = build_stateless_elastic();
   auto c = m.add_parameter("c", 1.0);

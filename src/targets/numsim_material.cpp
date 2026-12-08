@@ -85,12 +85,12 @@ std::string tensor_cxx_type(std::size_t dim, std::size_t rank) {
          std::to_string(rank) + ">";
 }
 
-// ── Helpers shared by the rate and residual emission paths (#139) ──────────
-// Both paths consume the same collected shapes and emit the same boilerplate;
+// ── Helpers shared by the rate, residual and stateless emission paths ──────
+// The paths consume the same collected shapes and emit the same boilerplate;
 // keeping them in ONE place means a hardening fix cannot land in one path and
-// silently miss the sibling.
+// silently miss a sibling.
 
-// Declared symbols split into (decls, name-set) — the shape both paths bind.
+// Declared symbols split into (decls, name-set) — the shape every path binds.
 struct CollectedSymbols {
   std::vector<SymbolDecl> decls;
   std::set<std::string> names;
@@ -113,7 +113,7 @@ CollectedSymbols collect_scalar_params(ConstitutiveModel const &model) {
 // Global-edge input_property, read by the property name `<input-name>` (the
 // producer must publish a property of that name), with a `<name>_source`
 // string parameter naming the producer. The scope guards already rejected
-// scalar inputs on both paths.
+// scalar inputs on every path.
 CollectedSymbols collect_tensor_inputs(ConstitutiveModel const &model) {
   CollectedSymbols out;
   for (auto const &in : model.inputs()) {
@@ -328,7 +328,7 @@ void emit_callback_binding(std::ostream &h, std::string const &cls,
 // must be distinct, else the class gets duplicate members / initializers
 // (uncompilable). The recipe enforces symbol-name uniqueness, but the emitter
 // SYNTHESIZES extra names (fixed members, `out_<output>`, `<input>_source`)
-// that a recipe symbol can still collide with. Both paths claim their names
+// that a recipe symbol can still collide with. Every path claims its names
 // through this one guard so the hazard's message cannot drift.
 class MemberUniquenessGuard {
 public:
@@ -378,26 +378,38 @@ TangentOperands resolve_tangent_operands(ConstitutiveModel const &model,
   return r;
 }
 
+// A tangent's output and input must share the tensor dimension; shared by every
+// path so the wording cannot drift.
+std::string tangent_dimension_mismatch(TangentSpec const &t,
+                                       OutputDecl const &output,
+                                       SymbolDecl const &input) {
+  return "NumSimMaterialTarget: consistent tangent '" + t.name + "': output '" +
+         t.of_output + "' (dim " + std::to_string(output.dim) + ") and input '" +
+         t.wrt_input + "' (dim " + std::to_string(input.dim) +
+         ") have different tensor dimensions.";
+}
+
 // Every tangent must differentiate a declared tensor output w.r.t. a declared
-// tensor input. Shared by the rate and stateless scopes.
+// tensor input of the same dimension. Shared by the rate and stateless scopes.
 std::optional<std::string>
 tangent_scope_rejection(ConstitutiveModel const &model) {
   for (auto const &t : model.tangents()) {
-    bool of_ok = false;
+    OutputDecl const *of = nullptr;
     for (auto const &o : model.outputs())
-      if (o.name == t.of_output && o.kind == OutputDecl::Kind::Tensor) of_ok = true;
-    if (!of_ok) {
+      if (o.name == t.of_output && o.kind == OutputDecl::Kind::Tensor) of = &o;
+    if (of == nullptr) {
       return "NumSimMaterialTarget: tangent '" + t.name + "' differentiates '" +
              t.of_output + "', which is not a declared tensor output (stress).";
     }
-    bool wrt_ok = false;
+    SymbolDecl const *wrt = nullptr;
     for (auto const &in : model.inputs())
-      if (in.name == t.wrt_input && in.kind == SymbolDecl::Kind::Tensor) wrt_ok = true;
-    if (!wrt_ok) {
+      if (in.name == t.wrt_input && in.kind == SymbolDecl::Kind::Tensor) wrt = &in;
+    if (wrt == nullptr) {
       return "NumSimMaterialTarget: tangent '" + t.name +
              "' differentiates w.r.t. '" + t.wrt_input +
              "', which is not a declared tensor input (strain).";
     }
+    if (wrt->dim != of->dim) return tangent_dimension_mismatch(t, *of, *wrt);
   }
   return std::nullopt;
 }
@@ -445,8 +457,8 @@ rate_scope_rejection(ConstitutiveModel const &model) {
   // properties with their own update callbacks. Only tensor INTERNAL STATE is
   // still blocked (Mandel + vector solver) — a tensor stress from a scalar state
   // needs neither, so it is supported here.
-  // Algorithmic/consistent tangents dσ/dε ARE emitted (Phase D) as rank-4 tensor
-  // properties via cas::diff. In THIS target's scope the rate cannot depend on
+  // Algorithmic/consistent tangents dσ/dε ARE emitted (Phase D) as tensor
+  // properties (rank σ + ε, rank 4 for a rank-2 pair) via cas::diff. In THIS target's scope the rate cannot depend on
   // strain (rate-leaf guard), so the integrated state is independent of the
   // current strain (dx/dε ≡ 0) and dσ/dε = ∂σ/∂ε exactly — no J⁻¹ solve / no
   // rank-4 inverse, just diff(stress, strain). Validate each spec resolves.
@@ -873,11 +885,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
           "', which is not a declared tensor input.");
     }
     if (arg->dim != src->dim) {
-      throw std::runtime_error(
-          "NumSimMaterialTarget: consistent tangent '" + t.name + "': output '" +
-          t.of_output + "' (dim " + std::to_string(src->dim) + ") and input '" +
-          t.wrt_input + "' (dim " + std::to_string(arg->dim) +
-          ") have different tensor dimensions.");
+      throw std::runtime_error(tangent_dimension_mismatch(t, *src, *arg));
     }
     // The tangent output name shares the same collision surface as any output.
     if (is_reserved_residual(t.name) || t.name == cur_name ||
@@ -1197,6 +1205,30 @@ stateless_scope_rejection(ConstitutiveModel const &model) {
                        "tensor output; ") +
            ways_out;
   }
+  for (auto const &o : model.outputs()) {
+    if (o.kind != OutputDecl::Kind::Tensor) {
+      return "NumSimMaterialTarget: output '" + o.name +
+             "' is not a tensor; a recipe without state emits tensor outputs "
+             "(stress) and their tangents only.";
+    }
+  }
+  // Old/new state belongs to the state-variable API, not to a role.
+  for (auto const &in : model.inputs()) {
+    if (in.role.is_stateful) {
+      return "NumSimMaterialTarget: stateful role '" + in.role.name +
+             "' on input '" + in.name +
+             "' needs a state variable (old/new pair); a recipe without state "
+             "cannot carry one.";
+    }
+  }
+  for (auto const &o : model.outputs()) {
+    if (o.role.is_stateful) {
+      return "NumSimMaterialTarget: stateful role '" + o.role.name +
+             "' on output '" + o.name +
+             "' needs a state variable (old/new pair); a recipe without state "
+             "cannot carry one.";
+    }
+  }
   // A stress without a tangent is not a complete material for the graph.
   for (auto const &o : model.outputs()) {
     if (!(o.role == roles::Stress)) continue;
@@ -1207,13 +1239,6 @@ stateless_scope_rejection(ConstitutiveModel const &model) {
       return "NumSimMaterialTarget: stress output '" + o.name +
              "' has no consistent tangent; a recipe without state needs one "
              "for every stress output (add_algorithmic_tangent), " + ways_out;
-    }
-  }
-  for (auto const &o : model.outputs()) {
-    if (o.kind != OutputDecl::Kind::Tensor) {
-      return "NumSimMaterialTarget: output '" + o.name +
-             "' is not a tensor; a recipe without state emits tensor outputs "
-             "(stress) and their tangents only.";
     }
   }
   if (auto reason = tangent_scope_rejection(model)) return reason;
@@ -1553,8 +1578,8 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   }
 
   // Consistent tangents dσ/dε: a tensor property of rank (σ + ε) =
-  // cas::diff(stress, strain). Folded into `outputs` as tensor outputs, so the ctor/callback/member
-  // emission below handles them uniformly. The strain's roles::Strain symmetric
+  // cas::diff(stress, strain). Folded into `outputs` as tensor outputs, so the
+  // ctor/callback/member emission below handles them uniformly. The strain's roles::Strain symmetric
   // space makes diff return the minor-symmetric rank-4 identity (P_sym), so the
   // tangent is minor-symmetric as a stress-strain tangent must be.
   for (auto const &t : model.tangents()) {
