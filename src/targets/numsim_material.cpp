@@ -458,10 +458,11 @@ rate_scope_rejection(ConstitutiveModel const &model) {
   // still blocked (Mandel + vector solver) — a tensor stress from a scalar state
   // needs neither, so it is supported here.
   // Algorithmic/consistent tangents dσ/dε ARE emitted (Phase D) as tensor
-  // properties (rank σ + ε, rank 4 for a rank-2 pair) via cas::diff. In THIS target's scope the rate cannot depend on
-  // strain (rate-leaf guard), so the integrated state is independent of the
-  // current strain (dx/dε ≡ 0) and dσ/dε = ∂σ/∂ε exactly — no J⁻¹ solve / no
-  // rank-4 inverse, just diff(stress, strain). Validate each spec resolves.
+  // properties (rank σ + ε, rank 4 for a rank-2 pair) via cas::diff. In THIS
+  // target's scope the rate cannot depend on strain (rate-leaf guard), so the
+  // integrated state is independent of the current strain (dx/dε ≡ 0) and
+  // dσ/dε = ∂σ/∂ε exactly — no J⁻¹ solve / no rank-4 inverse, just
+  // diff(stress, strain). Validate each spec resolves.
   if (auto reason = tangent_scope_rejection(model)) return reason;
   return tensor_input_scope_rejection(model);
 }
@@ -1579,9 +1580,10 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
 
   // Consistent tangents dσ/dε: a tensor property of rank (σ + ε) =
   // cas::diff(stress, strain). Folded into `outputs` as tensor outputs, so the
-  // ctor/callback/member emission below handles them uniformly. The strain's roles::Strain symmetric
-  // space makes diff return the minor-symmetric rank-4 identity (P_sym), so the
-  // tangent is minor-symmetric as a stress-strain tangent must be.
+  // ctor/callback/member emission below handles them uniformly. The strain's
+  // roles::Strain symmetric space makes diff return the minor-symmetric rank-4
+  // identity (P_sym), so the tangent is minor-symmetric as a stress-strain
+  // tangent must be.
   for (auto const &t : model.tangents()) {
     auto const [sigma, eps, tdim, trank] = resolve_tangent_operands(model, t);
     auto const tangent_expr = cas::diff(sigma, eps); // ∂σ/∂ε

@@ -1,11 +1,13 @@
 // End-to-end gate for stateless NumSimMaterialTarget materials — driver half.
 //
 // Compiles the generated StatelessLinearElastic / StatelessSaintVenant /
-// StatelessNeoHooke / StatelessFourier / StatelessMixedRank against the real numsim-materials headers, drives them
-// through a property graph and checks
-//   * stress and tangent against the hand-written numsim-materials material of
-//     the same law (relative 1e-10), and
-//   * the tangent against central differences of the stress.
+// StatelessNeoHooke / StatelessFourier / StatelessMixedRank against the real
+// numsim-materials headers, drives them through a property graph and checks
+//   * stress and tangent of the energy-derived materials against the
+//     hand-written numsim-materials material of the same law (relative 1e-10),
+//   * the outputs and tangents of Fourier and MixedRank against closed forms,
+//     and
+//   * every tangent against central differences of the output.
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -310,10 +312,14 @@ TEST(NumSimStatelessEndToEnd, FourierMatchesClosedFormAndFiniteDifferences) {
   }
 }
 
-// v = a F g with a non-symmetric F: dv/dg = a F (rank 2) and dv_i/dF_jk =
-// a delta_ij g_k (rank 3) are not invariant under swapping their indices.
+// v = a F g + b F^T g with a != b and a non-symmetric F:
+//   dv_i/dg_j  = a F_ij + b F_ji                    (rank 2)
+//   dv_i/dF_jk = a delta_ij g_k + b delta_ik g_j    (rank 3)
+// Neither tangent is invariant under any non-identity permutation of its
+// indices.
 TEST(NumSimStatelessEndToEnd, MixedRankTangentsKeepTheirIndexOrder) {
   constexpr T a = 1.7;
+  constexpr T b = -0.6;
   ctx_type ctx;
   param_type sf;
   sf.insert<std::string>("name", "srcF");
@@ -328,6 +334,7 @@ TEST(NumSimStatelessEndToEnd, MixedRankTangentsKeepTheirIndexOrder) {
   p.insert<std::string>("F_source", "srcF");
   p.insert<std::string>("g_source", "srcg");
   p.insert<T>("a", a);
+  p.insert<T>("b", b);
   ctx.create<nm::generated::StatelessMixedRank<policy>>(p);
   ctx.finalize();
 
@@ -355,10 +362,12 @@ TEST(NumSimStatelessEndToEnd, MixedRankTangentsKeepTheirIndexOrder) {
   for (std::size_t i = 0; i < 3; ++i) {
     T expected = 0;
     for (std::size_t j = 0; j < 3; ++j) {
-      expected += a * F(i, j) * g(j);
-      EXPECT_NEAR(dv_dg(i, j), a * F(i, j), 1e-13);
-      for (std::size_t k = 0; k < 3; ++k)
-        EXPECT_NEAR(dv_dF(i, j, k), i == j ? a * g(k) : T{0}, 1e-13);
+      expected += (a * F(i, j) + b * F(j, i)) * g(j);
+      EXPECT_NEAR(dv_dg(i, j), a * F(i, j) + b * F(j, i), 1e-13);
+      for (std::size_t k = 0; k < 3; ++k) {
+        const T closed = (i == j ? a * g(k) : T{0}) + (i == k ? b * g(j) : T{0});
+        EXPECT_NEAR(dv_dF(i, j, k), closed, 1e-13);
+      }
     }
     EXPECT_NEAR(v(i), expected, 1e-13);
   }

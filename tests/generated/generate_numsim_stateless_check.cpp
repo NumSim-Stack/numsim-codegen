@@ -1,16 +1,18 @@
 // End-to-end gate for stateless NumSimMaterialTarget materials — generator half.
 //
-// Emits three energy-derived materials, a Fourier law and a mixed-rank map (no state variable, no
-// equation) and writes their headers to argv[1..5]. The companion driver
-// compiles them against the real numsim-materials headers and compares the
-// energy-derived ones with the hand-written materials of the same name.
+// Emits three energy-derived materials, a Fourier law and a mixed-rank map (no
+// state variable, no equation) and writes their headers to argv[1..5]. The
+// companion driver compiles them against the real numsim-materials headers and
+// compares the energy-derived ones with the hand-written materials of the same
+// name.
 //
 //   StatelessLinearElastic   psi = K/2 tr(eps)^2 + G dev(eps):dev(eps)
 //   StatelessSaintVenant     psi(F) = K/2 tr(E)^2 + G dev(E):dev(E), E = (F^T F - I)/2
 //   StatelessNeoHooke        psi(F) = G/2 (tr(F^T F) - 3) - G ln J + lambda/2 (ln J)^2
 //   StatelessFourier         q = -k g, rank-1 input and output, rank-2 tangent
-//   StatelessMixedRank       v = a F g, tangents w.r.t. g (rank 2, non-symmetric)
-//                            and F (rank 3): the index order is observable
+//   StatelessMixedRank       v = a F g + b F^T g, tangents w.r.t. g (rank 2,
+//                            non-symmetric) and F (rank 3): the index order is
+//                            observable
 #include <numsim_codegen/numsim_codegen.h>
 
 #include <numsim_cas/scalar/scalar_operators.h>
@@ -106,7 +108,9 @@ int main(int argc, char **argv) {
     auto a = mixed.add_parameter("a", 1.7);
     auto F = mixed.add_tensor_input("F", 3, 2);
     auto g = mixed.add_tensor_input("g", 3, 1);
-    mixed.add_output("v", a * inner_product(F, sequence{2}, g, sequence{1}));
+    auto b = mixed.add_parameter("b", -0.6);
+    mixed.add_output("v", a * inner_product(F, sequence{2}, g, sequence{1}) +
+                              b * inner_product(F, sequence{1}, g, sequence{1}));
     mixed.add_algorithmic_tangent("dv_dg", "v", "g");
     mixed.add_algorithmic_tangent("dv_dF", "v", "F");
   }
