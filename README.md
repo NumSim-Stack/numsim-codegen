@@ -174,9 +174,11 @@ ctest --test-dir build
 The build uses the shared NumSim CMake modules of
 [numsim-cmake](https://github.com/NumSim-Stack/numsim-cmake), taken from a
 sibling checkout `../numsim-cmake` when present, else fetched at the tag pinned
-in `cmake/numsim_bootstrap.cmake`. numsim-cas (pinned commit) and GoogleTest
+in `cmake/numsim_bootstrap.cmake`. numsim-cas (commit pinned in `cmake/numsim_cas_pin.cmake`) and GoogleTest
 come in through its `numsim_dependency`; `-DFETCHCONTENT_SOURCE_DIR_NUMSIM_CAS=<dir>`
 builds against a local numsim-cas checkout instead.
+`-DNUMSIM_CODEGEN_BUILD_CAS_PARSER=ON` builds numsim-cas with its string parser
+(fetches PEGTL) and the parser linkage test.
 
 The header-only test dependencies (Eigen, the numsim-materials /
 numsim-core e2e pins) are pulled with
