@@ -1,6 +1,7 @@
 # Tests of the material-law front-end (docs/matlaw.md).
 add_executable(numsim_matlaw_tests
     MatlawDocumentTest.cpp
+    MatlawReaderTest.cpp
     )
 # The tests reach the layers below the public headers as well.
 target_include_directories(numsim_matlaw_tests

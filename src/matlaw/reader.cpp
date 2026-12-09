@@ -1,0 +1,315 @@
+// Statement-level reader of a material-law document.
+#include "detail.h"
+
+#include <algorithm>
+#include <charconv>
+#include <cstdio>
+#include <string>
+
+namespace numsim::codegen::matlaw {
+
+namespace detail {
+
+namespace {
+
+// One logical statement: its bytes and where each came from.
+struct statement {
+  std::string text;
+  origin where;
+  [[nodiscard]] bool blank() const {
+    for (char const c : text)
+      if (!is_space(c)) return false;
+    return true;
+  }
+};
+
+// Cursor over a statement.
+class cursor {
+public:
+  explicit cursor(statement const &s) : m_s(s) {}
+
+  void skip_space() {
+    while (m_i < m_s.text.size() && is_space(m_s.text[m_i])) ++m_i;
+  }
+  [[nodiscard]] bool at_end() const { return m_i >= m_s.text.size(); }
+  [[nodiscard]] char peek() const { return m_s.text[m_i]; }
+  void advance() { ++m_i; }
+
+  // Position of the current byte; one past the last byte at the end.
+  [[nodiscard]] source_position position() const { return position(m_i); }
+  [[nodiscard]] source_position position(std::size_t i) const {
+    if (m_s.where.empty()) return {};
+    if (i < m_s.where.size()) return m_s.where[i];
+    auto p = m_s.where.back();
+    ++p.column;
+    return p;
+  }
+
+  [[nodiscard]] std::string word() {
+    std::size_t const begin = m_i;
+    while (!at_end() && is_word(peek())) ++m_i;
+    return m_s.text.substr(begin, m_i - begin);
+  }
+
+  // The bytes up to the next space.
+  [[nodiscard]] std::string chunk() {
+    std::size_t const begin = m_i;
+    while (!at_end() && !is_space(peek())) ++m_i;
+    return m_s.text.substr(begin, m_i - begin);
+  }
+
+private:
+  statement const &m_s;
+  std::size_t m_i = 0;
+};
+
+class reader {
+public:
+  reader(std::string_view text, sink &out) : m_text(text), m_out(out) {}
+
+  law run() {
+    if (m_text.size() > limits::input_bytes) {
+      m_out.error("input-too-large", {},
+                  "the document is larger than the limit of " +
+                      std::to_string(limits::input_bytes) + " bytes");
+      return std::move(m_law);
+    }
+    if (m_text.starts_with("\xEF\xBB\xBF")) m_pos = 3; // UTF-8 byte order mark
+    statement s;
+    while (next_statement(s)) {
+      if (s.blank()) continue;
+      if (!m_seen_version) {
+        if (!read_version(s)) return std::move(m_law);
+        m_seen_version = true;
+        continue;
+      }
+      read_statement(s);
+    }
+    source_position const end{m_line == 0 ? 1 : m_line, 1};
+    // A statement that was refused may be the one that seems missing.
+    if (m_dropped_statement) return std::move(m_law);
+    if (!m_seen_version) {
+      m_out.error("missing-version", end,
+                  "the document is empty; its first statement must be "
+                  "`matlaw 1`");
+      return std::move(m_law);
+    }
+    if (!m_seen_name)
+      m_out.error("missing-statement", end, "the document has no `name`");
+    if (!m_seen_kinematics)
+      m_out.error("missing-statement", end, "the document has no `kinematics`");
+    if (!m_seen_energy)
+      m_out.error("missing-statement", end, "the document has no `energy`");
+    return std::move(m_law);
+  }
+
+private:
+  // Reads the physical line of one statement. Returns false at the end of
+  // the document.
+  bool next_statement(statement &s) {
+    s.text.clear();
+    s.where.clear();
+    if (m_pos >= m_text.size()) return false;
+    bool bad = false;
+    ++m_line;
+    std::size_t const begin = m_pos;
+    std::size_t end = m_text.find('\n', begin);
+    if (end == std::string_view::npos) end = m_text.size();
+    m_pos = end < m_text.size() ? end + 1 : end;
+
+    // The comment starts at the first '#'.
+    std::size_t stop = std::min(m_text.find('#', begin), end);
+    while (stop > begin && (is_space(m_text[stop - 1]))) --stop;
+
+    for (std::size_t i = begin; i < stop; ++i) {
+      char const c = m_text[i];
+      source_position const at{m_line, i - begin + 1};
+      auto const code = static_cast<unsigned char>(c);
+      if (c != '\t' && (code < 0x20U || code > 0x7EU)) {
+        if (!bad) {
+          char hex[8];
+          std::snprintf(hex, sizeof hex, "0x%02X", static_cast<unsigned>(code));
+          m_out.error("invalid-character", at,
+                      std::string("byte ") + hex +
+                          " is not allowed outside a comment; a document is "
+                          "printable ASCII");
+        }
+        bad = true;
+      }
+      s.text.push_back(c);
+      s.where.push_back(at);
+    }
+    if (bad) {
+      m_dropped_statement = true;
+      s.text.clear();
+      s.where.clear();
+    }
+    return true;
+  }
+
+  bool read_version(statement const &s) {
+    cursor c(s);
+    c.skip_space();
+    auto const start = c.position();
+    if (c.word() != "matlaw") {
+      m_out.error("missing-version", start,
+                  "the first statement must be `matlaw 1` (the format "
+                  "version)");
+      return false;
+    }
+    c.skip_space();
+    auto const at = c.position();
+    std::string const number = c.chunk();
+    c.skip_space();
+    bool digits = !number.empty() && number.size() <= 9 &&
+                  (number.size() == 1 || number.front() != '0');
+    for (char const ch : number) digits = digits && is_digit(ch);
+    if (!digits || !c.at_end()) {
+      m_out.error("malformed-version", at,
+                  "expected `matlaw <version>` with an integer version, e.g. "
+                  "`matlaw 1`");
+      return false;
+    }
+    int version = 0;
+    std::from_chars(number.data(), number.data() + number.size(), version);
+    if (version != format_version) {
+      m_out.error("unsupported-version", at,
+                  "format version " + number +
+                      " is not supported; this reader reads version " +
+                      std::to_string(format_version));
+      return false;
+    }
+    m_law.version = version;
+    return true;
+  }
+
+  void read_statement(statement const &s) {
+    cursor c(s);
+    c.skip_space();
+    auto const start = c.position();
+    std::string const key = c.word();
+    if (key.empty() || (!c.at_end() && !is_space(c.peek()) && c.peek() != '=')) {
+      m_out.error("malformed-statement", start,
+                  "a statement starts with a key: name, kinematics or "
+                  "energy");
+      m_dropped_statement = true;
+      return;
+    }
+    if (key == "matlaw") {
+      m_out.error("duplicate-statement", start,
+                  "`matlaw` is given more than once");
+    } else if (key == "name") {
+      read_header_value(c, start, key, m_seen_name, m_law.name,
+                        m_law.name_position);
+    } else if (key == "kinematics") {
+      read_header_value(c, start, key, m_seen_kinematics, m_law.kinematics,
+                        m_law.kinematics_position);
+    } else if (key == "energy") {
+      read_energy(c, start);
+    } else {
+      m_out.error("unknown-key", start,
+                  "unknown key '" + key +
+                      "'; this reader knows name, kinematics and energy");
+      m_dropped_statement = true;
+    }
+  }
+
+  // `energy` is the last statement.
+  bool in_order(source_position at, std::string_view key) {
+    if (!m_seen_energy) return true;
+    m_out.error("statement-order", at,
+                "`" + std::string(key) +
+                    "` after `energy`; `energy` is the last statement");
+    return false;
+  }
+
+  void read_header_value(cursor &c, source_position start, std::string_view key,
+                         bool &seen, std::string &value,
+                         source_position &value_position) {
+    if (seen) {
+      m_out.error("duplicate-statement", start,
+                  "`" + std::string(key) + "` is given more than once");
+      return;
+    }
+    seen = true;
+    if (!in_order(start, key)) return;
+    c.skip_space();
+    auto const at = c.position();
+    std::string const word = c.word();
+    c.skip_space();
+    if (word.empty() || !c.at_end()) {
+      m_out.error("malformed-statement", at,
+                  "expected `" + std::string(key) + " <identifier>`");
+      return;
+    }
+    value = word;
+    value_position = at;
+  }
+
+  // The rest of the statement as an expression, whitespace collapsed.
+  void read_expression(cursor &c, std::string &text,
+                       source_position &position) {
+    c.skip_space();
+    position = c.position();
+    bool pending_space = false;
+    for (; !c.at_end(); c.advance()) {
+      if (is_space(c.peek())) {
+        pending_space = !text.empty();
+        continue;
+      }
+      if (pending_space) text.push_back(' ');
+      pending_space = false;
+      text.push_back(c.peek());
+    }
+  }
+
+  void read_energy(cursor &c, source_position start) {
+    if (m_seen_energy) {
+      m_out.error("duplicate-statement", start,
+                  "`energy` is given more than once");
+      return;
+    }
+    m_seen_energy = true;
+    c.skip_space();
+    if (c.at_end() || c.peek() != '=') {
+      m_out.error("malformed-statement", c.position(),
+                  "expected `energy = <expression>`");
+      return;
+    }
+    c.advance();
+    read_expression(c, m_law.energy, m_law.energy_position);
+    if (m_law.energy.empty())
+      m_out.error("empty-expression", m_law.energy_position,
+                  "`energy` has no expression");
+  }
+
+  std::string_view m_text;
+  sink &m_out;
+  law m_law;
+  std::size_t m_pos = 0;
+  std::size_t m_line = 0;
+  bool m_seen_version = false;
+  bool m_seen_name = false;
+  bool m_seen_kinematics = false;
+  bool m_seen_energy = false;
+  bool m_dropped_statement = false;
+};
+
+} // namespace
+
+law read_document(std::string_view text, sink &out) {
+  return reader(text, out).run();
+}
+
+} // namespace detail
+
+parse_result read_matlaw(std::string_view text, std::string_view filename) {
+  parse_result result;
+  detail::sink out{std::string(filename), result.diagnostics};
+  law document = detail::read_document(text, out);
+  if (out.errors() == 0) result.document = std::move(document);
+  detail::sort_diagnostics(result.diagnostics);
+  return result;
+}
+
+} // namespace numsim::codegen::matlaw
