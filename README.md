@@ -186,15 +186,17 @@ another build; `-DNUMSIM_CODEGEN_BUILD_MATLAW=OFF` leaves them out.
 
 ### Material laws as text
 
-`numsim_matlaw` checks a hyperelastic law written as text and generates its
+`numsim_matlaw` turns a hyperelastic law written as text into a generated
 material, without a C++ recipe:
 
 ```bash
-build/tools/numsim_matlaw examples/matlaw/neo_hooke.matlaw --check
+build/tools/numsim_matlaw examples/matlaw/neo_hooke.matlaw \
+    --target numsim_material --out generated
 ```
 
-The format, its diagnostics and the tool are described in
-[docs/matlaw.md](docs/matlaw.md).
+This writes `generated/include/numsim_matlaw/matlaw_NeoHooke.h` and its
+configuration beside `include`. The format, its diagnostics and the tool are
+described in [docs/matlaw.md](docs/matlaw.md).
 
 The header-only test dependencies (Eigen, the numsim-materials /
 numsim-core e2e pins) are pulled with

@@ -1,0 +1,152 @@
+// The output writer of numsim_matlaw: all files or none, never anywhere else.
+#include "../../tools/output.h"
+#include "failing_new.h"
+
+#include <gtest/gtest.h>
+
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#if !defined(_WIN32)
+#include <unistd.h>
+#endif
+
+namespace numsim_matlaw {
+
+namespace {
+
+namespace fs = std::filesystem;
+
+// A fresh directory for one test.
+fs::path scratch(std::string const &name) {
+  auto const dir = fs::temp_directory_path() /
+                   ("numsim_matlaw_output_test_" + name + "_" +
+                    std::to_string(
+#if defined(_WIN32)
+                        0
+#else
+                        getpid()
+#endif
+                        ));
+  fs::remove_all(dir);
+  fs::create_directories(dir);
+  return dir;
+}
+
+std::string read(fs::path const &p) {
+  std::ifstream is(p, std::ios::binary);
+  std::ostringstream os;
+  os << is.rdbuf();
+  return os.str();
+}
+
+void put(fs::path const &p, std::string const &text) {
+  std::ofstream(p, std::ios::binary) << text;
+}
+
+// Every entry below `dir` with the contents of the files.
+std::map<std::string, std::string> snapshot(fs::path const &dir) {
+  std::map<std::string, std::string> all;
+  for (auto const &e : fs::recursive_directory_iterator(dir)) {
+    // Lexically: fs::relative would resolve a link to its target.
+    auto const name = e.path().lexically_relative(dir).generic_string();
+    all[name] = e.is_symlink()             ? "link"
+                : e.is_directory()         ? "dir"
+                                           : read(e.path());
+  }
+  return all;
+}
+
+std::vector<output_file> law_files(std::string const &tag) {
+  return {{"include/numsim_matlaw/matlaw_X.h", "header " + tag},
+          {"matlaw_X.config.json", "config " + tag},
+          {"matlaw_X.law.json", "law " + tag}};
+}
+
+} // namespace
+
+TEST(MatlawOutput, WritesTheFilesAndNothingElse) {
+  auto const dir = scratch("plain");
+  auto const r = write_outputs(dir / "out", law_files("a"));
+  ASSERT_EQ(r.status, write_status::ok) << r.message;
+  EXPECT_EQ(snapshot(dir / "out"),
+            (std::map<std::string, std::string>{
+                {"include", "dir"},
+                {"include/numsim_matlaw", "dir"},
+                {"include/numsim_matlaw/matlaw_X.h", "header a"},
+                {"matlaw_X.config.json", "config a"},
+                {"matlaw_X.law.json", "law a"}}));
+  // An existing file is kept.
+  EXPECT_EQ(write_outputs(dir / "out", law_files("b")).status,
+            write_status::exists);
+  EXPECT_EQ(read(dir / "out/matlaw_X.law.json"), "law a");
+  fs::remove_all(dir);
+}
+
+// A move that fails half-way takes back the files already in place and the
+// directories the run created: here the second file finds the first.
+TEST(MatlawOutput, AFailureTakesBackWhatTheRunDid) {
+  auto const dir = scratch("half");
+  std::vector<output_file> twice{{"sub/a.txt", "one"}, {"sub/a.txt", "two"}};
+  auto const r = write_outputs(dir / "new" / "out", twice);
+  EXPECT_EQ(r.status, write_status::exists);
+  EXPECT_TRUE(snapshot(dir).empty()) << "left behind: "
+                                     << snapshot(dir).begin()->first;
+  fs::remove_all(dir);
+}
+
+// Running out of memory at any step leaves the directory as it was, and is
+// passed on.
+TEST(MatlawOutput, RunningOutOfMemoryTakesEverythingBack) {
+  auto const dir = scratch("memory");
+  auto const before = snapshot(dir);
+  bool finished = false;
+  long steps = 0;
+  for (long step = 0; step < 100000 && !finished; ++step) {
+    failing_new::allocations_until_failure = step;
+    try {
+      auto const r = write_outputs(dir / "fresh/out", law_files("new"));
+      failing_new::allocations_until_failure = -1;
+      ASSERT_EQ(r.status, write_status::ok) << r.message;
+      finished = true;
+      steps = step;
+    } catch (std::bad_alloc const &) {
+      failing_new::allocations_until_failure = -1;
+      ASSERT_EQ(snapshot(dir), before) << "after allocation " << step;
+    }
+  }
+  EXPECT_TRUE(finished);
+  EXPECT_GT(steps, 10); // the failures reached into the writer
+  EXPECT_EQ(read(dir / "fresh/out/matlaw_X.law.json"), "law new");
+  fs::remove_all(dir);
+}
+
+#if !defined(_WIN32)
+// A link planted where a temporary may go is neither followed nor removed.
+TEST(MatlawOutput, PlantedLinksAreLeftAlone) {
+  auto const dir = scratch("links");
+  put(dir / "target.txt", "untouched");
+  fs::create_directories(dir / "out");
+  auto const pid = std::to_string(getpid());
+  for (std::string const &name : std::vector<std::string>{
+           ".matlaw_X.law.json.tmp", ".matlaw_X.law.json." + pid + "-0.tmp",
+           ".matlaw_X.law.json." + pid + "-1.tmp",
+           ".matlaw_X.config.json." + pid + "-0.tmp"})
+    fs::create_symlink(dir / "target.txt", dir / "out" / name);
+  ASSERT_EQ(write_outputs(dir / "out", law_files("a")).status,
+            write_status::ok);
+  EXPECT_EQ(read(dir / "target.txt"), "untouched");
+  EXPECT_EQ(read(dir / "out/matlaw_X.law.json"), "law a");
+  EXPECT_TRUE(
+      fs::is_symlink(dir / "out" / (".matlaw_X.law.json." + pid + "-0.tmp")));
+  EXPECT_TRUE(fs::is_symlink(dir / "out/.matlaw_X.law.json.tmp"));
+  EXPECT_EQ(snapshot(dir / "out").size(), 9u);
+  fs::remove_all(dir);
+}
+
+#endif
+
+} // namespace numsim_matlaw
