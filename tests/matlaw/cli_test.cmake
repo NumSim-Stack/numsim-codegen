@@ -82,6 +82,7 @@ if(CASE STREQUAL "describe")
     expect_json("${out}" "262144" limits input_bytes)
     expect_json("${out}" "500" limits expression_tokens)
     expect_json("${out}" "5000" limits document_tokens)
+    expect_json("${out}" "100000" limits derived_nodes)
     expect_json("${out}" "invalid law" exit_codes 2)
     run(0 --version)
     expect_match("${out}" "^numsim_matlaw [0-9.]+ \\(format 1\\)")
@@ -286,10 +287,12 @@ elseif(CASE STREQUAL "generation_error")
     run(3 "${neo}" --check --diagnostics-json no/such/dir/diag.json)
 
     # A law that passes the checks and has no derivative: det(skew(F)) is zero
-    # whatever F is. The failure is a diagnostic and nothing is written.
+    # whatever F is. The failure is a diagnostic, --check finds it as well,
+    # and nothing is written.
     file(WRITE "${dir}/singular.matlaw"
         "matlaw 1\nname S\nkinematics finite_strain\nenergy = det(skew(F)) + tr(F)\n")
-    run(0 singular.matlaw --check)
+    run(3 singular.matlaw --check)
+    expect_match("${err}" "\\[generation-failed\\]\n$")
     run(3 singular.matlaw --out singular --diagnostics-json diag.json)
     if(EXISTS "${dir}/singular")
         message(FATAL_ERROR "a failed generation left files")
@@ -420,8 +423,13 @@ elseif(CASE STREQUAL "limits")
     file(READ "${dir}/diag.json" diag)
     expect_json("${diag}" "OFF" ok)
     expect_json("${diag}" "law-too-costly" diagnostics 0 code)
+    # --check generates as well and finds the same.
+    run(2 p12.matlaw --check --max-output-bytes 20000)
+    expect_match("${err}" "matlaw_Product.h would have [0-9]+ bytes; the limit is 20000 .*\\[law-too-costly\\]")
     run(1 p12.matlaw --out gen --max-output-bytes many)
     run(1 p12.matlaw --out gen --time-limit -1)
+    run(1 p12.matlaw --out gen --time-limit nan)
+    run(1 p12.matlaw --out gen --time-limit inf)
     run(1 p12.matlaw --out gen --memory-limit x)
     if(EXISTS "${dir}/gen")
         message(FATAL_ERROR "a refused law left output behind")
@@ -461,8 +469,92 @@ elseif(CASE STREQUAL "limits")
         # Out of memory is not a mistake in the law, wherever it happens.
         file(READ "${dir}/diag.json" diag)
         expect_json("${diag}" "memory-limit" diagnostics 0 code)
-        run(3 p28.matlaw --check --memory-limit 1)
+        run(3 p28.matlaw --check --memory-limit 1 --diagnostics-json diag.json)
         expect_match("${err}" "\\[memory-limit\\]\n$")
+        file(READ "${dir}/diag.json" diag)
+        expect_json("${diag}" "memory-limit" diagnostics 0 code)
+        # Wherever the memory runs out, it is reported as such.
+        foreach(megabytes RANGE 40 120 8)
+            execute_process(COMMAND "${TOOL}" p28.matlaw --check
+                --max-output-bytes 0 --memory-limit ${megabytes}
+                WORKING_DIRECTORY "${dir}" RESULT_VARIABLE code
+                OUTPUT_QUIET ERROR_VARIABLE stderr)
+            if(NOT code EQUAL 0 AND NOT stderr MATCHES "\\[memory-limit\\]\n$")
+                message(FATAL_ERROR "--memory-limit ${megabytes}: exit ${code}\n${stderr}")
+            endif()
+        endforeach()
+    endif()
+
+elseif(CASE STREQUAL "concurrent")
+    # Runs on one directory at the same time do not mix their files: without
+    # --force one writes and the other finds its files, with --force the
+    # files are all of one run.
+    file(READ "${neo}" law)
+    string(REGEX REPLACE "(parameter mu +=) 4 " "\\1 5 " other "${law}")
+    if(other STREQUAL law)
+        message(FATAL_ERROR "neo_hooke.matlaw no longer sets mu = 4")
+    endif()
+    file(WRITE "${dir}/other.matlaw" "${other}")
+    run(0 "${neo}" --out four)
+    run(0 other.matlaw --out five)
+    set(outputs include/numsim_matlaw/matlaw_NeoHooke.h
+        matlaw_NeoHooke.config.json matlaw_NeoHooke.law.json)
+    foreach(trial RANGE 1 30)
+        math(EXPR odd "${trial} % 2")
+        set(force)
+        set(expected "0;1")
+        if(odd)
+            set(force --force)
+            set(expected "0;0")
+        endif()
+        execute_process(
+            COMMAND "${TOOL}" "${neo}" --out race${trial} ${force}
+            COMMAND "${TOOL}" other.matlaw --out race${trial} ${force}
+            WORKING_DIRECTORY "${dir}" RESULTS_VARIABLE codes
+            OUTPUT_QUIET ERROR_VARIABLE stderr)
+        list(SORT codes)
+        if(NOT codes STREQUAL expected)
+            message(FATAL_ERROR "trial ${trial}: exit codes ${codes}\n${stderr}")
+        endif()
+        files_below("${dir}/race${trial}" written)
+        if(NOT written STREQUAL "include;include/numsim_matlaw;${outputs}")
+            message(FATAL_ERROR "trial ${trial}: ${written}")
+        endif()
+        file(SHA256 "${dir}/race${trial}/matlaw_NeoHooke.law.json" which)
+        file(SHA256 "${dir}/four/matlaw_NeoHooke.law.json" four)
+        set(reference five)
+        if(which STREQUAL four)
+            set(reference four)
+        endif()
+        foreach(f ${outputs})
+            expect_same("${dir}/race${trial}/${f}" "${dir}/${reference}/${f}")
+        endforeach()
+    endforeach()
+
+    # The time limit stops counting when writing begins: a run that waits
+    # for another one on the same directory is not ended by it.
+    find_program(FLOCK flock)
+    if(UNIX AND FLOCK)
+        file(MAKE_DIRECTORY "${dir}/held" "${dir}/held2")
+        execute_process(
+            COMMAND "${FLOCK}" "${dir}/held" sleep 3
+            COMMAND "${TOOL}" "${neo}" --out held --time-limit 1
+            WORKING_DIRECTORY "${dir}" RESULTS_VARIABLE codes
+            OUTPUT_QUIET ERROR_VARIABLE stderr)
+        if(NOT codes STREQUAL "0;0")
+            message(FATAL_ERROR "a run that waited for the lock: ${codes}\n${stderr}")
+        endif()
+        # A signal while the run waits ends it only after its files are
+        # all in place.
+        execute_process(
+            COMMAND sh -c "\"$0\" \"$1\" sleep 3 & sleep 0.2; \"$2\" \"$3\" --out held2 & tool=$!; sleep 1; kill -TERM $tool; wait $tool; echo $?"
+                "${FLOCK}" "${dir}/held2" "${TOOL}" "${neo}"
+            WORKING_DIRECTORY "${dir}" OUTPUT_VARIABLE status
+            ERROR_VARIABLE stderr)
+        files_below("${dir}/held2" written)
+        if(NOT written STREQUAL "include;include/numsim_matlaw;${outputs}")
+            message(FATAL_ERROR "a run ended by a signal: ${written} (${status})\n${stderr}")
+        endif()
     endif()
 
 else()
