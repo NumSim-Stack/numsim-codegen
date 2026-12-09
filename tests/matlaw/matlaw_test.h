@@ -8,7 +8,9 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <fstream>
 #include <random>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -16,6 +18,15 @@ namespace numsim::codegen::matlaw::test {
 
 // read_matlaw or parse_matlaw.
 using reader = parse_result (*)(std::string_view, std::string_view);
+
+inline std::string read_file(std::string const &relative) {
+  std::ifstream is(std::string(NUMSIM_CODEGEN_SOURCE_DIR) + "/" + relative,
+                   std::ios::binary);
+  EXPECT_TRUE(is) << relative;
+  std::ostringstream os;
+  os << is.rdbuf();
+  return os.str();
+}
 
 inline constexpr char const *header =
     "matlaw 1\nname Law\nkinematics finite_strain\n";

@@ -1,0 +1,27 @@
+# Names that are C++ keywords, macros, or used by the generated material
+# itself. All of them are plain names in a law.
+matlaw 1
+
+name       double
+kinematics finite_strain
+
+parameter type    = 1.5
+parameter name    = 0.5
+parameter class   = 2
+parameter base    = 0.25
+parameter dt      = 3
+parameter NULL    = 0.75
+parameter stress  = 1.25
+parameter m_x     = 0.5
+parameter owner   = 2
+parameter compute = 1
+parameter store   = 4
+parameter outputs = 0.1
+parameter deformation_gradient = 0.2
+
+let int   = inner_product(trans(F), [2], F, [1])
+let EOF   = det(F)
+let linux = trace(int)
+
+energy = type*(linux - 3) + name*pow(EOF - class, 2) + base*dt*NULL*EOF*linux \
+       + stress*m_x*dot(int)/owner + compute*store*outputs*deformation_gradient*linux

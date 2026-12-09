@@ -1,0 +1,15 @@
+# Compressible Neo-Hooke solid:
+#   W = mu/2 (I1 - 3) - mu ln J + lambda/2 (ln J)^2
+matlaw 1
+
+name       NeoHooke
+kinematics finite_strain
+
+parameter mu     = 4    min 0  doc "shear modulus"
+parameter lambda = 7.5         doc "first Lame parameter"
+
+let C  = inner_product(trans(F), [2], F, [1])   # right Cauchy-Green tensor
+let I1 = trace(C)
+let J  = det(F)
+
+energy = mu/2*(I1 - 3) - mu*log(J) + lambda/2*pow(log(J), 2)

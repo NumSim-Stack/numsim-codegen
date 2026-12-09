@@ -63,27 +63,43 @@ std::string_view unsupported_hint(std::string_view name) {
   return {};
 }
 
+// Plain symbols, for a law that is checked but not generated.
+class plain_leaves final : public leaf_source {
+public:
+  scalar_h parameter(matlaw::parameter const &p) override {
+    return cas::make_expression<cas::scalar>(p.name);
+  }
+  tensor_h input() override {
+    return cas::make_expression<cas::tensor>(std::string(input_name()),
+                                             tensor_dim, tensor_rank);
+  }
+  std::string_view input_name() const override {
+    return deformation_gradient_symbol;
+  }
+};
+
 class analyzer {
 public:
-  analyzer(law const &document, origins const *where, sink &out)
-      : m_law(document), m_where(where), m_out(out) {}
+  analyzer(law const &document, origins const *where, sink &out,
+           leaf_source &leaves)
+      : m_law(document), m_where(where), m_out(out), m_leaves(leaves) {}
 
-  bool run() {
-    if (!check_header() || !lex_expressions()) return false;
+  std::optional<t2s_h> run() {
+    if (!check_header() || !lex_expressions()) return std::nullopt;
     symbol f;
     f.what = symbol::role::input;
     f.resolved = true;
     f.varies = true;
-    f.expr = cas::make_expression<cas::tensor>(
-        std::string(deformation_gradient_symbol), tensor_dim, tensor_rank);
+    f.expr = m_leaves.input();
     m_symbols.emplace(std::string(deformation_gradient_symbol), std::move(f));
     declare_parameters();
     start_value_check();
     declare_definitions();
-    bool const energy = resolve_energy().has_value();
+    auto energy = resolve_energy();
     report_unused();
     report_unguarded();
-    return energy && m_out.errors() == 0;
+    if (m_out.errors() != 0) return std::nullopt;
+    return energy;
   }
 
 private:
@@ -293,7 +309,7 @@ private:
       s.index = i;
       if (ok) {
         s.resolved = true;
-        s.expr = cas::make_expression<cas::scalar>(p.name);
+        s.expr = m_leaves.parameter(p);
       }
       m_symbols.emplace(p.name, std::move(s));
     }
@@ -392,9 +408,9 @@ private:
                     "the energy does not depend on F");
       return std::nullopt;
     }
-    // The only tensor leaf is F.
+    // Every leaf must be one the source handed out.
     for (auto const &name : tensors) {
-      if (name != deformation_gradient_symbol) {
+      if (name != m_leaves.input_name()) {
         m_out.error("internal-error", at,
                     "unbound tensor '" + std::string(name) +
                         "' left in the energy");
@@ -661,6 +677,7 @@ private:
   law const &m_law;
   origins const *m_where;
   sink &m_out;
+  leaf_source &m_leaves;
   std::vector<lexed> m_lexed; // the definitions in order, then the energy
   std::map<std::string, symbol, std::less<>> m_symbols;
   std::map<std::string, std::size_t, std::less<>> m_definition_index;
@@ -672,16 +689,19 @@ private:
 
 } // namespace
 
-bool analyze(law const &document, origins const *where, sink &out) {
+std::optional<t2s_h> analyze(law const &document, origins const *where,
+                             sink &out, leaf_source *leaves) {
   try {
-    return analyzer(document, where, out).run();
+    plain_leaves plain;
+    return analyzer(document, where, out, leaves != nullptr ? *leaves : plain)
+        .run();
   } catch (std::bad_alloc const &) {
     throw; // not a mistake in the law
   } catch (std::exception const &e) {
     out.error("internal-error", {}, std::string("unexpected failure: ") +
                                         e.what());
   }
-  return false;
+  return std::nullopt;
 }
 
 } // namespace detail
@@ -692,7 +712,7 @@ parse_result parse_matlaw(std::string_view text, std::string_view filename) {
   try {
     detail::origins where;
     law document = detail::read_document(text, out, where);
-    if (out.errors() == 0) (void)detail::analyze(document, &where, out);
+    if (out.errors() == 0) (void)detail::analyze(document, &where, out, nullptr);
     if (out.errors() == 0) result.document = std::move(document);
   } catch (std::bad_alloc const &) {
     throw; // not a mistake in the law
@@ -707,7 +727,7 @@ parse_result parse_matlaw(std::string_view text, std::string_view filename) {
 std::vector<diagnostic> validate(law const &document) {
   std::vector<diagnostic> diagnostics;
   detail::sink out{"<law>", diagnostics};
-  (void)detail::analyze(document, nullptr, out);
+  (void)detail::analyze(document, nullptr, out, nullptr);
   return diagnostics;
 }
 

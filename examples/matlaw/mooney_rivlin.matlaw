@@ -1,0 +1,19 @@
+# Mooney-Rivlin solid in the isochoric invariants, with a volumetric penalty:
+#   W = c10 (I1bar - 3) + c01 (I2bar - 3) + kappa/2 (J - 1)^2
+matlaw 1
+
+name       MooneyRivlin
+kinematics finite_strain
+
+parameter c10   = 0.4   min 0  doc "first Mooney-Rivlin constant"
+parameter c01   = 0.1   min 0  doc "second Mooney-Rivlin constant"
+parameter kappa = 50    min 0  doc "bulk modulus of the penalty"
+
+let C     = inner_product(trans(F), [2], F, [1])
+let I1    = trace(C)
+let I2    = (pow(I1, 2) - dot(C))/2             # dot(C) = C:C = tr(C*C)
+let J     = det(F)
+let I1bar = pow(J, -2/3)*I1
+let I2bar = pow(J, -4/3)*I2
+
+energy = c10*(I1bar - 3) + c01*(I2bar - 3) + kappa/2*pow(J - 1, 2)
