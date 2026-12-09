@@ -177,10 +177,12 @@ sibling checkout `../numsim-cmake` when present, else fetched at the tag pinned
 in `cmake/numsim_bootstrap.cmake`. numsim-cas (commit pinned in `cmake/numsim_cas_pin.cmake`) and GoogleTest
 come in through its `numsim_dependency`; `-DFETCHCONTENT_SOURCE_DIR_NUMSIM_CAS=<dir>`
 builds against a local numsim-cas checkout instead.
+`-DNUMSIM_CODEGEN_BUILD_CAS_PARSER=ON` builds numsim-cas with its string parser
+(fetches PEGTL) and the parser linkage test.
 `NUMSIM_CODEGEN_BUILD_MATLAW` builds the material-law reader and its tool
-`numsim_matlaw`, and with them numsim-cas with its string parser (fetches
-PEGTL). It is on when numsim-codegen is the top-level project and off when it
-is added to another build; `-DNUMSIM_CODEGEN_BUILD_MATLAW=OFF` leaves them out.
+`numsim_matlaw`, and with them numsim-cas with its string parser. It is on
+when numsim-codegen is the top-level project and off when it is added to
+another build; `-DNUMSIM_CODEGEN_BUILD_MATLAW=OFF` leaves them out.
 
 ### Material laws as text
 

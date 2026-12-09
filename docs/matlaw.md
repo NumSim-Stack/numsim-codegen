@@ -118,7 +118,8 @@ each parameter).
 parameter with its default value. `min` and `max` are optional inclusive
 bounds: the default must lie inside them, and they are recorded for the caller
 (`<Name>.law.json`); the generated material does not enforce them. `doc` is an
-optional description of at most 256 characters.
+optional description of at most 256 characters. A number is a double: one
+outside its range, `nan` and `inf` are not numbers.
 
 ### Canonical form
 
@@ -234,11 +235,27 @@ A definition is a name for its expression, nothing more: the law means what it
 means with every definition written out. An unused definition or parameter is
 a warning; an unused parameter is still a parameter of the material.
 
-`log`, `log10`, `sqrt` and a power with an exponent that is not an integer
-number are generated without a domain check: outside the domain the material
-returns NaN, it does not report an error. The reader says so once per such
-function (`unguarded-domain`). `x^-2` and `pow(x, 2.0)` have integer
-exponents.
+`log`, `log10`, `sqrt`, `asin`, `acos`, `acosh`, `atanh`, a power with an
+exponent that is not an integer number, and a division by an expression of the
+parameters are generated without a domain check: outside the domain the
+material returns NaN or an infinity, it does not report an error. The reader
+says so once per such function (`unguarded-domain`). `x^-2` and
+`pow(x, 2.0)` have integer exponents. A divisor that depends on `F` is the
+business of the law and not reported.
+
+Every number the law computes is checked as numsim-cas computes it, after it
+has brought constants together: a constant that is not a finite number is an
+error (`non-finite-constant`, `division-by-zero`), also when it only appears
+once the definitions are written out (`let a = tr(F) - tr(F) + 1000`, then
+`exp(a)`). A divisor, the argument of a logarithm and a tensor to invert that
+are zero, or singular, whatever `F` is are errors as well (`tr(F)/tr(dev(F))`,
+`log(tr(skew(F)))`). These are found by evaluating them at a few
+deformation gradients with integer entries, where such an expression comes out
+as exactly zero; an expression that is zero only at some `F` is not refused.
+What the parameters compute at their default values is a warning
+(`unguarded-domain`): `tr(F)/p` with `p = 0`, `asin(p)` with `p = 2`. The
+derived stress and tangent are checked in the same way when they are derived:
+the derivative of `c^x` holds `log(c)`.
 
 ## Limits
 
@@ -257,6 +274,7 @@ Of a document, checked before anything is parsed:
 | nesting with the definitions written out | 128 levels |
 | size with the definitions written out | 20000 tokens |
 | estimated cost of stress and tangent | 50000 |
+| distinct operations of the derived stress and tangent | 100000 |
 
 A token is a number, a name, an operator, a bracket or a comma. A nesting
 level is a bracket, a run of unary minus signs or a chain of `^`.
@@ -267,17 +285,26 @@ limits is checked in a fraction of a second, and one beyond them is refused
 without being parsed (`expression-too-long`, `law-too-large`).
 
 The cost limit bounds generation. Differentiating a product of `n` factors
-that depend on `F` twice gives code that grows with `n^3`; a chain of
+that depend on `F` twice gives code that grows with `n^2`; a chain of
 definitions that each multiply the one before with itself doubles it at every
 step. Before anything is differentiated the reader estimates the size of the
 second derivative from the expression as written: the product rule for `*`
-and `/`, the chain rule for functions and powers, sums for `+` and `-`, with
-every definition counted where it is used. A law over the limit is refused
-(`law-too-costly`). The estimate is a heuristic on the safe side of the code
-measured for products, quotients and chains; it knows nothing of what
-simplification removes, so it can refuse a law that would have been small
-(a product of 30 factors is refused, one of 29 is not). Laws in use are far
-below it: the examples have an estimate of 100 to 700.
+and `/`, the chain rule for functions and powers, sums for `+` and `-`, a
+contraction for each projection (`dev`, `sym`, `skew`, `vol`, `trans`, `tr`)
+of a tensor that depends on `F`, with every definition counted where it is
+used. Repeated factors are a power: `x*x*x` costs what `x^3` costs. A law over
+the limit is refused (`law-too-costly`). The weights are fitted to what
+numsim-cas derives for products, quotients, powers, chains of inverses inside
+projections and sums of determinants: the estimate is between one and six
+times the number of distinct operations of the derived stress and tangent. It
+knows nothing of what simplification removes, so it can refuse a law that
+would have been small (a product of 37 factors is refused, one of 36 is not).
+Laws in use are far below it: the examples have an estimate of 140 to 700.
+
+The derived stress and tangent themselves are bounded as well: a law whose
+stress and tangent have more than 100000 distinct operations (some 6 MB of
+code) is refused with `law-too-costly` after they are derived, by the library
+as by the tool.
 
 `numsim_matlaw` adds limits of its own run, each with an option:
 
@@ -287,14 +314,15 @@ below it: the examples have an estimate of 100 to 700.
 | time of the run | 60 seconds | `--time-limit SECONDS` | `time-limit`, exit 3, nothing written |
 | memory of the run | 2048 MB | `--memory-limit MEGABYTES` | `memory-limit`, exit 3, nothing written |
 
-A value of 0 lifts a limit. The size is checked before any file is written. The
-size limit is there because the compile time of generated code grows faster
-than its size.
-The time limit is a watchdog inside the tool: it ends the process, and it
-stops counting when the first file is written, so a run never ends with part
-of its output. The memory limit is the address space of the process
-(`setrlimit`) on Linux and macOS; on Windows, and in a build with the address
-sanitizer, it is not enforced and `--describe` reports it as `null`.
+A value of 0 lifts a limit; `--time-limit` takes a finite number. The size is
+checked before any file is written, by `--check` as by `--out`. The size limit
+is there because the compile time of generated code grows faster than its size.
+The time limit is a watchdog inside the tool: it ends the process, and it stops
+counting when writing begins, also while the run waits for another one on the
+same directory, so a run never ends with part of its output. The memory limit
+is the address space of the process (`setrlimit`) on Linux and macOS; on
+Windows, and in a build with the address sanitizer, it is not enforced and
+`--describe` reports it as `null`.
 
 ## Diagnostics
 
@@ -339,9 +367,9 @@ generation.
 | `expression-too-long` | an expression exceeds its limit of bytes or tokens |
 | `nesting-too-deep` | an expression exceeds its nesting limit |
 | `law-too-large` | the expressions together, or the law with its definitions written out, exceed their limits |
-| `law-too-costly` | the estimated cost of stress and tangent, or the size of a generated file, exceeds its limit |
-| `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression |
-| `non-finite-constant` | a constant sub-expression that is not a finite number; the logarithm of an expression that is zero |
+| `law-too-costly` | the estimated cost of stress and tangent, their size once derived, or the size of a generated file exceeds its limit |
+| `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression; the inverse of a tensor that is singular whatever `F` is |
+| `non-finite-constant` | a constant sub-expression that is not a finite number, as written or as numsim-cas computes it, also in the derived stress and tangent; the logarithm of an expression that is zero |
 | `too-many-parameters`, `too-many-definitions` | more than the limit |
 | `unknown-function` | a call of a name that is not a function of the version |
 | `unsupported-function` | a function that cannot be generated: `log`, `exp`, `sqrt` of a tensor, `second_invariant` |
@@ -351,18 +379,18 @@ generation.
 | `invalid-expression` | a syntax error (unbalanced brackets, a missing operand or operator, a unary `+`, an index list outside a call), wrong operand types or argument counts |
 | `energy-not-scalar` | the energy is a tensor |
 | `energy-independent-of-input` | the energy does not depend on `F`; not reported when the law has another error |
-| `generation-failed` | deriving stress and tangent failed, for a law that passed the checks: `det(skew(F))` has no derivative the generator can write |
+| `generation-failed` | deriving stress and tangent failed, for a law that passed the checks: `det(skew(F))` has no derivative the generator can write; `--check` reports it as well |
 | `internal-error` | an unexpected failure; please report it |
 | `unused-parameter` (warning) | a parameter the energy does not use |
 | `unused-definition` (warning) | a definition the energy does not use |
-| `unguarded-domain` (warning) | `log`, `log10`, `sqrt` or a non-integer power is used |
+| `unguarded-domain` (warning) | `log`, `log10`, `sqrt`, `asin`, `acos`, `acosh`, `atanh`, a non-integer power or a division by an expression of the parameters is used; the default values of the parameters are outside a domain |
 
 ## The tool
 
 ```
 numsim_matlaw LAW.matlaw --out DIR [--target numsim_material] [--force]
               [--max-output-bytes N] [common options]
-numsim_matlaw LAW.matlaw --check [common options]
+numsim_matlaw LAW.matlaw --check [--max-output-bytes N] [common options]
 numsim_matlaw LAW.matlaw --print-canonical [common options]
 numsim_matlaw --describe
 numsim_matlaw --help | --version
@@ -378,7 +406,7 @@ common options: [--diagnostics-json FILE] [--time-limit SECONDS]
 | `--out DIR` | generate into `DIR` (created when missing) |
 | `--target T` | the target; `numsim_material` is the only one and the default |
 | `--force` | replace output files that exist; without it they are an error and nothing is written |
-| `--check` | read and check only; writes nothing |
+| `--check` | check and generate in memory, with the limits of `--out`; writes nothing |
 | `--print-canonical` | print the canonical form on standard output |
 | `--diagnostics-json FILE` | also write the diagnostics as JSON to `FILE` |
 | `--max-output-bytes N`, `--time-limit SECONDS`, `--memory-limit MEGABYTES` | see [Limits](#limits) |
@@ -389,7 +417,7 @@ common options: [--diagnostics-json FILE] [--time-limit SECONDS]
 | 0 | done |
 | 1 | usage: bad arguments, unreadable input, output exists without `--force` |
 | 2 | the law is invalid or too costly; diagnostics on standard error |
-| 3 | internal or generation error: the target failed, a file could not be written, the time or memory limit was reached |
+| 3 | internal or generation error: the target failed, a file could not be written, the time or memory limit was reached (also with `--check`) |
 
 Diagnostics go to standard error, one per line. On success standard output
 holds one line of JSON:
@@ -429,11 +457,24 @@ The tool writes nowhere else, and all or nothing. Before anything is created
 every path is checked: a directory below `--out` that is a symbolic link or
 not a directory is an error (exit 3), as is an existing file that differs from
 an output file only in the case of its letters (exit 1, also with `--force`).
-The files are written under temporary names beside their places and renamed
-when all are complete; a run that fails removes what it created. An existing
-symbolic link in the place of an output file is replaced with `--force`, never
-written through. The output has no time stamp, host name or path, so the same
-law gives the same bytes.
+The files are written under new temporary names beside their places
+(`.<file>.<process>-<n>.tmp`, never an existing name, never through a link) and
+moved into place when all are complete. Without `--force` a move never replaces
+a file, so a file that another run wrote in the meantime is kept and the run
+ends with exit 1. With `--force` the files that were there are kept aside until
+all are in place. A run that fails, also for lack of memory, takes back what it
+did: the files it put in place, those it replaced, the temporaries and the
+directories it created. An existing symbolic link in the place of an output
+file is replaced with `--force`, never written through.
+
+Runs on the same `--out` take turns: on Linux and macOS each holds a lock on
+the directory (`flock`) while it writes, and waits up to 30 seconds for another
+one. They also hold back `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGQUIT` while they
+write: such a signal ends the run once its files are all in place. On Windows
+the files are created and moved without replacing as well, but there is neither
+a lock nor held signals: two runs with `--force` at the same time can mix their
+files, and a run ended with Ctrl+C can leave some. The output has no time
+stamp, host name or path, so the same law gives the same bytes.
 
 ## The library
 
