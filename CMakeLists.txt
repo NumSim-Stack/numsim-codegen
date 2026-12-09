@@ -25,6 +25,7 @@ option(NUMSIM_CODEGEN_BUILD_TESTS "Build numsim-codegen tests" ON)
 option(NUMSIM_CODEGEN_BUILD_EXAMPLES "Build numsim-codegen examples" ON)
 option(NUMSIM_CODEGEN_USE_LOCAL_CAS "Use a local numsim-cas checkout (set NUMSIM_CAS_SOURCE_DIR)" OFF)
 option(NUMSIM_CODEGEN_BUILD_CAS_PARSER "Build numsim-cas with its string parser and the parser test" OFF)
+option(NUMSIM_CODEGEN_BUILD_MATLAW "Build the material-law front-end (.matlaw documents)" ${PROJECT_IS_TOP_LEVEL})
 option(NUMSIM_CODEGEN_WERROR "Treat first-party warnings as errors (forced on in Debug)" OFF)
 
 # First-party warning set (numsim_codegen_warnings INTERFACE target). Defined
@@ -182,6 +183,21 @@ set_target_properties(numsim_codegen PROPERTIES
     CXX_VISIBILITY_PRESET hidden
     VISIBILITY_INLINES_HIDDEN ON
 )
+
+# ─── Material-law front-end ─────────────────────────────────────────────────
+#
+# Material laws as text (docs/matlaw.md).
+if(NUMSIM_CODEGEN_BUILD_MATLAW)
+    add_library(numsim_codegen_matlaw STATIC
+        src/matlaw/text.cpp
+        )
+    add_library(numsim::codegen_matlaw ALIAS numsim_codegen_matlaw)
+    target_link_libraries(numsim_codegen_matlaw
+        PUBLIC numsim_codegen
+        PRIVATE numsim_codegen_warnings)
+    set_target_properties(numsim_codegen_matlaw PROPERTIES
+        POSITION_INDEPENDENT_CODE ON)
+endif()
 
 # ─── Tests ──────────────────────────────────────────────────────────────────
 
