@@ -1,7 +1,7 @@
 // Names, limits and expressions of a material law.
 #include "analysis.h"
 #include "expression.h"
-#include "typing.h"
+#include "values.h"
 
 #include <numsim_codegen/code_emit/leaf_collector.h>
 #include <numsim_codegen/matlaw/matlaw.h>
@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <new>
 #include <set>
 #include <string>
@@ -77,6 +78,7 @@ public:
         std::string(deformation_gradient_symbol), tensor_dim, tensor_rank);
     m_symbols.emplace(std::string(deformation_gradient_symbol), std::move(f));
     declare_parameters();
+    start_value_check();
     declare_definitions();
     bool const energy = resolve_energy().has_value();
     report_unused();
@@ -297,6 +299,20 @@ private:
     }
   }
 
+  // The parameters with their defaults, for the checks of values.
+  void start_value_check() {
+    std::vector<std::pair<scalar_h, double>> parameters;
+    for (auto const &p : m_law.parameters) {
+      auto const it = m_symbols.find(p.name);
+      if (it == m_symbols.end() || !it->second.resolved ||
+          it->second.what != symbol::role::parameter)
+        continue;
+      parameters.emplace_back(std::get<scalar_h>(it->second.expr),
+                              p.default_value);
+    }
+    m_values = std::make_unique<value_check>(std::move(parameters));
+  }
+
   void declare_definitions() {
     // Names of all definitions, to tell a forward reference from a typo.
     for (std::size_t i = 0; i < m_law.definitions.size(); ++i)
@@ -493,6 +509,11 @@ private:
     }
     if (auto const bad = type_expression(text, tokens, tree, names, result.expr))
       return refuse(*bad);
+    // What numsim-cas made of it: constants it merged, divisors it kept.
+    if (auto const bad = m_values->check(result.expr))
+      return refuse({0, bad->code, bad->message});
+    if (auto const &problem = m_values->default_problem())
+      m_out.warning("unguarded-domain", at(0), prefix + *problem);
     note_domains(text, tokens, tree, at);
     return result;
   }
@@ -643,6 +664,7 @@ private:
   std::set<std::string, std::less<>> m_energy_references;
   bool m_energy_resolved = false;
   std::map<std::string, source_position> m_unguarded; // first use of each
+  std::unique_ptr<value_check> m_values;
 };
 
 } // namespace
