@@ -37,7 +37,7 @@ private:
 // Where each byte of a statement came from in the document.
 using origin = std::vector<source_position>;
 
-// Statements, order, names and expressions.
+// Statements, order, numbers and strings.
 [[nodiscard]] law read_document(std::string_view text, sink &out);
 
 // Whitespace runs collapsed to one space, ends trimmed.

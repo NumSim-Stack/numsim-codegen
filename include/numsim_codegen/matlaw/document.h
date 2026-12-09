@@ -19,6 +19,7 @@ inline constexpr int format_version = 1;
 // Hard limits of the format; exceeding one is an error, never a truncation.
 struct limits {
   static constexpr std::size_t input_bytes = 262144;
+  static constexpr std::size_t parameters = 256;
   static constexpr std::size_t definitions = 256;
 };
 
@@ -94,7 +95,7 @@ struct parse_result {
   [[nodiscard]] bool ok() const { return document.has_value(); }
 };
 
-// Reads the statements of a document: version, order, names and expressions.
+// Reads the statements of a document: version, order, numbers and texts.
 // Expressions are kept as text. Mistakes come back as diagnostics; nothing is
 // thrown for them.
 [[nodiscard]] parse_result read_matlaw(std::string_view text,

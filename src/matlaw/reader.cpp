@@ -1,8 +1,8 @@
 // Statement-level reader of a material-law document.
 #include "detail.h"
 
-#include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -34,6 +34,7 @@ public:
   [[nodiscard]] bool at_end() const { return m_i >= m_s.text.size(); }
   [[nodiscard]] char peek() const { return m_s.text[m_i]; }
   void advance() { ++m_i; }
+  [[nodiscard]] std::size_t offset() const { return m_i; }
 
   // Position of the current byte; one past the last byte at the end.
   [[nodiscard]] source_position position() const { return position(m_i); }
@@ -58,10 +59,33 @@ public:
     return m_s.text.substr(begin, m_i - begin);
   }
 
+  [[nodiscard]] statement const &source() const { return m_s; }
+
 private:
   statement const &m_s;
   std::size_t m_i = 0;
 };
+
+// digits [. digits] | . digits, optional exponent, optional sign in front.
+bool is_number_syntax(std::string_view s) {
+  std::size_t i = 0;
+  if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+  std::size_t digits = 0;
+  while (i < s.size() && is_digit(s[i])) ++i, ++digits;
+  if (i < s.size() && s[i] == '.') {
+    ++i;
+    while (i < s.size() && is_digit(s[i])) ++i, ++digits;
+  }
+  if (digits == 0) return false;
+  if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
+    ++i;
+    if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
+    std::size_t exponent_digits = 0;
+    while (i < s.size() && is_digit(s[i])) ++i, ++exponent_digits;
+    if (exponent_digits == 0) return false;
+  }
+  return i == s.size();
+}
 
 class reader {
 public:
@@ -118,8 +142,20 @@ private:
       if (end == std::string_view::npos) end = m_text.size();
       m_pos = end < m_text.size() ? end + 1 : end;
 
-      // The comment starts at the first '#'.
-      std::size_t stop = std::min(m_text.find('#', begin), end);
+      // The comment starts at the first '#' outside a quoted string.
+      std::size_t stop = end;
+      bool quoted = false;
+      std::size_t quote = begin;
+      for (std::size_t i = begin; i < end; ++i) {
+        if (m_text[i] == '"') {
+          quoted = !quoted;
+          quote = i;
+        }
+        if (m_text[i] == '#' && !quoted) {
+          stop = i;
+          break;
+        }
+      }
       while (stop > begin && (is_space(m_text[stop - 1]))) --stop;
 
       bool const continued = stop > begin && m_text[stop - 1] == '\\';
@@ -143,6 +179,14 @@ private:
         s.where.push_back(at);
       }
       if (!continued) break;
+      if (quoted) {
+        if (!bad)
+          m_out.error("unterminated-string",
+                      source_position{m_line, quote - begin + 1},
+                      "a text ends on the line it starts on; it cannot be "
+                      "continued with `\\`");
+        bad = true; // the lines it runs over are dropped with it
+      }
       // The line break of a continuation counts as one space.
       source_position const at{m_line, stop - begin};
       s.text.push_back(' ');
@@ -205,8 +249,8 @@ private:
     std::string const key = c.word();
     if (key.empty() || (!c.at_end() && !is_space(c.peek()) && c.peek() != '=')) {
       m_out.error("malformed-statement", start,
-                  "a statement starts with a key: name, kinematics, let or "
-                  "energy");
+                  "a statement starts with a key: name, kinematics, "
+                  "parameter, let or energy");
       m_dropped_statement = true;
       return;
     }
@@ -219,6 +263,8 @@ private:
     } else if (key == "kinematics") {
       read_header_value(c, start, key, m_seen_kinematics, m_law.kinematics,
                         m_law.kinematics_position);
+    } else if (key == "parameter") {
+      read_parameter(c, start);
     } else if (key == "let") {
       read_definition(c, start);
     } else if (key == "energy") {
@@ -226,13 +272,14 @@ private:
     } else {
       m_out.error("unknown-key", start,
                   "unknown key '" + key +
-                      "'; this reader knows name, kinematics, let and "
-                      "energy");
+                      "'; format version 1 has name, kinematics, parameter, "
+                      "let and energy");
       m_dropped_statement = true;
     }
   }
 
-  // Statements come in the order: name/kinematics, definitions, energy.
+  // Statements come in the order: name/kinematics, parameters, definitions,
+  // energy.
   bool in_order(int stage, source_position at, std::string_view key) {
     if (m_seen_energy) {
       m_out.error("statement-order", at,
@@ -241,12 +288,12 @@ private:
       return false;
     }
     if (stage < m_stage) {
-      static constexpr char const *later[] = {"", "", "let"};
+      static constexpr char const *later[] = {"", "parameter", "let"};
       m_out.error("statement-order", at,
                   "`" + std::string(key) + "` after the first `" +
                       later[m_stage] +
-                      "`; the order is name and kinematics, definitions, "
-                      "energy");
+                      "`; the order is name and kinematics, parameters, "
+                      "definitions, energy");
       return false;
     }
     m_stage = stage;
@@ -294,6 +341,101 @@ private:
       return false;
     }
     c.advance();
+    return true;
+  }
+
+  bool read_number(cursor &c, double &value) {
+    c.skip_space();
+    auto const at = c.position();
+    std::string const token = c.chunk();
+    if (!is_number_syntax(token)) {
+      m_out.error("invalid-number", at,
+                  token.empty() ? std::string("expected a number")
+                                : "'" + token + "' is not a number");
+      return false;
+    }
+    std::string_view digits = token;
+    if (digits.front() == '+') digits.remove_prefix(1);
+    auto const r =
+        std::from_chars(digits.data(), digits.data() + digits.size(), value);
+    if (r.ec != std::errc{} || r.ptr != digits.data() + digits.size() ||
+        !std::isfinite(value)) {
+      m_out.error("invalid-number", at,
+                  "'" + token + "' is outside the range of a double");
+      return false;
+    }
+    return true;
+  }
+
+  void read_parameter(cursor &c, source_position start) {
+    if (!in_order(1, start, "parameter")) return;
+    parameter p;
+    if (!read_name_and_equals(c, "parameter", p.name, p.position)) return;
+    if (!read_number(c, p.default_value)) return;
+    bool has_doc = false;
+    for (;;) {
+      c.skip_space();
+      if (c.at_end()) break;
+      auto const at = c.position();
+      std::string const attribute = c.word();
+      if (attribute == "min" || attribute == "max") {
+        auto &slot = attribute == "min" ? p.min : p.max;
+        if (slot) {
+          m_out.error("malformed-statement", at,
+                      "`" + attribute + "` is given more than once");
+          return;
+        }
+        double value = 0.0;
+        if (!read_number(c, value)) return;
+        slot = value;
+      } else if (attribute == "doc") {
+        if (has_doc) {
+          m_out.error("malformed-statement", at,
+                      "`doc` is given more than once");
+          return;
+        }
+        has_doc = true;
+        if (!read_string(c, p.doc)) return;
+      } else {
+        m_out.error("malformed-statement", at,
+                    "expected `min <number>`, `max <number>` or `doc "
+                    "\"text\"` after the default value");
+        return;
+      }
+    }
+    if (m_law.parameters.size() >= limits::parameters) {
+      if (!m_too_many_parameters)
+        m_out.error("too-many-parameters", start,
+                    "more than " + std::to_string(limits::parameters) +
+                        " parameters");
+      m_too_many_parameters = true;
+      return;
+    }
+    m_law.parameters.push_back(std::move(p));
+  }
+
+  bool read_string(cursor &c, std::string &value) {
+    c.skip_space();
+    auto const at = c.position();
+    if (c.at_end() || c.peek() != '"') {
+      m_out.error("malformed-statement", at,
+                  "expected a double-quoted text after `doc`");
+      return false;
+    }
+    c.advance();
+    std::size_t const begin = c.offset();
+    while (!c.at_end() && c.peek() != '"') c.advance();
+    if (c.at_end()) {
+      m_out.error("unterminated-string", at, "the text has no closing '\"'");
+      return false;
+    }
+    value = c.source().text.substr(begin, c.offset() - begin);
+    c.advance();
+    if (!c.at_end() && !is_space(c.peek())) {
+      m_out.error("malformed-statement", c.position(),
+                  "unexpected text after the closing '\"'");
+      return false;
+    }
     return true;
   }
 
@@ -367,6 +509,7 @@ private:
   bool m_seen_kinematics = false;
   bool m_seen_energy = false;
   bool m_dropped_statement = false;
+  bool m_too_many_parameters = false;
   bool m_too_many_definitions = false;
 };
 
