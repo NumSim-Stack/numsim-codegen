@@ -89,7 +89,8 @@ bool is_number_syntax(std::string_view s) {
 
 class reader {
 public:
-  reader(std::string_view text, sink &out) : m_text(text), m_out(out) {}
+  reader(std::string_view text, sink &out, origins &where)
+      : m_text(text), m_out(out), m_where(where) {}
 
   law run() {
     if (m_text.size() > limits::input_bytes) {
@@ -440,7 +441,7 @@ private:
   }
 
   // The rest of the statement as an expression, whitespace collapsed.
-  void read_expression(cursor &c, std::string &text,
+  void read_expression(cursor &c, std::string &text, origin &where,
                        source_position &position) {
     c.skip_space();
     position = c.position();
@@ -450,9 +451,13 @@ private:
         pending_space = !text.empty();
         continue;
       }
-      if (pending_space) text.push_back(' ');
+      if (pending_space) {
+        text.push_back(' ');
+        where.push_back(c.position(c.offset() - 1));
+      }
       pending_space = false;
       text.push_back(c.peek());
+      where.push_back(c.position());
     }
   }
 
@@ -460,8 +465,9 @@ private:
     if (!in_order(2, start, "let")) return;
     definition d;
     if (!read_name_and_equals(c, "let", d.name, d.position)) return;
+    origin where;
     source_position at;
-    read_expression(c, d.expression, at);
+    read_expression(c, d.expression, where, at);
     if (d.expression.empty()) {
       m_out.error("empty-expression", at,
                   "definition '" + d.name + "' has no expression");
@@ -476,6 +482,7 @@ private:
       return;
     }
     m_law.definitions.push_back(std::move(d));
+    m_where.definitions.push_back(std::move(where));
   }
 
   void read_energy(cursor &c, source_position start) {
@@ -492,7 +499,7 @@ private:
       return;
     }
     c.advance();
-    read_expression(c, m_law.energy, m_law.energy_position);
+    read_expression(c, m_law.energy, m_where.energy, m_law.energy_position);
     if (m_law.energy.empty())
       m_out.error("empty-expression", m_law.energy_position,
                   "`energy` has no expression");
@@ -500,6 +507,7 @@ private:
 
   std::string_view m_text;
   sink &m_out;
+  origins &m_where;
   law m_law;
   std::size_t m_pos = 0;
   std::size_t m_line = 0;
@@ -515,8 +523,8 @@ private:
 
 } // namespace
 
-law read_document(std::string_view text, sink &out) {
-  return reader(text, out).run();
+law read_document(std::string_view text, sink &out, origins &where) {
+  return reader(text, out, where).run();
 }
 
 } // namespace detail
@@ -524,7 +532,8 @@ law read_document(std::string_view text, sink &out) {
 parse_result read_matlaw(std::string_view text, std::string_view filename) {
   parse_result result;
   detail::sink out{std::string(filename), result.diagnostics};
-  law document = detail::read_document(text, out);
+  detail::origins where;
+  law document = detail::read_document(text, out, where);
   if (out.errors() == 0) result.document = std::move(document);
   detail::sort_diagnostics(result.diagnostics);
   return result;
