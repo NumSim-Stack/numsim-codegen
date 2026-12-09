@@ -6,15 +6,11 @@
 #include <cstdio>
 #include <string>
 
-namespace numsim::codegen::matlaw::detail {
+namespace numsim::codegen::matlaw {
+
+namespace detail {
 
 namespace {
-
-bool is_alpha(char c) {
-  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-}
-bool is_digit(char c) { return c >= '0' && c <= '9'; }
-bool is_word(char c) { return is_alpha(c) || is_digit(c) || c == '_'; }
 
 // One logical statement: its bytes and where each came from.
 struct statement {
@@ -99,9 +95,8 @@ public:
   law run() {
     if (m_text.size() > limits::input_bytes) {
       m_out.error("input-too-large", {},
-                  "the document has " + std::to_string(m_text.size()) +
-                      " bytes; the limit is " +
-                      std::to_string(limits::input_bytes));
+                  "the document is larger than the limit of " +
+                      std::to_string(limits::input_bytes) + " bytes");
       return std::move(m_law);
     }
     if (m_text.starts_with("\xEF\xBB\xBF")) m_pos = 3; // UTF-8 byte order mark
@@ -116,7 +111,7 @@ public:
       read_statement(s);
     }
     source_position const end{m_line == 0 ? 1 : m_line, 1};
-    // A statement dropped for its bytes may be the one that seems missing.
+    // A statement that was refused may be the one that seems missing.
     if (m_dropped_statement) return std::move(m_law);
     if (!m_seen_version) {
       m_out.error("missing-version", end,
@@ -151,8 +146,12 @@ private:
       // The comment starts at the first '#' outside a quoted string.
       std::size_t stop = end;
       bool quoted = false;
+      std::size_t quote = begin;
       for (std::size_t i = begin; i < end; ++i) {
-        if (m_text[i] == '"') quoted = !quoted;
+        if (m_text[i] == '"') {
+          quoted = !quoted;
+          quote = i;
+        }
         if (m_text[i] == '#' && !quoted) {
           stop = i;
           break;
@@ -181,6 +180,14 @@ private:
         s.where.push_back(at);
       }
       if (!continued) break;
+      if (quoted) {
+        if (!bad)
+          m_out.error("unterminated-string",
+                      source_position{m_line, quote - begin + 1},
+                      "a text ends on the line it starts on; it cannot be "
+                      "continued with `\\`");
+        bad = true; // the lines it runs over are dropped with it
+      }
       // The line break of a continuation counts as one space.
       source_position const at{m_line, stop - begin};
       s.text.push_back(' ');
@@ -214,7 +221,8 @@ private:
     auto const at = c.position();
     std::string const number = c.chunk();
     c.skip_space();
-    bool digits = !number.empty() && number.size() <= 9;
+    bool digits = !number.empty() && number.size() <= 9 &&
+                  (number.size() == 1 || number.front() != '0');
     for (char const ch : number) digits = digits && is_digit(ch);
     if (!digits || !c.at_end()) {
       m_out.error("malformed-version", at,
@@ -244,6 +252,7 @@ private:
       m_out.error("malformed-statement", start,
                   "a statement starts with a key: name, kinematics, "
                   "parameter, let or energy");
+      m_dropped_statement = true;
       return;
     }
     if (key == "matlaw") {
@@ -266,6 +275,7 @@ private:
                   "unknown key '" + key +
                       "'; format version 1 has name, kinematics, parameter, "
                       "let and energy");
+      m_dropped_statement = true;
     }
   }
 
@@ -517,4 +527,16 @@ law read_document(std::string_view text, sink &out, origins &where) {
   return reader(text, out, where).run();
 }
 
-} // namespace numsim::codegen::matlaw::detail
+} // namespace detail
+
+parse_result read_matlaw(std::string_view text, std::string_view filename) {
+  parse_result result;
+  detail::sink out{std::string(filename), result.diagnostics};
+  detail::origins where;
+  law document = detail::read_document(text, out, where);
+  if (out.errors() == 0) result.document = std::move(document);
+  detail::sort_diagnostics(result.diagnostics);
+  return result;
+}
+
+} // namespace numsim::codegen::matlaw

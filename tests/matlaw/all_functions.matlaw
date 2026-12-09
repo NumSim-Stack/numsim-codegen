@@ -1,5 +1,6 @@
-# Uses every function of format version 1 once; the end-to-end gate compiles
-# the generated material and checks its tangent.
+# Uses every function of format version 1 in a power or a product, so that
+# its first and second derivative are generated; the end-to-end gate compiles
+# the material and checks its tangent.
 matlaw 1
 
 name       AllFunctions
@@ -8,15 +9,23 @@ kinematics finite_strain
 parameter a = 0.7
 parameter b = 1.3
 
-let s = sin(a) + cos(a) + tan(a) + asin(a) + acos(a) + atan(a) + sinh(a) \
-      + cosh(a) + tanh(a) + asinh(a) + acosh(b) + atanh(a) + exp(a) + log(b) \
-      + log10(b) + sqrt(b) + abs(a) + sign(a) + max(a, b) + min(a, b) + pow(b, a)
+let s = pow(sin(a), 2) + pow(cos(a), 2) + pow(tan(a), 2) + pow(asin(a), 2) \
+      + pow(acos(a), 2) + pow(atan(a), 2) + pow(sinh(a), 2) + pow(cosh(a), 2) \
+      + pow(tanh(a), 2) + pow(asinh(a), 2) + pow(acosh(b), 2) \
+      + pow(atanh(a), 2) + pow(exp(a), 2) + pow(log(b), 2) + pow(log10(b), 2) \
+      + pow(sqrt(b), 3) + pow(abs(a), 2) + pow(sign(a), 2) \
+      + pow(max(a, b), 2) + pow(min(a, b), 2)
 let I = identity_tensor(3, 2)
 let C = inner_product(trans(F), [2], F, [1])
 let E = (C - I)/2
 let J = det(F)
 
-energy = s*dot(dev(E)) + trace(vol(sym(E)))*tr(E) + norm(skew(F) + I) \
-       + dot_product(E, [1, 2], inv(C), [1, 2]) \
-       + first_invariant(C)*exp(-dot(C)/10) \
-       + sqrt(third_invariant(C)) + log(J)*pow(J, a)
+energy = s*pow(dot(dev(E)), 2) \
+       + pow(trace(vol(sym(E))), 2)*tr(E) \
+       + pow(norm(skew(F) + I), 2)*J \
+       + pow(tr(inner_product(E, [2], inv(C), [1])), 2) \
+       + pow(first_invariant(C), 2)*exp(-dot(C)/10) \
+       + pow(sqrt(third_invariant(C)), 3) + pow(log(J), 2)*pow(J, a) \
+       + pow(tr(trans(F) + identity_tensor(3, 2)), 2)*det(C) \
+       + pow(dot_product(E, [1, 2], F, [2, 1]), 2) \
+       + dot_product(F, [1, 2], C, [1, 2])*log(dot_product(C, [2, 1], C, [2, 1]))

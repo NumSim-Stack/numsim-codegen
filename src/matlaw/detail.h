@@ -1,17 +1,13 @@
 #ifndef NUMSIM_CODEGEN_SRC_MATLAW_DETAIL_H
 #define NUMSIM_CODEGEN_SRC_MATLAW_DETAIL_H
 
-#include <numsim_codegen/matlaw/matlaw.h>
+#include <numsim_codegen/matlaw/document.h>
 
 #include <cstddef>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
-
-namespace numsim::codegen {
-class ConstitutiveModel;
-}
 
 namespace numsim::codegen::matlaw::detail {
 
@@ -49,20 +45,26 @@ struct origins {
   origin energy;
 };
 
-// Syntax only: statements, order, numbers and strings. Names and expressions
-// are checked by analyze().
+// Statements, order, numbers and strings; `where` receives the position of
+// every byte of every expression.
 [[nodiscard]] law read_document(std::string_view text, sink &out,
                                 origins &where);
-
-// Names, limits and every expression. With `model`, also binds the leaves and
-// derives stress and tangent into it; `where` may be null (a law built in code).
-void analyze(law const &document, origins const *where, sink &out,
-             std::optional<ConstitutiveModel> *model);
 
 // Whitespace runs collapsed to one space, ends trimmed.
 [[nodiscard]] std::string normalize_expression(std::string_view text);
 
 [[nodiscard]] bool is_space(char c);
+
+[[nodiscard]] constexpr bool is_alpha(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+[[nodiscard]] constexpr bool is_digit(char c) { return c >= '0' && c <= '9'; }
+[[nodiscard]] constexpr bool is_word(char c) {
+  return is_alpha(c) || is_digit(c) || c == '_';
+}
+
+// `text` as a JSON string literal, quotes included.
+[[nodiscard]] std::string json_string(std::string_view text);
 
 // Sorts by position; diagnostics without a line come last, in their order.
 void sort_diagnostics(std::vector<diagnostic> &diagnostics);

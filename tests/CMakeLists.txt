@@ -521,59 +521,8 @@ if(_ncg_materials_inc AND _ncg_core_inc)
         PRIVATE numsim_codegen_warnings_light GTest::gtest GTest::gtest_main)
     gtest_discover_tests(numsim_stateless_check_driver)
 
-    # Material-law front-end: numsim_matlaw generates the example laws from
-    # their text; the driver compares them with a C++ recipe, with the
-    # hand-written neo_hooke and with finite differences.
-    if(NUMSIM_CODEGEN_BUILD_CAS_PARSER)
-        add_executable(generate_matlaw_check generated/generate_matlaw_check.cpp)
-        target_link_libraries(generate_matlaw_check
-            PRIVATE numsim::codegen numsim_codegen_warnings)
-        set(_ncg_matlaw_out ${CMAKE_CURRENT_BINARY_DIR}/generated/matlaw)
-        set(_ncg_matlaw_examples ${CMAKE_SOURCE_DIR}/examples/matlaw)
-        set(_ncg_matlaw_headers
-            ${_ncg_matlaw_out}/include/materials/NeoHooke.h
-            ${_ncg_matlaw_out}/include/materials/MooneyRivlin.h
-            ${_ncg_matlaw_out}/include/materials/Yeoh.h
-            ${_ncg_matlaw_out}/include/materials/AllFunctions.h)
-        add_custom_command(
-            OUTPUT ${_ncg_matlaw_headers}
-                   ${_ncg_matlaw_out}/include/materials/NeoHookeRecipe.h
-            COMMAND $<TARGET_FILE:numsim_matlaw>
-                    ${_ncg_matlaw_examples}/neo_hooke.matlaw
-                    --target numsim_material --out ${_ncg_matlaw_out} --force
-            COMMAND $<TARGET_FILE:numsim_matlaw>
-                    ${_ncg_matlaw_examples}/mooney_rivlin.matlaw
-                    --target numsim_material --out ${_ncg_matlaw_out} --force
-            COMMAND $<TARGET_FILE:numsim_matlaw>
-                    ${_ncg_matlaw_examples}/yeoh.matlaw
-                    --target numsim_material --out ${_ncg_matlaw_out} --force
-            COMMAND $<TARGET_FILE:numsim_matlaw>
-                    ${CMAKE_CURRENT_SOURCE_DIR}/matlaw/all_functions.matlaw
-                    --target numsim_material --out ${_ncg_matlaw_out} --force
-            COMMAND $<TARGET_FILE:generate_matlaw_check>
-                    ${_ncg_matlaw_out}/include/materials/NeoHookeRecipe.h
-            DEPENDS numsim_matlaw generate_matlaw_check
-                    ${CMAKE_CURRENT_SOURCE_DIR}/matlaw/all_functions.matlaw
-                    ${_ncg_matlaw_examples}/neo_hooke.matlaw
-                    ${_ncg_matlaw_examples}/mooney_rivlin.matlaw
-                    ${_ncg_matlaw_examples}/yeoh.matlaw
-            COMMENT "Generating the example material laws via numsim_matlaw"
-            VERBATIM)
-        add_executable(matlaw_check_driver
-            generated/matlaw_check_driver.cpp
-            ${_ncg_matlaw_headers}
-            ${_ncg_matlaw_out}/include/materials/NeoHookeRecipe.h)
-        target_include_directories(matlaw_check_driver SYSTEM PRIVATE
-            ${_ncg_materials_inc}
-            ${_ncg_core_inc}
-            ${eigen3_SOURCE_DIR}
-            ${tmech_SOURCE_DIR}/include)
-        target_include_directories(matlaw_check_driver PRIVATE
-            ${_ncg_matlaw_out}/include/materials)
-        target_link_libraries(matlaw_check_driver
-            PRIVATE numsim_codegen_warnings_light GTest::gtest GTest::gtest_main)
-        gtest_discover_tests(matlaw_check_driver)
-    endif()
+    # The material-law tests (matlaw/) compile generated materials as well.
+    set(_ncg_matlaw_e2e ON)
     message(STATUS "Phase B e2e gate ENABLED")
 else()
     message(STATUS "Phase B e2e gate SKIPPED: no local checkout at "
@@ -749,24 +698,8 @@ if(NUMSIM_CODEGEN_BUILD_CAS_PARSER)
         PRIVATE numsim::codegen NumSim_CAS::Parser
                 numsim_codegen_warnings GTest::gtest)
     gtest_discover_tests(numsim_cas_parser_test)
+endif()
 
-    # Material-law front-end: reader, writer, diagnostics, limits, fuzzing.
-    add_executable(numsim_matlaw_tests MatlawTest.cpp main.cpp)
-    target_link_libraries(numsim_matlaw_tests
-        PRIVATE numsim::codegen_matlaw numsim_codegen_warnings GTest::gtest)
-    target_compile_definitions(numsim_matlaw_tests
-        PRIVATE NUMSIM_CODEGEN_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
-    gtest_discover_tests(numsim_matlaw_tests)
-
-    # numsim_matlaw as a separate process: exit codes, JSON, files.
-    foreach(_ncg_case IN ITEMS
-            describe check invalid_law usage generate generation_error)
-        add_test(NAME numsim_matlaw_cli_${_ncg_case}
-            COMMAND ${CMAKE_COMMAND}
-                -DTOOL=$<TARGET_FILE:numsim_matlaw>
-                -DEXAMPLES=${CMAKE_SOURCE_DIR}/examples/matlaw
-                -DWORK=${CMAKE_CURRENT_BINARY_DIR}/matlaw_cli
-                -DCASE=${_ncg_case}
-                -P ${CMAKE_CURRENT_SOURCE_DIR}/matlaw/cli_test.cmake)
-    endforeach()
+if(NUMSIM_CODEGEN_BUILD_MATLAW)
+    add_subdirectory(matlaw)
 endif()

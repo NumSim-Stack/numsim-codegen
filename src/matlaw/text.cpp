@@ -128,6 +128,8 @@ std::size_t utf8_length(std::string_view s, std::size_t i) {
 
 } // namespace
 
+namespace detail {
+
 std::string json_string(std::string_view text) {
   std::string out = "\"";
   for (std::size_t i = 0; i < text.size();) {
@@ -156,6 +158,8 @@ std::string json_string(std::string_view text) {
   return out;
 }
 
+} // namespace detail
+
 std::string format_diagnostic(diagnostic const &d) {
   std::string out = d.file;
   if (d.line != 0) {
@@ -177,11 +181,11 @@ std::string diagnostics_to_json(std::span<diagnostic const> diagnostics) {
     first = false;
     out += "    {\"severity\": ";
     out += d.level == severity::error ? "\"error\"" : "\"warning\"";
-    out += ", \"code\": " + json_string(d.code);
-    out += ", \"file\": " + json_string(d.file);
+    out += ", \"code\": " + detail::json_string(d.code);
+    out += ", \"file\": " + detail::json_string(d.file);
     out += ", \"line\": " + std::to_string(d.line);
     out += ", \"column\": " + std::to_string(d.column);
-    out += ", \"message\": " + json_string(d.message) + "}";
+    out += ", \"message\": " + detail::json_string(d.message) + "}";
   }
   out += first ? "]\n}\n" : "\n  ]\n}\n";
   return out;
