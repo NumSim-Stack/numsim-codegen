@@ -217,7 +217,8 @@ type_expression(std::string_view text, std::vector<token> const &tokens,
       return leaves.apply(std::visit(
           [](auto const &e) -> value { return e; },
           cas::parser::parse(
-              rewrite(text, tokens, names, zeros, n.first, n.last, nullptr), table)));
+              rewrite(text, tokens, names, zeros, n.first, n.last, nullptr),
+              table)));
     };
     // Operands come before their operator, so a zero is known when the
     // product that holds it is met.
@@ -275,15 +276,14 @@ type_expression(std::string_view text, std::vector<token> const &tokens,
       if (n.what == node::kind::binary && n.op == '/') {
         if (!child(1).constant && is_zero(part(child(1)))) {
           return lex_error{where, "division-by-zero",
-                      "division by an expression that is zero"};
+                           "division by an expression that is zero"};
         }
       } else if (power) {
         auto const &exponent = child(1).constant;
         if (exponent && *exponent < 0.0 && !child(0).constant &&
             is_zero(part(child(0)))) {
           return lex_error{where, "division-by-zero",
-                      "a negative power of an expression that is "
-                               "zero"};
+                           "a negative power of an expression that is zero"};
         }
       } else if (name == "log" || name == "log10" || name == "exp" ||
                  name == "sqrt") {
@@ -291,14 +291,13 @@ type_expression(std::string_view text, std::vector<token> const &tokens,
         auto const argument = part(child(0));
         if (std::holds_alternative<tensor_h>(argument)) {
           return lex_error{where, "unsupported-function",
-                      std::string(name) +
-                          " of a tensor is not part of format version 1; "
-                          "its argument must be scalar-valued"};
+                           std::string(name) +
+                               " of a tensor is not part of format version 1; "
+                               "its argument must be scalar-valued"};
         }
         if (name.starts_with("log") && is_zero(argument)) {
           return lex_error{where, "non-finite-constant",
-                      "the logarithm of an expression that is "
-                               "zero"};
+                           "the logarithm of an expression that is zero"};
         }
       }
     }

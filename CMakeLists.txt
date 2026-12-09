@@ -199,6 +199,7 @@ if(NUMSIM_CODEGEN_BUILD_MATLAW)
         src/matlaw/expression.cpp
         src/matlaw/analysis.cpp
         src/matlaw/typing.cpp
+        src/matlaw/values.cpp
         src/matlaw/build_model.cpp
         src/matlaw/cost.cpp
         )

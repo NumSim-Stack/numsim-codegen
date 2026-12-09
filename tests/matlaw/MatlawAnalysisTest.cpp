@@ -237,6 +237,39 @@ TEST(MatlawAnalysis, Warnings) {
                       "unguarded-domain@9:23"}));
 }
 
+// Each function the target emits without a domain check is named once, also
+// when its argument is an expression of the parameters only.
+TEST(MatlawAnalysis, UnguardedFunctions) {
+  auto const warned = [](std::string const &body) {
+    auto const r = parse_matlaw(with_body("parameter p = 0.5\nparameter q = 2\n" +
+                                          body + "\n"));
+    EXPECT_TRUE(r.ok()) << body;
+    std::vector<std::string> seen;
+    for (auto const &d : r.diagnostics)
+      if (d.code != "unused-parameter")
+        seen.push_back(d.code + ": " +
+                     d.message.substr(0, d.message.find(" is generated")));
+    return seen;
+  };
+  for (std::string const f : {"asin", "acos", "atanh", "log", "sqrt"})
+    EXPECT_EQ(warned("energy = tr(F)*" + f + "(p*q - 0.9)"),
+              (std::vector<std::string>{"unguarded-domain: " + f}));
+  EXPECT_EQ(warned("energy = tr(F)*acosh(q*q)"),
+            (std::vector<std::string>{"unguarded-domain: acosh"}));
+  for (std::string const e : {"tr(F)/p", "tr(F)/(p - q)", "tr(F)*p^-1",
+                              "tr(F)*pow(q - p, -2)"})
+    EXPECT_EQ(warned("energy = " + e),
+              (std::vector<std::string>{
+                  "unguarded-domain: a division by an expression of the "
+                  "parameters"}))
+        << e;
+  // A divisor that is a number or depends on F is not the business of this
+  // warning.
+  for (std::string const e : {"tr(F)/2*p*q", "tr(F)/det(F)*p*q",
+                              "tr(F)*(p*q)^2", "pow(det(F), -1)*p*q"})
+    EXPECT_TRUE(warned("energy = " + e).empty()) << e;
+}
+
 TEST(MatlawAnalysis, SeveralErrorsAreReportedInOrder) {
   auto const r = parse_matlaw(with_body(
       "parameter F = 1\nlet a = foo(F)\nlet b = det(F) +\nenergy = zz\n"));

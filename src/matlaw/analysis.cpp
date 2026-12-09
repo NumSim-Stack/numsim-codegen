@@ -2,6 +2,7 @@
 #include "analysis.h"
 #include "cost.h"
 #include "expression.h"
+#include "values.h"
 
 #include <numsim_codegen/code_emit/leaf_collector.h>
 #include <numsim_codegen/matlaw/matlaw.h>
@@ -10,6 +11,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <memory>
 #include <new>
 #include <set>
 #include <string>
@@ -88,10 +90,12 @@ public:
     symbol f;
     f.what = symbol::role::input;
     f.resolved = true;
+    f.varies = true;
     f.expr = m_leaves.input();
     f.effort = cost{1.0, 1.0, 0.0, true};
     m_symbols.emplace(std::string(deformation_gradient_symbol), std::move(f));
     declare_parameters();
+    start_value_check();
     declare_definitions();
     auto energy = resolve_energy();
     report_unused();
@@ -108,6 +112,7 @@ private:
     std::size_t index = 0; // among the parameters or the definitions
     bool resolved = false; // false: a definition that failed
     bool zero = false;     // zero whatever F is
+    bool varies = false;   // depends on F
     value expr;
     std::size_t depth = 0;  // nesting with every definition expanded
     std::size_t tokens = 1; // tokens with every definition expanded
@@ -122,6 +127,7 @@ private:
     std::size_t depth = 0;
     std::size_t tokens = 0;
     std::optional<double> constant;
+    bool varies = false;
     cost effort;
     std::set<std::string, std::less<>> references;
   };
@@ -313,6 +319,23 @@ private:
     }
   }
 
+  // The parameters with their defaults, and F, for the checks of values.
+  void start_value_check() {
+    std::vector<std::pair<scalar_h, double>> parameters;
+    for (auto const &p : m_law.parameters) {
+      auto const it = m_symbols.find(p.name);
+      if (it == m_symbols.end() || !it->second.resolved ||
+          it->second.what != symbol::role::parameter)
+        continue;
+      parameters.emplace_back(std::get<scalar_h>(it->second.expr),
+                              p.default_value);
+    }
+    auto const &input =
+        m_symbols.find(deformation_gradient_symbol)->second.expr;
+    m_values = std::make_unique<value_check>(std::move(parameters),
+                                             std::get<tensor_h>(input), true);
+  }
+
   void declare_definitions() {
     // Names of all definitions, to tell a forward reference from a typo.
     for (std::size_t i = 0; i < m_law.definitions.size(); ++i)
@@ -357,6 +380,7 @@ private:
           s.depth = r->depth;
           s.tokens = r->tokens;
           s.constant = r->constant;
+          s.varies = r->varies;
           s.effort = r->effort;
         }
         s.references = std::move(r->references);
@@ -480,6 +504,7 @@ private:
         continue;
       }
       result.references.emplace(name);
+      result.varies = result.varies || it->second.varies;
       if (!it->second.resolved) {
         poisoned = true; // its own error is reported already
         continue;
@@ -521,6 +546,11 @@ private:
     }
     if (auto const bad = type_expression(text, tokens, tree, names, result.expr))
       return refuse(*bad);
+    // What numsim-cas made of it: constants it merged, divisors it kept.
+    if (auto const bad = m_values->check(result.expr))
+      return refuse({0, bad->code, bad->message});
+    if (auto const &problem = m_values->default_problem())
+      m_out.warning("unguarded-domain", at(0), prefix + *problem);
     note_domains(text, tokens, tree, at);
     return result;
   }
@@ -561,24 +591,49 @@ private:
   }
 
   // Functions the target emits without a domain check, unless their arguments
-  // are numbers: log, log10, sqrt, and a power whose exponent is not an
-  // integer.
+  // are numbers: log, log10, sqrt, asin, acos, acosh, atanh, a power whose
+  // exponent is not an integer, and a division by an expression of the
+  // parameters (a divisor that depends on F is the business of the law).
   template <class At>
   void note_domains(std::string_view text, std::vector<token> const &tokens,
                     syntax_tree const &tree, At const &at) {
+    // Operands come before their operator in `nodes`.
+    std::vector<char> varies(tree.nodes.size(), 0);
+    for (std::size_t i = 0; i < tree.nodes.size(); ++i) {
+      auto const &n = tree.nodes[i];
+      if (n.what == node::kind::name) {
+        auto const it = m_symbols.find(spelling(text, tokens[n.token]));
+        varies[i] = it != m_symbols.end() && it->second.varies;
+      }
+      for (auto const child : n.children)
+        varies[i] = varies[i] || varies[child];
+    }
+    auto const divides = [&](std::size_t divisor) {
+      return !tree.nodes[divisor].constant && varies[divisor] == 0;
+    };
     for (auto const &n : tree.nodes) {
       if (n.constant) continue;
       auto const where = at(tokens[n.token].begin);
-      if (n.what == node::kind::call) {
-        auto const name = spelling(text, tokens[n.token]);
-        if (name == "log" || name == "log10" || name == "sqrt")
-          note_unguarded(name, where);
-        else if (name == "pow" && n.children.size() == 2 &&
-                 !is_integer_constant(tree.nodes[n.children[1]]))
+      bool const power = (n.what == node::kind::binary && n.op == '^') ||
+                         (n.what == node::kind::call &&
+                          spelling(text, tokens[n.token]) == "pow" &&
+                          n.children.size() == 2);
+      if (power) {
+        auto const &exponent = tree.nodes[n.children[1]];
+        if (!is_integer_constant(exponent))
           note_unguarded("pow", where);
-      } else if (n.what == node::kind::binary && n.op == '^' &&
-                 !is_integer_constant(tree.nodes[n.children[1]])) {
-        note_unguarded("pow", where);
+        else if (*exponent.constant < 0.0 && divides(n.children[0]))
+          note_unguarded("division", where);
+      } else if (n.what == node::kind::call) {
+        static constexpr std::array<std::string_view, 7> unguarded{
+            "acos", "acosh", "asin", "atanh", "log", "log10", "sqrt"};
+        auto const name = spelling(text, tokens[n.token]);
+        if (std::find(unguarded.begin(), unguarded.end(), name) !=
+            unguarded.end())
+          note_unguarded(name, where);
+      } else if (n.what == node::kind::binary && n.op == '/' &&
+                 divides(n.children[1])) {
+        note_unguarded("division", where);
       }
     }
   }
@@ -628,6 +683,10 @@ private:
               ? std::string("a power with a non-integer exponent is generated "
                             "without a domain check: a negative base gives "
                             "NaN, not an error")
+          : function == "division"
+              ? std::string("a division by an expression of the parameters is "
+                            "generated without a check: a divisor of zero "
+                            "gives an infinite or NaN result, not an error")
               : function + " is generated without a domain check: an argument "
                            "outside its domain gives NaN, not an error");
     }
@@ -643,6 +702,7 @@ private:
   std::set<std::string, std::less<>> m_energy_references;
   bool m_energy_resolved = false;
   std::map<std::string, source_position> m_unguarded; // first use of each
+  std::unique_ptr<value_check> m_values;
 };
 
 } // namespace

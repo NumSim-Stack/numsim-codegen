@@ -7,6 +7,7 @@ add_executable(numsim_matlaw_tests
     MatlawTypingTest.cpp
     MatlawBuildTest.cpp
     MatlawCostTest.cpp
+    MatlawValuesTest.cpp
     )
 # The tests reach the layers below the public headers as well.
 target_include_directories(numsim_matlaw_tests
@@ -59,6 +60,14 @@ if(_ncg_matlaw_e2e)
         PRIVATE numsim_codegen_warnings_light GTest::gtest GTest::gtest_main)
     gtest_discover_tests(matlaw_check_driver)
 endif()
+
+# Running out of memory in the library, at every step: a binary of its own,
+# as it replaces the global allocation functions.
+add_executable(numsim_matlaw_memory_tests MatlawMemoryTest.cpp)
+target_link_libraries(numsim_matlaw_memory_tests
+    PRIVATE numsim::codegen_matlaw numsim_codegen_warnings
+            GTest::gtest GTest::gtest_main)
+gtest_discover_tests(numsim_matlaw_memory_tests)
 
 # numsim_matlaw as a separate process: exit codes, JSON, files.
 foreach(_ncg_case IN ITEMS

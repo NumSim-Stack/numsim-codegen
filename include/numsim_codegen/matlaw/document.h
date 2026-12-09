@@ -37,6 +37,8 @@ struct limits {
   static constexpr std::size_t expanded_tokens = 20000;
   // Estimated size of the second derivative of the energy (a heuristic).
   static constexpr std::size_t derivative_cost = 50000;
+  // Distinct operations of the derived stress and tangent together.
+  static constexpr std::size_t derived_nodes = 100000;
 };
 
 // 1-based position in the document; 0 means "not known" (a law built in code).
