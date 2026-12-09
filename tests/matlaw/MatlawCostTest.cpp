@@ -67,7 +67,7 @@ TEST(MatlawCost, GrowsWithTheShapeNotOnlyTheLength) {
   EXPECT_GT(p10, s10);
   // A quotient costs more than the product of the same operands.
   EXPECT_GT(estimate("det(F)/tr(F)").second, estimate("det(F)*tr(F)").second);
-  // A function that is linear in its argument adds nothing of its own.
+  // A function that is linear in its argument adds less than det.
   EXPECT_LT(estimate("tr(F)*tr(F)").second, estimate("det(F)*det(F)").second);
 }
 
@@ -81,6 +81,38 @@ TEST(MatlawCost, OrdinaryLawsPass) {
     EXPECT_TRUE(parse_matlaw(read_file(file)).ok());
   }
   EXPECT_TRUE(parse_matlaw(with_body("energy = " + product(20) + "\n")).ok());
+}
+
+// The parts of the estimate, pinned: a cofactor costs more than a function of
+// a number, a projection of a tensor adds a contraction to each derivative.
+TEST(MatlawCost, WeightsOfTheParts) {
+  auto const parts = [](std::string const &e) {
+    auto const c = estimate(e);
+    return std::vector<double>{c.size, c.first, c.second};
+  };
+  EXPECT_EQ(parts("det(F)"), (std::vector<double>{2, 6, 13}));
+  EXPECT_EQ(parts("exp(tr(F))"), (std::vector<double>{3, 6, 19}));
+  EXPECT_EQ(parts("dev(inv(F))"), (std::vector<double>{3, 9, 25}));
+  EXPECT_EQ(parts("tr(F)*det(F)"), (std::vector<double>{5, 16, 37}));
+  // Powers and repeated factors are the same thing.
+  EXPECT_EQ(parts("tr(F)^3"), parts("tr(F)*tr(F)*tr(F)"));
+  EXPECT_EQ(parts("tr(F)^3"), parts("pow(tr(F), 3)"));
+  EXPECT_EQ(parts("det(F)/tr(F)"), parts("det(F)*tr(F)^-1"));
+  EXPECT_EQ(parts("det(F)*tr(F)/det(F)"), parts("tr(F)"));
+}
+
+// A law is refused exactly where its estimate exceeds the limit.
+TEST(MatlawCost, TheLimitIsWhereTheEstimateSaysSo) {
+  std::size_t factors = 2;
+  while (estimate(product(factors + 1)).second <=
+         static_cast<double>(limits::derivative_cost))
+    ++factors;
+  EXPECT_TRUE(
+      parse_matlaw(with_body("energy = " + product(factors) + "\n")).ok());
+  expect_too_costly(with_body("energy = " + product(factors + 1) + "\n"), 4);
+  // The step is small against the limit.
+  EXPECT_LT(estimate(product(factors + 1)).second,
+            1.5 * static_cast<double>(limits::derivative_cost));
 }
 
 // Laws whose stress and tangent would be megabytes of code are refused by
@@ -110,8 +142,9 @@ TEST(MatlawCost, ExplosiveLawsAreRefused) {
       with_body("let big = " + product(50) + "\nenergy = tr(F)\n"), 4);
 }
 
-// The largest product that passes is generated, and stays below the default
-// size limit of numsim_matlaw by the margin the estimate is meant to give.
+// The largest product that passes is generated within the bound of the
+// library on stress and tangent. It is above the default size limit of
+// numsim_matlaw, which --check and --out apply to the generated files.
 TEST(MatlawCost, WhatPassesIsGenerated) {
   std::size_t factors = 20;
   while (parse_matlaw(with_body("energy = " + product(factors + 1) + "\n")).ok())
