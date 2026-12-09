@@ -177,8 +177,22 @@ sibling checkout `../numsim-cmake` when present, else fetched at the tag pinned
 in `cmake/numsim_bootstrap.cmake`. numsim-cas (commit pinned in `cmake/numsim_cas_pin.cmake`) and GoogleTest
 come in through its `numsim_dependency`; `-DFETCHCONTENT_SOURCE_DIR_NUMSIM_CAS=<dir>`
 builds against a local numsim-cas checkout instead.
-`-DNUMSIM_CODEGEN_BUILD_CAS_PARSER=ON` builds numsim-cas with its string parser
-(fetches PEGTL) and the parser linkage test.
+`NUMSIM_CODEGEN_BUILD_CAS_PARSER` (on by default) builds numsim-cas with its
+string parser (fetches PEGTL), the material-law reader and its tool
+`numsim_matlaw`; `-DNUMSIM_CODEGEN_BUILD_CAS_PARSER=OFF` leaves them out.
+
+### Material laws as text
+
+`numsim_matlaw` turns a hyperelastic law written as text into a generated
+material, without a C++ recipe:
+
+```bash
+build/tools/numsim_matlaw examples/matlaw/neo_hooke.matlaw \
+    --target numsim_material --out generated
+```
+
+The format, its diagnostics and the tool are described in
+[docs/matlaw.md](docs/matlaw.md).
 
 The header-only test dependencies (Eigen, the numsim-materials /
 numsim-core e2e pins) are pulled with
