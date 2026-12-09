@@ -1,4 +1,4 @@
-// Names and expressions of a material law.
+// Names, limits and expressions of a material law.
 #include "analysis.h"
 #include "expression.h"
 
@@ -70,11 +70,13 @@ public:
     symbol f;
     f.what = symbol::role::input;
     f.resolved = true;
+    f.varies = true;
     m_symbols.emplace(std::string(deformation_gradient_symbol), std::move(f));
     declare_parameters();
     declare_definitions();
     resolve_energy();
     report_unused();
+    report_unguarded();
     return m_out.errors() == 0;
   }
 
@@ -84,11 +86,19 @@ private:
     role what = role::definition;
     std::size_t index = 0; // among the parameters or the definitions
     bool resolved = false; // false: a definition that failed
+    bool varies = false;   // depends on F
+    std::size_t depth = 0;  // nesting with every definition expanded
+    std::size_t tokens = 1; // tokens with every definition expanded
+    std::optional<double> constant; // a definition that is a number
     std::set<std::string, std::less<>> references;
   };
 
   // What an expression refers to.
   struct resolved {
+    std::size_t depth = 0;
+    std::size_t tokens = 0;
+    std::optional<double> constant;
+    bool varies = false;
     std::set<std::string, std::less<>> references;
   };
 
@@ -162,17 +172,50 @@ private:
            m_law.definitions.size() <= limits::definitions;
   }
 
-  // Splits every expression into tokens.
+  // Splits every expression into tokens and applies the size limits, before
+  // anything is parsed: the cost of checking a law is bounded by its tokens.
   bool lex_expressions() {
+    std::size_t total = 0;
+    bool ok = true;
     for (std::size_t i = 0; i <= m_law.definitions.size(); ++i) {
       bool const energy = i == m_law.definitions.size();
       lexed e;
       e.text = energy ? std::string_view(m_law.energy)
                       : std::string_view(m_law.definitions[i].expression);
-      e.error = tokenize(e.text, e.tokens);
+      auto const fallback =
+          energy ? m_law.energy_position : m_law.definitions[i].position;
+      auto const at = locate(origin_of(i), 0, fallback);
+      if (e.text.size() > limits::expression_bytes) {
+        e.error = lex_error{0, "expression-too-long",
+                            "the expression has more than " +
+                                std::to_string(limits::expression_bytes) +
+                                " bytes"};
+      } else {
+        e.error = tokenize(e.text, e.tokens);
+        if (!e.error && e.tokens.size() > limits::expression_tokens)
+          e.error = lex_error{0, "expression-too-long",
+                              "the expression has " +
+                                  std::to_string(e.tokens.size()) +
+                                  " tokens; the limit is " +
+                                  std::to_string(limits::expression_tokens)};
+      }
+      // An expression over its own limit is reported here, once.
+      if (e.error && e.error->code == "expression-too-long") {
+        m_out.error(e.error->code, at, e.error->message);
+        ok = false;
+      } else {
+        total += e.tokens.size();
+        if (ok && total > limits::document_tokens) {
+          m_out.error("law-too-large", at,
+                      "the expressions of the law have more than " +
+                          std::to_string(limits::document_tokens) +
+                          " tokens together");
+          ok = false;
+        }
+      }
       m_lexed.push_back(std::move(e));
     }
-    return true;
+    return ok;
   }
 
   // Rules for a name that enters the single namespace of a law.
@@ -269,6 +312,10 @@ private:
       if (auto r = resolve(where, d.position, "definition '" + d.name + "'",
                            i)) {
         s.resolved = true;
+        s.depth = r->depth;
+        s.tokens = r->tokens;
+        s.constant = r->constant;
+        s.varies = r->varies;
         s.references = std::move(r->references);
       }
       m_symbols.emplace(d.name, std::move(s));
@@ -315,16 +362,28 @@ private:
                        "the expression nests deeper than " +
                            std::to_string(limits::nesting) + " levels"});
     }
-    // The nesting limit bounds the recursion of the parser.
     syntax_tree tree;
-    if (auto const bad = parse_tree(text, tokens, tree)) return refuse(*bad);
+    // A definition that is a number counts as that number where it is used.
+    auto const known = [&](std::string_view name) -> std::optional<double> {
+      auto const it = m_symbols.find(name);
+      return it == m_symbols.end() ? std::nullopt : it->second.constant;
+    };
+    if (auto const bad = parse_tree(text, tokens, tree, known))
+      return refuse(*bad);
 
     resolved result;
+    result.tokens = tokens.size();
+    result.constant = tree.nodes[tree.root].constant;
     bool ok = true;
     bool poisoned = false;
     for (auto const &n : tree.nodes) {
       auto const &t = tokens[n.token];
       auto const name = spelling(text, t);
+      result.depth = std::max(result.depth, cost[n.token]);
+      if (n.what == node::kind::call) {
+        ok = check_call(text, tokens, tree, n, at, prefix) && ok;
+        continue;
+      }
       if (n.what != node::kind::name) continue;
       auto const it = m_symbols.find(name);
       if (it == m_symbols.end()) {
@@ -350,10 +409,121 @@ private:
         continue;
       }
       result.references.emplace(name);
-      if (!it->second.resolved) poisoned = true; // reported already
+      result.varies = result.varies || it->second.varies;
+      if (!it->second.resolved) {
+        poisoned = true; // its own error is reported already
+        continue;
+      }
+      result.depth = std::max(result.depth, cost[n.token] + it->second.depth);
+      result.tokens = std::min(result.tokens + it->second.tokens,
+                               limits::expanded_tokens + 1);
     }
-    if (!ok || poisoned) return std::nullopt;
+    if (!ok) return std::nullopt;
+    if (auto const bad = check_constants(text, tokens, tree))
+      return refuse(*bad);
+    if (result.depth > limits::expanded_nesting ||
+        result.tokens > limits::expanded_tokens)
+      return refuse({0, "law-too-large",
+                     "with its definitions written out the expression "
+                     "exceeds the limit of " +
+                         std::to_string(limits::expanded_tokens) +
+                         " tokens or " +
+                         std::to_string(limits::expanded_nesting) +
+                         " nesting levels"});
+    if (poisoned) return std::nullopt;
+    note_domains(text, tokens, tree, at);
     return result;
+  }
+
+  // The functions of format version 1 and their restrictions.
+  template <class At>
+  bool check_call(std::string_view text, std::vector<token> const &tokens,
+                  syntax_tree const &tree, node const &call, At const &at,
+                  std::string const &prefix) {
+    auto const name = spelling(text, tokens[call.token]);
+    auto const where = at(tokens[call.token].begin);
+    if (auto const hint = unsupported_hint(name); !hint.empty()) {
+      m_out.error("unsupported-function", where,
+                  prefix + "'" + std::string(name) +
+                      "' cannot be generated yet; " + std::string(hint));
+      return false;
+    }
+    if (!is_function(name)) {
+      m_out.error("unknown-function", where,
+                  prefix + "'" + std::string(name) +
+                      "' is not a function of format version 1");
+      return false;
+    }
+    if (name == "identity_tensor") {
+      auto const is = [&](std::size_t k, std::string_view digits) {
+        auto const &n = tree.nodes[call.children[k]];
+        return n.what == node::kind::number && n.last - n.first == 1 &&
+               spelling(text, tokens[n.token]) == digits;
+      };
+      if (call.children.size() != 2 || !is(0, "3") || !is(1, "2")) {
+        m_out.error("unsupported-tensor", where,
+                    prefix + "format version 1 has the identity "
+                             "identity_tensor(3, 2) only");
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Functions the target emits without a domain check, unless their arguments
+  // are numbers: log, log10, sqrt, asin, acos, acosh, atanh, a power whose
+  // exponent is not an integer, and a division by an expression of the
+  // parameters (a divisor that depends on F is the business of the law).
+  template <class At>
+  void note_domains(std::string_view text, std::vector<token> const &tokens,
+                    syntax_tree const &tree, At const &at) {
+    // Operands come before their operator in `nodes`.
+    std::vector<char> varies(tree.nodes.size(), 0);
+    for (std::size_t i = 0; i < tree.nodes.size(); ++i) {
+      auto const &n = tree.nodes[i];
+      if (n.what == node::kind::name) {
+        auto const it = m_symbols.find(spelling(text, tokens[n.token]));
+        varies[i] = it != m_symbols.end() && it->second.varies;
+      }
+      for (auto const child : n.children)
+        varies[i] = varies[i] || varies[child];
+    }
+    auto const divides = [&](std::size_t divisor) {
+      return !tree.nodes[divisor].constant && varies[divisor] == 0;
+    };
+    for (auto const &n : tree.nodes) {
+      if (n.constant) continue;
+      auto const where = at(tokens[n.token].begin);
+      bool const power = (n.what == node::kind::binary && n.op == '^') ||
+                         (n.what == node::kind::call &&
+                          spelling(text, tokens[n.token]) == "pow" &&
+                          n.children.size() == 2);
+      if (power) {
+        auto const &exponent = tree.nodes[n.children[1]];
+        if (!is_integer_constant(exponent))
+          note_unguarded("pow", where);
+        else if (*exponent.constant < 0.0 && divides(n.children[0]))
+          note_unguarded("division", where);
+      } else if (n.what == node::kind::call) {
+        static constexpr std::array<std::string_view, 7> unguarded{
+            "acos", "acosh", "asin", "atanh", "log", "log10", "sqrt"};
+        auto const name = spelling(text, tokens[n.token]);
+        if (std::find(unguarded.begin(), unguarded.end(), name) !=
+            unguarded.end())
+          note_unguarded(name, where);
+      } else if (n.what == node::kind::binary && n.op == '/' &&
+                 divides(n.children[1])) {
+        note_unguarded("division", where);
+      }
+    }
+  }
+
+  // Keeps the first use in the document of each function.
+  void note_unguarded(std::string_view function, source_position at) {
+    auto const [it, inserted] = m_unguarded.emplace(std::string(function), at);
+    if (!inserted && std::pair(at.line, at.column) <
+                         std::pair(it->second.line, it->second.column))
+      it->second = at;
   }
 
   void report_unused() {
@@ -385,6 +555,23 @@ private:
     }
   }
 
+  void report_unguarded() {
+    for (auto const &[function, at] : m_unguarded) {
+      m_out.warning(
+          "unguarded-domain", at,
+          function == "pow"
+              ? std::string("a power with a non-integer exponent is generated "
+                            "without a domain check: a negative base gives "
+                            "NaN, not an error")
+          : function == "division"
+              ? std::string("a division by an expression of the parameters is "
+                            "generated without a check: a divisor of zero "
+                            "gives an infinite or NaN result, not an error")
+              : function + " is generated without a domain check: an argument "
+                           "outside its domain gives NaN, not an error");
+    }
+  }
+
   law const &m_law;
   origins const *m_where;
   sink &m_out;
@@ -393,6 +580,7 @@ private:
   std::map<std::string, std::size_t, std::less<>> m_definition_index;
   std::set<std::string, std::less<>> m_energy_references;
   bool m_energy_resolved = false;
+  std::map<std::string, source_position> m_unguarded; // first use of each
 };
 
 } // namespace

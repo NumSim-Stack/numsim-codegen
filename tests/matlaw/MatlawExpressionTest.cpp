@@ -2,6 +2,8 @@
 // precedence, and the value of what is made of numbers only.
 #include "expression.h"
 
+#include <numsim_codegen/matlaw/document.h>
+
 #include <gtest/gtest.h>
 
 #include <cmath>
@@ -29,6 +31,7 @@ std::string mistake_in(std::string const &text) {
   auto bad = tokenize(text, tokens);
   if (!bad && !tokens.empty()) bad = check_shape(text, tokens);
   if (!bad && !tokens.empty()) bad = parse_tree(text, tokens, tree);
+  if (!bad && !tokens.empty()) bad = check_constants(text, tokens, tree);
   return bad ? std::string(bad->code) + "@" + std::to_string(bad->offset)
              : std::string();
 }
@@ -126,6 +129,42 @@ TEST(MatlawExpression, Shape) {
   EXPECT_EQ(mistake_in("a; b"), "invalid-character@1");
 }
 
+TEST(MatlawExpression, ConstantsThatAreNotNumbers) {
+  EXPECT_EQ(mistake_in("x/0"), "division-by-zero@1");
+  EXPECT_EQ(mistake_in("x/(2 - 2)"), "division-by-zero@1");
+  EXPECT_EQ(mistake_in("x*(0/0)"), "division-by-zero@4");
+  EXPECT_EQ(mistake_in("1/0 - 1/0"), "division-by-zero@1");
+  EXPECT_EQ(mistake_in("x + pow(10, 400)"), "non-finite-constant@4");
+  EXPECT_EQ(mistake_in("x + 10^400"), "non-finite-constant@6");
+  EXPECT_EQ(mistake_in("0*log(0)*x"), "non-finite-constant@2");
+  EXPECT_EQ(mistake_in("sqrt(-1)"), "non-finite-constant@0");
+  EXPECT_EQ(mistake_in("0^-1"), "non-finite-constant@1");
+  EXPECT_EQ(mistake_in("1e308*10"), "non-finite-constant@5");
+  // The first one in the text is the one reported.
+  EXPECT_EQ(mistake_in("log(0) + x/0"), "non-finite-constant@0");
+  EXPECT_EQ(mistake_in("x/0 + log(0)"), "division-by-zero@1");
+  EXPECT_EQ(mistake_in("0/2 + x/1e-300 + 2^0.5"), "");
+}
+
+TEST(MatlawExpression, IntegerConstants) {
+  auto const integer = [](std::string const &text) {
+    std::vector<token> tokens;
+    syntax_tree tree;
+    EXPECT_FALSE(tokenize(text, tokens));
+    EXPECT_FALSE(parse_tree(text, tokens, tree));
+    return is_integer_constant(tree.nodes[tree.root]);
+  };
+  EXPECT_TRUE(integer("2"));
+  EXPECT_TRUE(integer("-3"));
+  EXPECT_TRUE(integer("2.0"));
+  EXPECT_TRUE(integer("4/2"));
+  EXPECT_TRUE(integer("(1 + 1)"));
+  EXPECT_FALSE(integer("1/2"));
+  EXPECT_FALSE(integer("0.5"));
+  EXPECT_FALSE(integer("a"));
+  EXPECT_FALSE(integer("2*a"));
+}
+
 // The nesting of an expression is what a recursive parser spends on it.
 TEST(MatlawExpression, Nesting) {
   auto const deepest = [](std::string const &text) {
@@ -145,9 +184,9 @@ TEST(MatlawExpression, Nesting) {
   EXPECT_EQ(deepest("-(-(a))"), 4u);
   EXPECT_EQ(deepest("f([1, 2])"), 2u);
   // The tree is built by recursion, and the limit on nesting bounds it.
-  std::string deep(64, '(');
-  deep += "a" + std::string(64, ')');
-  EXPECT_EQ(deepest(deep), 64u);
+  std::string deep(limits::nesting, '(');
+  deep += "a" + std::string(limits::nesting, ')');
+  EXPECT_EQ(deepest(deep), limits::nesting);
   EXPECT_EQ(mistake_in(deep), "");
 }
 

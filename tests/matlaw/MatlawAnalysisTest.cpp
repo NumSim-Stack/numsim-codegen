@@ -1,9 +1,11 @@
-// Names and references of a material law, and the syntax of its expressions.
+// Names, references, expressions and limits of a material law.
 #include "matlaw_test.h"
 
 #include <numsim_codegen/matlaw/matlaw.h>
 
 #include <cmath>
+#include <ctime>
+#include <iostream>
 
 namespace numsim::codegen::matlaw {
 
@@ -143,6 +145,25 @@ TEST(MatlawAnalysis, ExpressionCharactersAndNumbers) {
                "invalid-number", 4, 16);
 }
 
+TEST(MatlawAnalysis, Functions) {
+  expect_error(with_body("energy = foo(F)\n"), "unknown-function", 4, 10);
+  expect_error(with_body("energy = tr(F) + otimes(F, F)\n"), "unknown-function",
+               4, 18);
+  expect_error(with_body("energy = tr(F) + eigenvalue(F, 1)\n"),
+               "unknown-function", 4, 18);
+  expect_error(with_body("energy = if_then_else(1, 2, 3)*tr(F)\n"),
+               "unknown-function", 4, 10);
+  expect_error(with_body("energy = tr(identity_tensor(3, 4))\n"),
+               "unsupported-tensor", 4, 13);
+  expect_error(with_body("energy = tr(identity_tensor(2, 2))\n"),
+               "unsupported-tensor", 4, 13);
+  expect_error(with_body("energy = tr(identity_tensor(1000000, 8))\n"),
+               "unsupported-tensor", 4, 13);
+  // A function the parser has but the target cannot generate in every use.
+  expect_error(with_body("energy = second_invariant(F)\n"),
+               "unsupported-function", 4, 10);
+}
+
 TEST(MatlawAnalysis, SyntaxErrorsAreFoundAtTheirPlace) {
   expect_error(with_body("energy = tr(F) +\n"), "invalid-expression", 4, 16);
   expect_error(with_body("energy = tr(F) + (det(F)\n"), "invalid-expression", 4,
@@ -166,11 +187,43 @@ TEST(MatlawAnalysis, SyntaxErrorsAreFoundAtTheirPlace) {
   expect_error(with_body("energy = (tr(F) 2)\n"), "invalid-expression", 4, 17);
 }
 
+// A law never divides by a constant zero and never holds a constant that is
+// not a finite number.
+TEST(MatlawAnalysis, ConstantsAreFinite) {
+  auto const energy = [](std::string const &e) {
+    return with_body("let z = F - F\nenergy = " + e + "\n");
+  };
+  expect_error(energy("pow(10, 400)*tr(F)"), "non-finite-constant", 5, 10);
+  expect_error(energy("10^400*tr(F)"), "non-finite-constant", 5, 12);
+  expect_error(energy("(0/0)*tr(F)"), "division-by-zero", 5, 12);
+  expect_error(energy("0*log(0)*tr(F)"), "non-finite-constant", 5, 12);
+  expect_error(energy("(1/0 - 1/0)*tr(F)"), "division-by-zero", 5, 12);
+  expect_error(energy("tr(F)/0"), "division-by-zero", 5, 15);
+  expect_error(energy("tr(F)/(1 - 1)"), "division-by-zero", 5, 15);
+  expect_error(energy("pow(0, -1)*tr(F)"), "non-finite-constant", 5, 10);
+  expect_error(energy("sqrt(-1)*tr(F)"), "non-finite-constant", 5, 10);
+  expect_error(energy("asin(2)*tr(F)"), "non-finite-constant", 5, 10);
+  expect_error(energy("exp(1000)*tr(F)"), "non-finite-constant", 5, 10);
+  expect_error(energy("1e308*10*tr(F)"), "non-finite-constant", 5, 15);
+  // A definition that is a number is that number where it is used.
+  expect_error(with_body("let s = 7\nenergy = 7^s^7*tr(F)\n"),
+               "non-finite-constant", 5, 11);
+  expect_error(with_body("let s = 3 - 3\nlet t = s*2\nenergy = tr(F)/t\n"),
+               "division-by-zero", 6, 15);
+  expect_error(with_body("let s = 1e200\nenergy = pow(tr(F), s*s)\n"),
+               "non-finite-constant", 5, 22);
+  expect_error("matlaw 1\nname Law\nkinematics finite_strain\n"
+               "let bad = 1/0\nenergy = tr(F)\n",
+               "division-by-zero", 4, 12);
+  (void)expect_ok(energy("tr(F)/2 + 0*det(F) + pow(2, 0.5)*tr(F) + 0/2"));
+}
+
 TEST(MatlawAnalysis, Warnings) {
   auto const r = parse_matlaw(with_body(
       "parameter a = 1\nparameter unused = 2\nlet J = det(F)\n"
       "let lonely = tr(F)\nlet chained = lonely + 1\n"
-      "energy = a*J + J^2\n"));
+      "energy = a*sqrt(J) + J^(1/2) + J^2 + pow(J, -3) + pow(J, a) + J^-2 "
+      "+ pow(J, 2.0) + J^(4/2) + sqrt(2)*log(3)*pow(2, 0.5)\n"));
   ASSERT_TRUE(r.ok());
   std::vector<std::string> seen;
   for (auto const &d : r.diagnostics) {
@@ -178,18 +231,52 @@ TEST(MatlawAnalysis, Warnings) {
     seen.push_back(d.code + "@" + std::to_string(d.line) + ":" +
                    std::to_string(d.column));
   }
-  EXPECT_EQ(seen, (std::vector<std::string>{"unused-parameter@5:11",
-                                            "unused-definition@7:5",
-                                            "unused-definition@8:5"}));
+  EXPECT_EQ(seen, (std::vector<std::string>{
+                      "unused-parameter@5:11", "unused-definition@7:5",
+                      "unused-definition@8:5", "unguarded-domain@9:12",
+                      "unguarded-domain@9:23"}));
+}
+
+// Each function the target emits without a domain check is named once, also
+// when its argument is an expression of the parameters only.
+TEST(MatlawAnalysis, UnguardedFunctions) {
+  auto const warned = [](std::string const &body) {
+    auto const r = parse_matlaw(with_body("parameter p = 0.5\nparameter q = 2\n" +
+                                          body + "\n"));
+    EXPECT_TRUE(r.ok()) << body;
+    std::vector<std::string> seen;
+    for (auto const &d : r.diagnostics)
+      if (d.code != "unused-parameter")
+        seen.push_back(d.code + ": " +
+                     d.message.substr(0, d.message.find(" is generated")));
+    return seen;
+  };
+  for (std::string const f : {"asin", "acos", "atanh", "log", "sqrt"})
+    EXPECT_EQ(warned("energy = tr(F)*" + f + "(p*q - 0.9)"),
+              (std::vector<std::string>{"unguarded-domain: " + f}));
+  EXPECT_EQ(warned("energy = tr(F)*acosh(q*q)"),
+            (std::vector<std::string>{"unguarded-domain: acosh"}));
+  for (std::string const e : {"tr(F)/p", "tr(F)/(p - q)", "tr(F)*p^-1",
+                              "tr(F)*pow(q - p, -2)"})
+    EXPECT_EQ(warned("energy = " + e),
+              (std::vector<std::string>{
+                  "unguarded-domain: a division by an expression of the "
+                  "parameters"}))
+        << e;
+  // A divisor that is a number or depends on F is not the business of this
+  // warning.
+  for (std::string const e : {"tr(F)/2*p*q", "tr(F)/det(F)*p*q",
+                              "tr(F)*(p*q)^2", "pow(det(F), -1)*p*q"})
+    EXPECT_TRUE(warned("energy = " + e).empty()) << e;
 }
 
 TEST(MatlawAnalysis, SeveralErrorsAreReportedInOrder) {
   auto const r = parse_matlaw(with_body(
-      "parameter F = 1\nlet a = foo(G)\nlet b = det(F) +\nenergy = zz\n"));
+      "parameter F = 1\nlet a = foo(F)\nlet b = det(F) +\nenergy = zz\n"));
   auto const errors = errors_of(r);
   ASSERT_EQ(errors.size(), 4u);
   EXPECT_EQ(errors[0].code, "shadows-input");
-  EXPECT_EQ(errors[1].code, "undefined-name");
+  EXPECT_EQ(errors[1].code, "unknown-function");
   EXPECT_EQ(errors[2].code, "invalid-expression");
   EXPECT_EQ(errors[3].code, "undefined-name");
   EXPECT_EQ(format_diagnostic(errors[0]),
@@ -197,6 +284,92 @@ TEST(MatlawAnalysis, SeveralErrorsAreReportedInOrder) {
             "be redefined [shadows-input]");
   EXPECT_TRUE(format_diagnostic(errors[3]).starts_with(
       "<input>:7:10: error: 'zz' is neither"));
+}
+
+TEST(MatlawAnalysis, ExpressionSize) {
+  // tr(F) is four tokens, +tr(F) five.
+  auto const sum = [](std::size_t tokens) {
+    std::string e = "tr(F)";
+    for (std::size_t n = 4; n + 5 <= tokens; n += 5) e += "+tr(F)";
+    return e;
+  };
+  expect_ok(with_body("energy = " + sum(limits::expression_tokens) + "\n"));
+  expect_error(with_body("energy = " + sum(limits::expression_tokens + 5) + "\n"),
+               "expression-too-long", 4, 10);
+  // Bytes count as well: a long number is one token.
+  std::string const front = "tr(F)*0.";
+  std::string const ones(limits::expression_bytes - front.size(), '1');
+  expect_ok(with_body("energy = " + front + ones + "\n"));
+  expect_error(with_body("energy = " + front + ones + "1\n"),
+               "expression-too-long", 4, 10);
+
+  // All expressions of a document together.
+  std::string body;
+  std::size_t const each = sum(limits::expression_tokens).size() / 6 * 5 + 4;
+  std::size_t total = 0;
+  std::size_t lets = 0;
+  for (; total + each + 1 <= limits::document_tokens; total += each, ++lets)
+    body += "let d" + std::to_string(lets) + " = " +
+            sum(limits::expression_tokens) + "\n";
+  expect_ok(with_body(body + "energy = d0\n"));
+  for (std::size_t i = 0; i < 2; ++i, ++lets)
+    body += "let d" + std::to_string(lets) + " = " +
+            sum(limits::expression_tokens) + "\n";
+  // The first definition that goes over the total is the one named.
+  expect_error(with_body(body + "energy = d0\n"), "law-too-large", 4 + lets - 2,
+               11);
+}
+
+// Checking a law is bounded by its tokens: the documents that took seconds
+// are refused before anything is parsed, and the largest ones that pass are
+// checked quickly.
+TEST(MatlawAnalysis, CheckingIsBounded) {
+  auto const chain = [](std::string e, std::string const &step,
+                        std::size_t count) {
+    for (std::size_t i = 0; i < count; ++i)
+      e += step + std::to_string(i + 2);
+    return e;
+  };
+  std::string const tensors = "tr(" + chain("F", "-F/", 2400) + ")";
+  expect_error(with_body("energy = " + tensors + "\n"), "expression-too-long",
+               4, 10);
+  std::string lets;
+  for (int i = 0; i < 14; ++i)
+    lets += "let d" + std::to_string(i) + " = " + tensors + "\n";
+  auto const r = parse_matlaw(with_body(lets + "energy = " + tensors + "\n"));
+  EXPECT_FALSE(r.ok());
+  for (auto const &d : errors_of(r)) EXPECT_EQ(d.code, "expression-too-long");
+  expect_error(with_body("parameter p = 2\nlet a = tr(F)\nenergy = a + " +
+                         chain("p", "+p/", 3000) + "\n"),
+               "expression-too-long", 6, 10);
+
+  // The same shapes at the limits. The bound is CPU time and generous, so
+  // that a sanitizer build passes; an optimized build needs a few percent.
+  auto const fits = [](std::string const &start, std::string const &step,
+                       std::size_t step_tokens, std::size_t extra) {
+    std::string e = start;
+    std::size_t n = 1 + extra;
+    for (std::size_t i = 0; n + step_tokens <= limits::expression_tokens;
+         ++i, n += step_tokens)
+      e += step + std::to_string(i + 2);
+    return e;
+  };
+  for (std::string const &e :
+       {"tr(" + fits("F", "-F/", 4, 3) + ")", "a + " + fits("p", "+p/", 4, 2),
+        "a + " + fits("p", "+p^", 4, 2)}) {
+    std::string body = "parameter p = 2\nlet a = tr(F)\n";
+    std::size_t const count =
+        limits::document_tokens / limits::expression_tokens - 1;
+    for (std::size_t i = 0; i < count; ++i)
+      body += "let d" + std::to_string(i) + " = " + e + "\n";
+    std::clock_t const start = std::clock();
+    auto const checked = parse_matlaw(with_body(body + "energy = a\n"));
+    double const seconds =
+        static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC;
+    EXPECT_TRUE(checked.ok());
+    EXPECT_LT(seconds, 5.0);
+    std::cout << "  checked at the limits in " << seconds << " s\n";
+  }
 }
 
 TEST(MatlawAnalysis, Nesting) {
@@ -215,6 +388,26 @@ TEST(MatlawAnalysis, Nesting) {
   for (std::size_t i = 0; i <= limits::nesting; ++i) chain += "^2";
   expect_error(with_body("energy = " + chain + "\n"), "nesting-too-deep", 4,
                15 + 2 * limits::nesting);
+}
+
+TEST(MatlawAnalysis, ExpandedDefinitions) {
+  // Nesting adds up through definitions.
+  auto const nested = [](std::size_t depth, std::string const &inner) {
+    return std::string(depth, '(') + inner + std::string(depth, ')');
+  };
+  std::string const a = "let a = " + nested(60, "tr(F)") + "\n";
+  std::string const b = "let b = " + nested(60, "a") + "\n";
+  expect_ok(with_body(a + b + "energy = b\n"));
+  expect_error(with_body(a + b + "let c = " + nested(10, "b") + "\nenergy = c\n"),
+               "law-too-large", 6, 9);
+
+  // Each definition doubles the size of the previous one.
+  std::string body = "parameter p = 1\nlet d0 = p\n";
+  for (int k = 1; k <= 13; ++k)
+    body += "let d" + std::to_string(k) + " = d" + std::to_string(k - 1) + "*d" +
+            std::to_string(k - 1) + " + " + std::to_string(k) + "\n";
+  expect_error(with_body(body + "energy = d13*tr(F)\n"), "law-too-large", 17,
+               11);
 }
 
 TEST(MatlawAnalysis, LawBuiltInCode) {
@@ -326,7 +519,7 @@ TEST(MatlawAnalysis, DeepAndLongExpressions) {
   for (std::string const step :
        {"+tr(F)", "-det(F)", "*dot(F)", "/det(F)", "^2", "+mu*tr(F)"}) {
     std::string e = "tr(F)";
-    while (e.size() + step.size() <= 16384) e += step;
+    while (e.size() + step.size() <= limits::expression_bytes) e += step;
     expect_well_behaved(with_body("parameter mu = 1\nenergy = " + e + "\n"));
   }
 }

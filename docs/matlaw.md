@@ -144,7 +144,19 @@ A definition is a name for its expression, nothing more: the law means what it
 means with every definition written out. An unused definition or parameter is
 a warning; an unused parameter is still a parameter of the material.
 
+`log`, `log10`, `sqrt`, `asin`, `acos`, `acosh`, `atanh`, a power with an
+exponent that is not an integer number, and a division by an expression of the
+parameters are generated without a domain check: outside the domain the
+material returns NaN or an infinity, it does not report an error. The reader
+says so once per such function (`unguarded-domain`). `x^-2` and
+`pow(x, 2.0)` have integer exponents. A divisor that depends on `F` is the
+business of the law and not reported. A constant made of numbers only must be
+a finite number: `1/0`, `log(0)` and `10^400` are errors, also through a
+definition that is a number.
+
 ## Limits
+
+Of a law:
 
 | Limit | Value |
 |---|---|
@@ -153,10 +165,19 @@ a warning; an unused parameter is still a parameter of the material.
 | definitions | 256 |
 | length of a name | 64 characters |
 | length of a `doc` text | 256 characters |
+| length of one expression | 16384 bytes and 500 tokens |
+| all expressions of a document together | 5000 tokens |
 | nesting of one expression | 64 levels |
+| nesting with the definitions written out | 128 levels |
+| size with the definitions written out | 20000 tokens |
 
-A nesting level is a bracket, a run of unary minus signs or a chain of `^`. The
-nesting limit bounds the recursion of the parser.
+A token is a number, a name, an operator, a bracket or a comma. A nesting
+level is a bracket, a run of unary minus signs or a chain of `^`.
+
+The token limits bound the time of reading and checking: the work of the
+parser grows with the square of the length of a sum, so a document at the
+limits is checked in a fraction of a second, and one beyond them is refused
+without being parsed (`expression-too-long`, `law-too-large`).
 
 ## Diagnostics
 
@@ -195,14 +216,22 @@ continuation lines.
 | `shadows-parameter` | a definition named like a parameter |
 | `unsupported-kinematics` | `kinematics` is not `finite_strain` |
 | `empty-expression` | `let` or `energy` without expression |
+| `expression-too-long` | an expression exceeds its limit of bytes or tokens |
 | `nesting-too-deep` | an expression exceeds its nesting limit |
+| `law-too-large` | the expressions together, or the law with its definitions written out, exceed their limits |
+| `division-by-zero` | a division by a constant zero |
+| `non-finite-constant` | a constant sub-expression that is not a finite number |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |
+| `unknown-function` | a call of a name that is not a function of the version |
+| `unsupported-function` | a function that cannot be generated: `second_invariant` |
+| `unsupported-tensor` | an `identity_tensor` other than `identity_tensor(3, 2)` |
 | `undefined-name` | a name that is neither `F`, a parameter nor a definition |
 | `forward-reference` | a definition used before its `let`, or in its own `let` |
 | `invalid-expression` | a syntax error: unbalanced brackets, a missing operand or operator, a unary `+`, an index list outside a call |
 | `internal-error` | an unexpected failure; please report it |
 | `unused-parameter` (warning) | a parameter the energy does not use |
 | `unused-definition` (warning) | a definition the energy does not use |
+| `unguarded-domain` (warning) | `log`, `log10`, `sqrt`, `asin`, `acos`, `acosh`, `atanh`, a non-integer power or a division by an expression of the parameters is used |
 
 ## The library
 
@@ -222,9 +251,10 @@ std::string write_matlaw(law const &document);
 ```
 
 `read_matlaw` reads the statements of a document without looking into its
-expressions; `parse_matlaw` reads it and checks its names and the syntax of
-its expressions. `parse_result::document` is set when there is no error,
-`diagnostics` holds errors and warnings in document order. `validate` checks a `law` built in code. None of them throws
+expressions; `parse_matlaw` reads it and checks its names, functions,
+constants and size and the syntax of its expressions. `parse_result::document`
+is set when there is no error, `diagnostics` holds errors and warnings in
+document order. `validate` checks a `law` built in code. None of them throws
 for a mistake in a law; running out of memory is passed on as
 `std::bad_alloc`.
 
