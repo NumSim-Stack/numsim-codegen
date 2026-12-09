@@ -1,5 +1,5 @@
-// The reader of material-law documents: statements, positions and
-// characters.
+// The reader of material-law documents: statements, positions, characters
+// and continuation lines.
 #include "matlaw_test.h"
 
 namespace numsim::codegen::matlaw {
@@ -22,22 +22,27 @@ law expect_ok(std::string const &text) {
 } // namespace
 
 TEST(MatlawReader, LayoutDoesNotMatter) {
-  auto const plain = expect_ok(with_body("energy = 2*det(F) + tr(F)\n"));
+  auto const plain =
+      expect_ok(with_body("let J = det(F)\nenergy = 2*J + tr(F)\n"));
   auto const untidy = expect_ok(
       "\xEF\xBB\xBF# comment\r\n\r\n  matlaw   1  # version\r\n"
       "name Law\r\nkinematics\tfinite_strain\r\n\r\n"
-      "energy = 2 *  det( F ) + tr(F)   # \"a # b\"\r\n");
-  EXPECT_EQ(plain.name, untidy.name);
-  EXPECT_EQ(plain.kinematics, untidy.kinematics);
-  EXPECT_EQ(untidy.energy, "2 * det( F ) + tr(F)");
+      "let J=det( F )   # \"a # b\"\r\n"
+      "energy = 2 * J \\\r\n   + tr(F)   # two lines\r\n");
+  EXPECT_EQ(plain.definitions[0].name, untidy.definitions[0].name);
+  EXPECT_EQ(untidy.definitions[0].expression, "det( F )");
+  EXPECT_EQ(untidy.energy, "2 * J + tr(F)");
 }
 
 TEST(MatlawReader, PositionsOfStatements) {
-  auto const d = expect_ok(with_body("\n\nenergy =  2*J\n"));
+  auto const d =
+      expect_ok(with_body("\n  let  J = det(F)\nenergy =  2*J\n"));
   EXPECT_EQ(d.name_position.line, 2u);
   EXPECT_EQ(d.name_position.column, 6u);
   EXPECT_EQ(d.kinematics_position.line, 3u);
   EXPECT_EQ(d.kinematics_position.column, 12u);
+  EXPECT_EQ(d.definitions[0].position.line, 5u);
+  EXPECT_EQ(d.definitions[0].position.column, 8u);
   EXPECT_EQ(d.energy_position.line, 6u);
   EXPECT_EQ(d.energy_position.column, 11u);
 }
@@ -72,6 +77,14 @@ TEST(MatlawReader, UnknownKey) {
 
 TEST(MatlawReader, MalformedStatements) {
   expect_error(with_body("= 3\nenergy = tr(F)\n"), "malformed-statement", 4, 1);
+  expect_error(with_body("let = 3\nenergy = tr(F)\n"), "malformed-statement", 4,
+               5);
+  expect_error(with_body("let x 3\nenergy = tr(F)\n"), "malformed-statement", 4,
+               7);
+  expect_error(with_body("let x\nenergy = tr(F)\n"), "malformed-statement", 4,
+               6);
+  expect_error(with_body("let x-y = 3\nenergy = tr(F)\n"),
+               "malformed-statement", 4, 5);
   expect_error(with_body("energy tr(F)\n"), "malformed-statement", 4, 8);
   expect_error("matlaw 1\nname\nkinematics finite_strain\nenergy = tr(F)\n",
                "malformed-statement", 2, 5);
@@ -90,8 +103,11 @@ TEST(MatlawReader, DuplicateAndOrder) {
                "duplicate-statement", 4, 1);
   expect_error(with_body("energy = tr(F)\nenergy = det(F)\n"),
                "duplicate-statement", 5, 1);
-  expect_error("matlaw 1\nkinematics finite_strain\nenergy = tr(F)\nname Law\n",
+  expect_error("matlaw 1\nname Law\nlet a = 1\nkinematics finite_strain\n"
+               "energy = a*tr(F)\n",
                "statement-order", 4, 1);
+  expect_error(with_body("energy = tr(F)\nlet J = det(F)\n"), "statement-order",
+               5, 1);
 }
 
 TEST(MatlawReader, MissingStatements) {
@@ -99,12 +115,12 @@ TEST(MatlawReader, MissingStatements) {
                "missing-statement", 3, 1);
   expect_error("matlaw 1\nname Law\nenergy = tr(F)\n", "missing-statement", 3,
                1);
-  expect_error(with_body("\n"), "missing-statement", 4, 1);
+  expect_error(with_body("let a = 1\n"), "missing-statement", 4, 1);
   auto const r = read_matlaw("matlaw 1\n");
   EXPECT_EQ(errors_of(r).size(), 3u);
 }
 
-TEST(MatlawReader, Characters) {
+TEST(MatlawReader, CharactersAndContinuation) {
   expect_error(with_body("energy = tr(F)\x01\n"), "invalid-character", 4, 15);
   expect_error(with_body("energy = tr(F) + \xC3\xA4\n"), "invalid-character", 4,
                18);
@@ -113,14 +129,19 @@ TEST(MatlawReader, Characters) {
   expect_error(with_body("energy = tr(F)\x7F\n"), "invalid-character", 4, 15);
   expect_ok(with_body("energy = tr(F) ~\n")); // 0x7E is the last one allowed
   expect_error(with_body("energy = tr(F)\rlet\n"), "invalid-character", 4, 15);
+  expect_error(with_body("energy = tr(F) + \\"), "dangling-continuation", 4, 18);
+  expect_error(with_body("energy = tr(F) + \\\n"), "dangling-continuation", 4,
+               18);
   // Anything goes in a comment.
   expect_ok(with_body(std::string("energy = tr(F) # \xC3\xA4 \x01 ") + '\0' +
                       " \\\n"));
 }
 
 TEST(MatlawReader, EmptyExpressions) {
+  expect_error(with_body("let x =\nenergy = tr(F)\n"), "empty-expression", 4, 8);
+  expect_error(with_body("let x =   # nothing\nenergy = tr(F)\n"),
+               "empty-expression", 4, 8);
   expect_error(with_body("energy =\n"), "empty-expression", 4, 9);
-  expect_error(with_body("energy =   # nothing\n"), "empty-expression", 4, 9);
 }
 
 TEST(MatlawReader, InputSize) {
@@ -136,6 +157,16 @@ TEST(MatlawReader, InputSize) {
   expect_ok(fits);
 }
 
+TEST(MatlawReader, Counts) {
+  std::string body;
+  for (std::size_t i = 0; i < limits::definitions; ++i)
+    body += "let d" + std::to_string(i) + " = tr(F)\n";
+  EXPECT_EQ(expect_ok(with_body(body + "energy = d0\n")).definitions.size(),
+            limits::definitions);
+  expect_error(with_body(body + "let extra = 1\nenergy = d0\n"),
+               "too-many-definitions", 4 + limits::definitions, 1);
+}
+
 TEST(MatlawReader, JsonDiagnostics) {
   auto const r = read_matlaw(with_body("energi = x\n"), "a \"b\".matlaw");
   EXPECT_EQ(diagnostics_to_json(r.diagnostics),
@@ -143,7 +174,7 @@ TEST(MatlawReader, JsonDiagnostics) {
             "    {\"severity\": \"error\", \"code\": \"unknown-key\", "
             "\"file\": \"a \\\"b\\\".matlaw\", \"line\": 4, \"column\": 1, "
             "\"message\": \"unknown key 'energi'; this reader knows name, "
-            "kinematics and energy\"}\n"
+            "kinematics, let and energy\"}\n"
             "  ]\n}\n");
   EXPECT_EQ(diagnostics_to_json({}),
             "{\n  \"ok\": true,\n  \"diagnostics\": []\n}\n");

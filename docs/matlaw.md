@@ -22,7 +22,11 @@ matlaw 1
 name       NeoHooke
 kinematics finite_strain
 
-energy = 2*(trace(inner_product(trans(F), [2], F, [1])) - 3) - 4*log(det(F)) + 3.75*pow(log(det(F)), 2)
+let C  = inner_product(trans(F), [2], F, [1])   # right Cauchy-Green tensor
+let I1 = trace(C)
+let J  = det(F)
+
+energy = 2*(I1 - 3) - 4*log(J) + 3.75*pow(log(J), 2)
 ```
 
 ## Document structure
@@ -30,22 +34,26 @@ energy = 2*(trace(inner_product(trans(F), [2], F, [1])) - 3) - 4*log(det(F)) + 3
 A document is printable ASCII text (bytes 0x20 to 0x7E, tab, line feed, an
 optional carriage return before a line feed, an optional UTF-8 byte-order mark
 at the start). A `#` starts a comment that runs to the end of the line; a
-comment may hold any bytes. Blank lines are ignored.
+comment may hold any bytes. A line that ends in `\` (before its comment, if
+any) continues on the next line; the break counts as one space. Blank lines
+are ignored.
 
-Each remaining line is one statement. The statements come in this order:
+Each remaining line, with its continuations, is one statement. The statements
+come in this order:
 
 ```
-document   = version name-and-kinematics energy
+document   = version name-and-kinematics { definition } energy
 version    = "matlaw" integer                  ; first statement, "matlaw 1"
 name       = "name" identifier                 ; once
 kinematics = "kinematics" identifier           ; once; "finite_strain"
+definition = "let" identifier "=" expression
 energy     = "energy" "=" expression           ; once, last statement
 
 identifier = letter { letter | digit | "_" }
 ```
 
 An expression is the rest of its statement; it is kept as text, with runs of
-blanks as one space.
+blanks and line breaks as one space.
 
 `name` and `kinematics` may come in either order. A key that is not listed is
 an error, as is a statement out of order. The version line decides what the
@@ -57,7 +65,7 @@ The version is written without leading zeros.
 `write_matlaw` writes a law in one fixed form: no
 comments, one statement per line, one space between the parts, a blank line
 between the groups, expressions with single spaces where the source had runs of
-blanks. Expressions are kept as written, numbers included. Reading the
+blanks or a line break. Expressions are kept as written, numbers included. Reading the
 canonical form gives the same law, and writing it again gives the same bytes.
 
 ## Diagnostics
@@ -67,13 +75,14 @@ column (0 when it concerns the whole document) and a message. On standard
 error it reads
 
 ```
-law.matlaw:12:1: error: unknown key 'energi'; this reader knows name, kinematics and energy [unknown-key]
+law.matlaw:12:1: error: unknown key 'energi'; this reader knows name, kinematics, let and energy [unknown-key]
 ```
 
 | Code | Reported when |
 |---|---|
 | `input-too-large` | the document is larger than 262144 bytes |
 | `invalid-character` | a byte outside printable ASCII outside a comment |
+| `dangling-continuation` | the last line ends in `\` |
 | `missing-version` | the first statement is not `matlaw` |
 | `malformed-version` | the version is not an integer, or has a leading zero |
 | `unsupported-version` | the version is not 1 |
@@ -82,7 +91,8 @@ law.matlaw:12:1: error: unknown key 'energi'; this reader knows name, kinematics
 | `duplicate-statement` | `matlaw`, `name`, `kinematics` or `energy` given twice |
 | `statement-order` | a statement out of order, or after `energy` |
 | `missing-statement` | no `name`, `kinematics` or `energy` |
-| `empty-expression` | `energy` without expression |
+| `empty-expression` | `let` or `energy` without expression |
+| `too-many-definitions` | more than 256 definitions |
 
 ## The library
 

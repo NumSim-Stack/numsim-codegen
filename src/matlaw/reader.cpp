@@ -104,40 +104,55 @@ public:
   }
 
 private:
-  // Reads the physical line of one statement. Returns false at the end of
-  // the document.
+  // Reads physical lines up to the end of one statement (continuation lines
+  // joined). Returns false at the end of the document.
   bool next_statement(statement &s) {
     s.text.clear();
     s.where.clear();
     if (m_pos >= m_text.size()) return false;
     bool bad = false;
-    ++m_line;
-    std::size_t const begin = m_pos;
-    std::size_t end = m_text.find('\n', begin);
-    if (end == std::string_view::npos) end = m_text.size();
-    m_pos = end < m_text.size() ? end + 1 : end;
+    for (;;) {
+      ++m_line;
+      std::size_t const begin = m_pos;
+      std::size_t end = m_text.find('\n', begin);
+      if (end == std::string_view::npos) end = m_text.size();
+      m_pos = end < m_text.size() ? end + 1 : end;
 
-    // The comment starts at the first '#'.
-    std::size_t stop = std::min(m_text.find('#', begin), end);
-    while (stop > begin && (is_space(m_text[stop - 1]))) --stop;
+      // The comment starts at the first '#'.
+      std::size_t stop = std::min(m_text.find('#', begin), end);
+      while (stop > begin && (is_space(m_text[stop - 1]))) --stop;
 
-    for (std::size_t i = begin; i < stop; ++i) {
-      char const c = m_text[i];
-      source_position const at{m_line, i - begin + 1};
-      auto const code = static_cast<unsigned char>(c);
-      if (c != '\t' && (code < 0x20U || code > 0x7EU)) {
-        if (!bad) {
-          char hex[8];
-          std::snprintf(hex, sizeof hex, "0x%02X", static_cast<unsigned>(code));
-          m_out.error("invalid-character", at,
-                      std::string("byte ") + hex +
-                          " is not allowed outside a comment; a document is "
-                          "printable ASCII");
+      bool const continued = stop > begin && m_text[stop - 1] == '\\';
+      std::size_t const content_end = continued ? stop - 1 : stop;
+      for (std::size_t i = begin; i < content_end; ++i) {
+        char const c = m_text[i];
+        source_position const at{m_line, i - begin + 1};
+        auto const code = static_cast<unsigned char>(c);
+        if (c != '\t' && (code < 0x20U || code > 0x7EU)) {
+          if (!bad) {
+            char hex[8];
+            std::snprintf(hex, sizeof hex, "0x%02X", static_cast<unsigned>(code));
+            m_out.error("invalid-character", at,
+                        std::string("byte ") + hex +
+                            " is not allowed outside a comment; a document is "
+                            "printable ASCII");
+          }
+          bad = true;
         }
-        bad = true;
+        s.text.push_back(c);
+        s.where.push_back(at);
       }
-      s.text.push_back(c);
+      if (!continued) break;
+      // The line break of a continuation counts as one space.
+      source_position const at{m_line, stop - begin};
+      s.text.push_back(' ');
       s.where.push_back(at);
+      if (m_pos >= m_text.size()) {
+        m_out.error("dangling-continuation", at,
+                    "the last line ends with `\\` but nothing follows");
+        bad = true;
+        break;
+      }
     }
     if (bad) {
       m_dropped_statement = true;
@@ -190,7 +205,7 @@ private:
     std::string const key = c.word();
     if (key.empty() || (!c.at_end() && !is_space(c.peek()) && c.peek() != '=')) {
       m_out.error("malformed-statement", start,
-                  "a statement starts with a key: name, kinematics or "
+                  "a statement starts with a key: name, kinematics, let or "
                   "energy");
       m_dropped_statement = true;
       return;
@@ -204,23 +219,38 @@ private:
     } else if (key == "kinematics") {
       read_header_value(c, start, key, m_seen_kinematics, m_law.kinematics,
                         m_law.kinematics_position);
+    } else if (key == "let") {
+      read_definition(c, start);
     } else if (key == "energy") {
       read_energy(c, start);
     } else {
       m_out.error("unknown-key", start,
                   "unknown key '" + key +
-                      "'; this reader knows name, kinematics and energy");
+                      "'; this reader knows name, kinematics, let and "
+                      "energy");
       m_dropped_statement = true;
     }
   }
 
-  // `energy` is the last statement.
-  bool in_order(source_position at, std::string_view key) {
-    if (!m_seen_energy) return true;
-    m_out.error("statement-order", at,
-                "`" + std::string(key) +
-                    "` after `energy`; `energy` is the last statement");
-    return false;
+  // Statements come in the order: name/kinematics, definitions, energy.
+  bool in_order(int stage, source_position at, std::string_view key) {
+    if (m_seen_energy) {
+      m_out.error("statement-order", at,
+                  "`" + std::string(key) +
+                      "` after `energy`; `energy` is the last statement");
+      return false;
+    }
+    if (stage < m_stage) {
+      static constexpr char const *later[] = {"", "", "let"};
+      m_out.error("statement-order", at,
+                  "`" + std::string(key) + "` after the first `" +
+                      later[m_stage] +
+                      "`; the order is name and kinematics, definitions, "
+                      "energy");
+      return false;
+    }
+    m_stage = stage;
+    return true;
   }
 
   void read_header_value(cursor &c, source_position start, std::string_view key,
@@ -232,7 +262,7 @@ private:
       return;
     }
     seen = true;
-    if (!in_order(start, key)) return;
+    if (!in_order(0, start, key)) return;
     c.skip_space();
     auto const at = c.position();
     std::string const word = c.word();
@@ -244,6 +274,27 @@ private:
     }
     value = word;
     value_position = at;
+  }
+
+  // `<identifier> =`; leaves the cursor behind the '='.
+  bool read_name_and_equals(cursor &c, std::string_view key, std::string &name,
+                            source_position &name_position) {
+    c.skip_space();
+    name_position = c.position();
+    name = c.word();
+    if (name.empty() || (!c.at_end() && !is_space(c.peek()) && c.peek() != '=')) {
+      m_out.error("malformed-statement", name_position,
+                  "expected `" + std::string(key) + " <identifier> = ...`");
+      return false;
+    }
+    c.skip_space();
+    if (c.at_end() || c.peek() != '=') {
+      m_out.error("malformed-statement", c.position(),
+                  "expected `=` after `" + std::string(key) + " " + name + "`");
+      return false;
+    }
+    c.advance();
+    return true;
   }
 
   // The rest of the statement as an expression, whitespace collapsed.
@@ -261,6 +312,28 @@ private:
       pending_space = false;
       text.push_back(c.peek());
     }
+  }
+
+  void read_definition(cursor &c, source_position start) {
+    if (!in_order(2, start, "let")) return;
+    definition d;
+    if (!read_name_and_equals(c, "let", d.name, d.position)) return;
+    source_position at;
+    read_expression(c, d.expression, at);
+    if (d.expression.empty()) {
+      m_out.error("empty-expression", at,
+                  "definition '" + d.name + "' has no expression");
+      return;
+    }
+    if (m_law.definitions.size() >= limits::definitions) {
+      if (!m_too_many_definitions)
+        m_out.error("too-many-definitions", start,
+                    "more than " + std::to_string(limits::definitions) +
+                        " definitions");
+      m_too_many_definitions = true;
+      return;
+    }
+    m_law.definitions.push_back(std::move(d));
   }
 
   void read_energy(cursor &c, source_position start) {
@@ -288,11 +361,13 @@ private:
   law m_law;
   std::size_t m_pos = 0;
   std::size_t m_line = 0;
+  int m_stage = 0;
   bool m_seen_version = false;
   bool m_seen_name = false;
   bool m_seen_kinematics = false;
   bool m_seen_energy = false;
   bool m_dropped_statement = false;
+  bool m_too_many_definitions = false;
 };
 
 } // namespace
