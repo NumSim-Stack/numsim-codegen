@@ -7,8 +7,10 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <format>
 #include <new>
+#include <random>
 #include <ranges>
 #include <type_traits>
 #include <unordered_map>
@@ -16,6 +18,14 @@
 namespace numsim::codegen::matlaw::detail {
 
 namespace {
+
+// Values of F at which a divisor that depends on F is probed. Their entries
+// are multiples of 3 of moderate size, so that traces, the linear projections
+// and products of a few factors are computed exactly: an expression that is
+// zero whatever F is comes out as exactly 0. As many again have entries -3, 0
+// and 3: there a large term cannot swallow a small one, as a high power of
+// det(F) can at the larger values, where a - b + b comes out as 0.
+constexpr std::size_t probes = 5;
 
 // The value of a scalar or a tensor; a tensor as its components.
 using numbers = std::vector<double>;
@@ -33,41 +43,82 @@ std::string number_text(double x) {
 } // namespace
 
 struct value_check::walker {
+  // Points at which an expression is evaluated, one bit each.
+  using point_set = std::uint32_t;
+
   struct info {
     bool input = false;      // depends on F
     bool parameters = false; // depends on a parameter
-    // An inverse inside meets a singular tensor at the defaults: the value is
-    // not a finite number, and the subtree is not evaluated.
-    bool singular = false;
+    // Where an inverse inside meets a singular tensor: the value is not a
+    // finite number there, and the subtree is not evaluated.
+    point_set singular = 0;
   };
 
-  explicit walker(std::vector<std::pair<scalar_h, double>> p)
-      : m_parameters(std::move(p)) {}
+  // One set of values for F and the parameters.
+  struct point {
+    std::shared_ptr<cas::tensor_data_base<double>> f;
+    std::vector<double> parameters;
+  };
 
-  // ─── Evaluation, with the parameters at their defaults ────────
+  // m_points: the defaults of the parameters without F; F at the probes with
+  // random values of the parameters; F at the probes with their defaults.
+  static constexpr point_set defaults = 1U;
+  static constexpr point_set random_probes = ((1U << 2 * probes) - 1U) << 1;
+  static constexpr point_set default_probes = random_probes << 2 * probes;
 
-  template <class Evaluator> void bind(Evaluator &ev) {
-    for (auto const &[symbol, number] : m_parameters) {
-      if constexpr (requires { ev.set_scalar(symbol, 0.0); })
-        ev.set_scalar(symbol, number);
+  walker(std::vector<std::pair<scalar_h, double>> p, tensor_h f)
+      : m_parameters(std::move(p)), m_input(std::move(f)) {
+    point at_defaults;
+    for (auto const &entry : m_parameters)
+      at_defaults.parameters.push_back(entry.second);
+    m_points.push_back(at_defaults);
+    std::mt19937 gen(20261209U); // fixed: the same law gets the same verdict
+    std::uniform_int_distribution<int> entry(-20, 20), small(-1, 1),
+        positive(1, 9);
+    std::vector<point> with_defaults;
+    for (std::size_t k = 0; k < 2 * probes; ++k) {
+      point at;
+      auto data = std::make_shared<cas::tensor_data<double, 3, 2>>();
+      for (std::size_t i = 0; i < 3; ++i)
+        for (std::size_t j = 0; j < 3; ++j)
+          data->data()(i, j) = k < probes ? 3.0 * entry(gen) : 3.0 * small(gen);
+      at.f = std::move(data);
+      for (std::size_t i = 0; i < m_parameters.size(); ++i)
+        at.parameters.push_back(positive(gen));
+      with_defaults.push_back({at.f, at_defaults.parameters});
+      m_points.push_back(std::move(at));
+    }
+    m_points.insert(m_points.end(), with_defaults.begin(), with_defaults.end());
+  }
+
+  // ─── Evaluation ────────────────────────────────────────────────
+
+  template <class Evaluator> void bind(Evaluator &ev, point const &at) {
+    for (std::size_t i = 0; i < m_parameters.size(); ++i) {
+      if constexpr (requires { ev.set_scalar(m_parameters[i].first, 0.0); })
+        ev.set_scalar(m_parameters[i].first, at.parameters[i]);
       else
-        ev.set(symbol, number);
+        ev.set(m_parameters[i].first, at.parameters[i]);
+    }
+    if (at.f && m_input.is_valid()) {
+      if constexpr (!std::is_same_v<Evaluator, cas::scalar_evaluator<double>>)
+        ev.set(m_input, at.f);
     }
   }
 
-  numbers compute(scalar_h const &e) {
+  numbers evaluate(scalar_h const &e, point const &at) {
     cas::scalar_evaluator<double> ev;
-    bind(ev);
+    bind(ev, at);
     return {ev.apply(e)};
   }
-  numbers compute(t2s_h const &e) {
+  numbers evaluate(t2s_h const &e, point const &at) {
     cas::tensor_to_scalar_evaluator<double> ev;
-    bind(ev);
+    bind(ev, at);
     return {ev.apply(e)};
   }
-  numbers compute(tensor_h const &e) {
+  numbers evaluate(tensor_h const &e, point const &at) {
     cas::tensor_evaluator<double> ev;
-    bind(ev);
+    bind(ev, at);
     auto const data = ev.apply(e);
     if (!data) return {std::nan("")};
     std::size_t size = 1;
@@ -75,26 +126,51 @@ struct value_check::walker {
     return numbers(data->raw_data(), data->raw_data() + size);
   }
 
-  // The value of `e`; not a number where it meets a singular tensor to
-  // invert, which is never inverted.
+  // The value of `e` at point `k`; not a number where it meets a singular
+  // tensor to invert, which is never inverted.
   template <class Holder>
-  numbers evaluate(Holder const &e, bool singular) {
-    if (singular) return {std::nan("")};
-    return compute(e);
+  numbers evaluate(Holder const &e, std::size_t k, point_set singular) {
+    if ((singular >> k & 1U) != 0) return {std::nan("")};
+    return evaluate(e, m_points[k]);
   }
-  template <class Holder> numbers evaluate(Holder const &e) {
+  template <class Holder> numbers evaluate(Holder const &e, std::size_t k) {
     auto const it = m_seen.find(&e.get());
-    return evaluate(e, it != m_seen.end() && it->second.what.singular);
+    return evaluate(e, k, it == m_seen.end() ? 0 : it->second.what.singular);
   }
 
-  // The 3x3 tensor `e` is singular.
-  bool singular(tensor_h const &e) {
-    auto const m = evaluate(e);
-    if (m.size() != 9) return false;
-    double const det = m[0] * (m[4] * m[8] - m[5] * m[7]) -
-                       m[1] * (m[3] * m[8] - m[5] * m[6]) +
-                       m[2] * (m[3] * m[7] - m[4] * m[6]);
-    return det == 0.0;
+  // The points of `among` that can hold F: all but the defaults when `e`
+  // depends on F.
+  static point_set reachable(info const &e, point_set among) {
+    return e.input ? among & ~defaults : among;
+  }
+
+  // Exactly zero at every one of `among` at which it is evaluated, and at one
+  // at least: where it meets a singular tensor to invert it is not.
+  template <class Holder> bool zero_at(Holder const &e, point_set among) {
+    if (auto const it = m_seen.find(&e.get()); it != m_seen.end())
+      among &= ~it->second.what.singular;
+    if (among == 0) return false;
+    for (std::size_t k = 0; k < m_points.size(); ++k) {
+      if ((among >> k & 1U) == 0) continue;
+      auto const v = evaluate(e, k);
+      if (v.size() != 1 || v[0] != 0.0) return false;
+    }
+    return true;
+  }
+
+  // The points of `among` at which the 3x3 tensor `e` is singular.
+  point_set singular_at(tensor_h const &e, point_set among) {
+    point_set found = 0;
+    for (std::size_t k = 0; k < m_points.size(); ++k) {
+      if ((among >> k & 1U) == 0) continue;
+      auto const m = evaluate(e, k);
+      if (m.size() != 9) continue;
+      double const det = m[0] * (m[4] * m[8] - m[5] * m[7]) -
+                         m[1] * (m[3] * m[8] - m[5] * m[6]) +
+                         m[2] * (m[3] * m[7] - m[4] * m[6]);
+      if (det == 0.0) found |= point_set{1} << k;
+    }
+    return found;
   }
 
   // ─── The walk ──────────────────────────────────────────────────
@@ -128,7 +204,7 @@ struct value_check::walker {
       auto const i = walk(child);
       here.input = here.input || i.input;
       here.parameters = here.parameters || i.parameters;
-      here.singular = here.singular || i.singular;
+      here.singular |= i.singular;
     };
     if constexpr (std::is_same_v<Node, cas::scalar>) {
       here.parameters = true;
@@ -153,8 +229,7 @@ struct value_check::walker {
         add(v.expr_then());
         add(v.expr_else());
       }
-      if (!m_problem)
-        here.singular = here.singular || inverted_singular(v, here);
+      if (!m_problem) here.singular |= inverted_singular(v, here);
     }
     if (!m_problem) judge(v, self, here);
     m_last = here;
@@ -175,33 +250,79 @@ struct value_check::walker {
       return; // a leaf that is finite by construction
     } else {
       if (!here.input && !here.parameters) {
-        auto const number = evaluate(self, here.singular);
+        auto const number = evaluate(self, 0, here.singular);
         if (!finite(number)) m_problem = explain(v, number);
         return;
       }
       if (!here.input) {
         if (!m_default_problem) {
-          auto const number = evaluate(self, here.singular);
+          auto const number = evaluate(self, 0, here.singular);
           if (!finite(number))
             m_default_problem = "with the default values of its parameters, " +
                                 explain(v, number).message;
         }
+        return;
       }
+      probe(v);
     }
   }
 
-  // The operand of an inverse, or of a negative power of a tensor, that does
-  // not depend on F is singular.
-  template <class Node> bool inverted_singular(Node const &v, info const &here) {
-    if (here.input) return false;
+  // Where the operand of an inverse, or of a negative power of a tensor, is
+  // singular.
+  template <class Node>
+  point_set inverted_singular(Node const &v, info const &here) {
     if constexpr (std::is_same_v<Node, cas::tensor_inv>) {
-      return singular(v.expr());
+      return singular_at(v.expr(), reachable(here, m_all));
     } else if constexpr (std::is_same_v<Node, cas::tensor_pow>) {
-      auto const exponent = evaluate(v.expr_rhs());
-      return exponent.size() == 1 && exponent[0] < 0.0 &&
-             singular(v.expr_lhs());
+      point_set negative = 0;
+      for (std::size_t k = 0; k < m_points.size(); ++k) {
+        if ((reachable(here, m_all) >> k & 1U) == 0) continue;
+        auto const exponent = evaluate(v.expr_rhs(), k);
+        if (exponent.size() == 1 && exponent[0] < 0.0)
+          negative |= point_set{1} << k;
+      }
+      return singular_at(v.expr_lhs(), negative);
     } else {
-      return false;
+      return 0;
+    }
+  }
+
+  // An error when `zero` holds at every probe of F, a warning when it holds
+  // at every probe with the parameters at their defaults.
+  template <class Zero>
+  void refuse_whatever_f(Zero const &zero, std::string_view code,
+                         std::string const &message) {
+    if (zero(random_probes))
+      m_problem = value_problem{code, message};
+    else if (!m_default_problem && m_all != (defaults | random_probes) &&
+             zero(default_probes))
+      m_default_problem = "with the default values of its parameters, " + message;
+  }
+
+  // Divisors, logarithms and inverses that depend on F.
+  template <class Node> void probe(Node const &v) {
+    if constexpr (std::is_same_v<Node, cas::tensor_to_scalar_pow>) {
+      auto const &exponent = v.expr_rhs();
+      auto const e = m_seen.find(&exponent.get());
+      if (e == m_seen.end() || e->second.what.input) return;
+      auto const number = evaluate(exponent, 0);
+      if (number.size() == 1 && number[0] < 0.0)
+        refuse_whatever_f(
+            [&](point_set among) { return zero_at(v.expr_lhs(), among); },
+            "division-by-zero",
+            "division by an expression that is zero whatever F is");
+    } else if constexpr (std::is_same_v<Node, cas::tensor_to_scalar_log>) {
+      refuse_whatever_f(
+          [&](point_set among) { return zero_at(v.expr(), among); },
+          "non-finite-constant",
+          "the logarithm of an expression that is zero whatever F is");
+    } else if constexpr (std::is_same_v<Node, cas::tensor_inv>) {
+      refuse_whatever_f(
+          [&](point_set among) {
+            return singular_at(v.expr(), among) == among;
+          },
+          "division-by-zero",
+          "the inverse of a tensor that is singular whatever F is");
     }
   }
 
@@ -210,7 +331,7 @@ struct value_check::walker {
   value_problem explain(Node const &v, numbers const &result) {
     auto const operand = [&]() -> double {
       if constexpr (requires { v.expr(); }) {
-        auto const n = evaluate(v.expr());
+        auto const n = evaluate(v.expr(), 0);
         return n.size() == 1 ? n[0] : std::nan("");
       } else {
         return std::nan("");
@@ -237,8 +358,8 @@ struct value_check::walker {
       return outside("acos", "[-1, 1]");
     } else if constexpr (std::is_same_v<Node, cas::scalar_pow> ||
                          std::is_same_v<Node, cas::tensor_to_scalar_pow>) {
-      auto const base = evaluate(v.expr_lhs());
-      auto const exponent = evaluate(v.expr_rhs());
+      auto const base = evaluate(v.expr_lhs(), 0);
+      auto const exponent = evaluate(v.expr_rhs(), 0);
       if (base.size() == 1 && exponent.size() == 1) {
         if (base[0] == 0.0 && exponent[0] < 0.0)
           return {"division-by-zero",
@@ -296,6 +417,11 @@ struct value_check::walker {
 #undef NCG_VISIT
 
   std::vector<std::pair<scalar_h, double>> m_parameters;
+  tensor_h m_input;
+  std::vector<point> m_points;
+  // Without parameters the probes at their defaults are the random ones.
+  point_set m_all =
+      defaults | random_probes | (m_parameters.empty() ? 0U : default_probes);
   // Each node is kept alive while it is known by its address: the tree of a
   // refused expression is freed, and its addresses are taken again.
   struct seen {
@@ -308,8 +434,10 @@ struct value_check::walker {
   std::optional<std::string> m_default_problem;
 };
 
-value_check::value_check(std::vector<std::pair<scalar_h, double>> parameters)
-    : m_walker(std::make_unique<walker>(std::move(parameters))) {}
+value_check::value_check(std::vector<std::pair<scalar_h, double>> parameters,
+                         tensor_h input)
+    : m_walker(std::make_unique<walker>(std::move(parameters),
+                                        std::move(input))) {}
 
 value_check::~value_check() = default;
 
