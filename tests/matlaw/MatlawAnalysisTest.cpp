@@ -362,15 +362,12 @@ TEST(MatlawAnalysis, ExpandedDefinitions) {
                "law-too-large", 6, 9);
 
   // Each definition doubles the size of the previous one.
-  std::string body = "let d0 = tr(F)\n";
+  std::string body = "parameter p = 1\nlet d0 = p\n";
   for (int k = 1; k <= 13; ++k)
     body += "let d" + std::to_string(k) + " = d" + std::to_string(k - 1) + "*d" +
             std::to_string(k - 1) + " + " + std::to_string(k) + "\n";
-  auto const r = parse_matlaw(with_body(body + "energy = d13\n"), "doc.matlaw");
-  ASSERT_EQ(errors_of(r).size(), 1u);
-  EXPECT_TRUE(errors_of(r)[0].code == "law-too-large" ||
-              errors_of(r)[0].code == "law-too-costly")
-      << errors_of(r)[0].code;
+  expect_error(with_body(body + "energy = d13*tr(F)\n"), "law-too-large", 17,
+               11);
 }
 
 TEST(MatlawAnalysis, LawBuiltInCode) {
