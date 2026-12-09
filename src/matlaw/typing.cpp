@@ -117,11 +117,16 @@ std::string stand_in(bound_name const &s) {
   return "tr(_q" + id + ")";
 }
 
+// Token ranges that are zero whatever F is, because of a factor that is:
+// `0*tr(F)`. The parser keeps such a product, so it is handed a plain 0.
+using ranges = std::vector<std::pair<std::size_t, std::size_t>>;
+
 // The tokens [first, last) as parser input; `back` maps its bytes to the
 // bytes of `text`.
 std::string rewrite(std::string_view text, std::vector<token> const &tokens,
-                    std::vector<bound_name> const &names, std::size_t first,
-                    std::size_t last, std::vector<std::size_t> *back) {
+                    std::vector<bound_name> const &names, ranges const &zeros,
+                    std::size_t first, std::size_t last,
+                    std::vector<std::size_t> *back) {
   std::string source;
   if (first >= last) return source;
   std::size_t copied = tokens[first].begin;
@@ -137,9 +142,19 @@ std::string rewrite(std::string_view text, std::vector<token> const &tokens,
     if (back != nullptr) back->insert(back->end(), spelled.size(), t.begin);
     copied = t.end;
   };
+  auto zero = zeros.begin();
   for (std::size_t i = first; i < last; ++i) {
     auto const &t = tokens[i];
     auto const word = spelling(text, t);
+    while (zero != zeros.end() && zero->first < i) ++zero;
+    if (zero != zeros.end() && zero->first == i && zero->second <= last) {
+      copy_until(t.begin);
+      source += "0";
+      if (back != nullptr) back->push_back(t.begin);
+      copied = tokens[zero->second - 1].end;
+      i = zero->second - 1;
+      continue;
+    }
     if (t.what == token::kind::number) {
       // The parser reads digits with an optional fraction only, and digits
       // alone as an integer of machine size.
@@ -164,12 +179,21 @@ std::string rewrite(std::string_view text, std::vector<token> const &tokens,
 
 } // namespace
 
+bool is_zero(value const &v) {
+  if (auto const *s = std::get_if<scalar_h>(&v))
+    return cas::is_same<cas::scalar_zero>(*s);
+  if (auto const *t = std::get_if<tensor_h>(&v))
+    return cas::is_same<cas::tensor_zero>(*t);
+  return cas::is_same<cas::tensor_to_scalar_zero>(std::get<t2s_h>(v));
+}
+
 // Runs the numsim-cas parser and replaces its leaves by what they stand for.
 std::optional<lex_error>
 type_expression(std::string_view text, std::vector<token> const &tokens,
                 syntax_tree const &tree, std::vector<bound_name> const &names,
                 value &out) {
   std::vector<std::size_t> back;
+  ranges zeros;
   std::size_t failed_at = 0;
   try {
     cas::parser::symbol_table table;
@@ -193,26 +217,93 @@ type_expression(std::string_view text, std::vector<token> const &tokens,
       return leaves.apply(std::visit(
           [](auto const &e) -> value { return e; },
           cas::parser::parse(
-              rewrite(text, tokens, names, n.first, n.last, nullptr), table)));
+              rewrite(text, tokens, names, zeros, n.first, n.last, nullptr),
+              table)));
     };
-    // Functions of a tensor that the target cannot generate.
+    // Operands come before their operator, so a zero is known when the
+    // product that holds it is met.
+    std::vector<char> zero(tree.nodes.size(), 0);
+    for (std::size_t i = 0; i < tree.nodes.size(); ++i) {
+      auto const &n = tree.nodes[i];
+      // A factor that is not a number may still be zero: (a - a), det(F - F).
+      auto const factor = [&](std::size_t k) {
+        std::size_t const c = n.children[k];
+        auto const &operand = tree.nodes[c];
+        bool const product = operand.what == node::kind::binary &&
+                             (operand.op == '*' || operand.op == '/');
+        if (zero[c] == 0 && !operand.constant && !product)
+          zero[c] = is_zero(part(operand));
+        return zero[c] != 0;
+      };
+      auto const known = [&](std::size_t k) { return zero[n.children[k]] != 0; };
+      bool by_factor = false;
+      if (n.constant) {
+        zero[i] = *n.constant == 0.0;
+      } else if (n.what == node::kind::name) {
+        zero[i] = find(names, spelling(text, tokens[n.token])).zero;
+      } else if (n.what == node::kind::negate) {
+        zero[i] = known(0);
+      } else if (n.what == node::kind::binary) {
+        if (n.op == '+' || n.op == '-') zero[i] = known(0) && known(1);
+        if (n.op == '*') {
+          bool const lhs = factor(0), rhs = factor(1);
+          zero[i] = by_factor = lhs || rhs;
+        }
+        if (n.op == '/') zero[i] = by_factor = factor(0);
+      }
+      // A zero tensor stays as it is written: a plain 0 is a scalar.
+      if (!by_factor || std::holds_alternative<tensor_h>(part(n))) continue;
+      std::erase_if(zeros, [&](auto const &r) {
+        return r.first >= n.first && r.second <= n.last;
+      });
+      zeros.emplace_back(n.first, n.last);
+      std::sort(zeros.begin(), zeros.end());
+    }
+    // What the whole expression would hide: a divisor or the argument of a
+    // logarithm that is zero whatever F is, and functions of a tensor that
+    // the target cannot generate.
     for (auto const &n : tree.nodes) {
-      if (n.what != node::kind::call || n.children.size() != 1) continue;
-      auto const name = spelling(text, tokens[n.token]);
-      auto const &argument = tree.nodes[n.children[0]];
-      if ((name != "log" && name != "log10" && name != "exp" &&
-           name != "sqrt") ||
-          argument.constant)
-        continue;
-      if (std::holds_alternative<tensor_h>(part(argument)))
-        return lex_error{tokens[n.token].begin, "unsupported-function",
-                         std::string(name) +
-                             " of a tensor is not part of format version 1; "
-                             "its argument must be scalar-valued"};
+      auto const child = [&](std::size_t k) -> node const & {
+        return tree.nodes[n.children[k]];
+      };
+      auto const name = n.what == node::kind::call
+                            ? spelling(text, tokens[n.token])
+                            : std::string_view();
+      auto const where = tokens[n.token].begin;
+      bool const power =
+          (n.what == node::kind::binary && n.op == '^') ||
+          (name == "pow" && n.children.size() == 2);
+      if (n.what == node::kind::binary && n.op == '/') {
+        if (!child(1).constant && is_zero(part(child(1)))) {
+          return lex_error{where, "division-by-zero",
+                           "division by an expression that is zero"};
+        }
+      } else if (power) {
+        auto const &exponent = child(1).constant;
+        if (exponent && *exponent < 0.0 && !child(0).constant &&
+            is_zero(part(child(0)))) {
+          return lex_error{where, "division-by-zero",
+                           "a negative power of an expression that is zero"};
+        }
+      } else if (name == "log" || name == "log10" || name == "exp" ||
+                 name == "sqrt") {
+        if (n.children.size() != 1 || child(0).constant) continue;
+        auto const argument = part(child(0));
+        if (std::holds_alternative<tensor_h>(argument)) {
+          return lex_error{where, "unsupported-function",
+                           std::string(name) +
+                               " of a tensor is not part of format version 1; "
+                               "its argument must be scalar-valued"};
+        }
+        if (name.starts_with("log") && is_zero(argument)) {
+          return lex_error{where, "non-finite-constant",
+                           "the logarithm of an expression that is zero"};
+        }
+      }
     }
     failed_at = 0;
     std::string const source =
-        rewrite(text, tokens, names, 0, tokens.size(), &back);
+        rewrite(text, tokens, names, zeros, 0, tokens.size(), &back);
     out = leaves.apply(std::visit([](auto const &e) -> value { return e; },
                                   cas::parser::parse(source, table)));
     return std::nullopt;

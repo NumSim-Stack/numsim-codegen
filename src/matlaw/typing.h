@@ -24,17 +24,22 @@ using value = std::variant<scalar_h, tensor_h, t2s_h>;
 inline constexpr std::size_t tensor_dim = 3;
 inline constexpr std::size_t tensor_rank = 2;
 
+// True for an expression that is zero whatever its leaves are.
+[[nodiscard]] bool is_zero(value const &v);
+
 // A name an expression uses: what it stands for, and a number that names it
 // to the parser, which sees no name of a law.
 struct bound_name {
   std::string_view name;
   std::size_t id;
   value const *expr;
+  bool zero;
 };
 
 // Types the expression over `names` (sorted by name, complete) and gives it
 // in `out`, or the mistake: wrong operand types and argument counts, a
-// function of a tensor the target cannot generate.
+// division by an expression that is zero, a function of a tensor the target
+// cannot generate.
 [[nodiscard]] std::optional<lex_error>
 type_expression(std::string_view text, std::vector<token> const &tokens,
                 syntax_tree const &tree, std::vector<bound_name> const &names,

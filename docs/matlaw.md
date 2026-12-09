@@ -170,8 +170,9 @@ on `F`):
 Index lists count from 1. The functions of a plain scalar are refused with an
 argument that depends on `F`.
 
-Constants are checked while the law is read. A division by a constant zero
-(`x/0`), and a constant that is not a finite number (`pow(10, 400)`,
+Constants are checked while the law is read. A division by a constant zero or
+by an expression that is zero whatever `F` is (`x/0`, `x/(a - a)`,
+`1/det(F - F)`), and a constant that is not a finite number (`pow(10, 400)`,
 `log(0)`, `sqrt(-1)`) are errors with their position, wherever they stand in
 the expression: also in `0*log(0)*tr(F)`. A definition that is a number
 counts as that number where it is used: after `let n = 400`, `pow(10, n)` is
@@ -188,7 +189,7 @@ Definitions are evaluated in document order. A definition may use `F`, the
 parameters and the definitions above it; using one that follows is an error
 (`forward-reference`). A definition is a tensor, a scalar function of `F`, or a
 plain scalar, whichever its expression is. The energy must be scalar-valued and
-must depend on `F`: `tr(F) - tr(F)` is refused
+must depend on `F`: `tr(F) - tr(F)` and `0*tr(F)` are refused
 (`energy-independent-of-input`).
 
 A definition is a name for its expression, nothing more: the law means what it
@@ -200,8 +201,8 @@ exponent that is not an integer number, and a division by an expression of the
 parameters are generated without a domain check: outside the domain the
 material returns NaN or an infinity, it does not report an error. The reader
 says so once per such function (`unguarded-domain`). `x^-2` and
-`pow(x, 2.0)` have integer exponents. A divisor that depends on `F` is the
-business of the law and not reported.
+`pow(x, 2.0)` have integer exponents. A divisor that depends on `F` is not
+reported, unless it is zero whatever `F` is.
 
 ## Limits
 
@@ -268,8 +269,8 @@ continuation lines.
 | `expression-too-long` | an expression exceeds its limit of bytes or tokens |
 | `nesting-too-deep` | an expression exceeds its nesting limit |
 | `law-too-large` | the expressions together, or the law with its definitions written out, exceed their limits |
-| `division-by-zero` | a division by a constant zero |
-| `non-finite-constant` | a constant sub-expression that is not a finite number |
+| `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression |
+| `non-finite-constant` | a constant sub-expression that is not a finite number; the logarithm of an expression that is zero |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |
 | `unknown-function` | a call of a name that is not a function of the version |
 | `unsupported-function` | a function that cannot be generated: `log`, `exp`, `sqrt` of a tensor, `second_invariant` |
