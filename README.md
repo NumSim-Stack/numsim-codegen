@@ -180,9 +180,9 @@ builds against a local numsim-cas checkout instead.
 `-DNUMSIM_CODEGEN_BUILD_CAS_PARSER=ON` builds numsim-cas with its string parser
 (fetches PEGTL) and the parser linkage test.
 `NUMSIM_CODEGEN_BUILD_MATLAW` builds the reader of material laws written as
-text ([docs/matlaw.md](docs/matlaw.md)). It is on when numsim-codegen is the
-top-level project and off when it is added to another build;
-`-DNUMSIM_CODEGEN_BUILD_MATLAW=OFF` leaves it out.
+text ([docs/matlaw.md](docs/matlaw.md)), and with it numsim-cas with its string
+parser. It is on when numsim-codegen is the top-level project and off when it
+is added to another build; `-DNUMSIM_CODEGEN_BUILD_MATLAW=OFF` leaves it out.
 
 The header-only test dependencies (Eigen, the numsim-materials /
 numsim-core e2e pins) are pulled with

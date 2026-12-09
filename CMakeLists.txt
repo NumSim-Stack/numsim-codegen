@@ -25,7 +25,10 @@ option(NUMSIM_CODEGEN_BUILD_TESTS "Build numsim-codegen tests" ON)
 option(NUMSIM_CODEGEN_BUILD_EXAMPLES "Build numsim-codegen examples" ON)
 option(NUMSIM_CODEGEN_USE_LOCAL_CAS "Use a local numsim-cas checkout (set NUMSIM_CAS_SOURCE_DIR)" OFF)
 option(NUMSIM_CODEGEN_BUILD_CAS_PARSER "Build numsim-cas with its string parser and the parser test" OFF)
-option(NUMSIM_CODEGEN_BUILD_MATLAW "Build the material-law front-end (.matlaw documents)" ${PROJECT_IS_TOP_LEVEL})
+option(NUMSIM_CODEGEN_BUILD_MATLAW "Build the material-law front-end (.matlaw documents); turns the numsim-cas string parser on" ${PROJECT_IS_TOP_LEVEL})
+if(NUMSIM_CODEGEN_BUILD_MATLAW)
+    set(NUMSIM_CODEGEN_BUILD_CAS_PARSER ON)
+endif()
 option(NUMSIM_CODEGEN_WERROR "Treat first-party warnings as errors (forced on in Debug)" OFF)
 
 # First-party warning set (numsim_codegen_warnings INTERFACE target). Defined
@@ -115,6 +118,11 @@ if(NUMSIM_CODEGEN_USE_LOCAL_CAS)
     set(FETCHCONTENT_SOURCE_DIR_NUMSIM_CAS "${NUMSIM_CAS_SOURCE_DIR}")
 endif()
 include(cmake/numsim_cas_pin.cmake)
+# numsim_dependency keeps the value an earlier configure cached: a parser that
+# is turned on later must still reach numsim-cas.
+if(NUMSIM_CODEGEN_BUILD_CAS_PARSER)
+    set(NUMSIM_CAS_BUILD_PARSER ON CACHE STRING "numsim_cas: set by numsim_dependency" FORCE)
+endif()
 numsim_dependency(numsim_cas
     TARGET NumSim_CAS
     GIT_REPOSITORY https://github.com/NumSim-Stack/numsim-cas.git
@@ -123,6 +131,12 @@ numsim_dependency(numsim_cas
     OPTIONS NUMSIM_CAS_BUILD_TESTS=OFF NUMSIM_CAS_BUILD_EXAMPLES=OFF
             NUMSIM_CAS_BUILD_BENCHMARK=OFF NUMSIM_CAS_INSTALL_LIBRARY=OFF
             NUMSIM_CAS_BUILD_PARSER=${NUMSIM_CODEGEN_BUILD_CAS_PARSER})
+# A parent project may have added numsim-cas before, without its parser.
+if(NUMSIM_CODEGEN_BUILD_CAS_PARSER AND NOT TARGET NumSim_CAS::Parser)
+    message(FATAL_ERROR "numsim-cas was added without its string parser "
+                        "(NumSim_CAS::Parser); configure it with "
+                        "-DNUMSIM_CAS_BUILD_PARSER=ON")
+endif()
 
 # ─── Library ────────────────────────────────────────────────────────────────
 #
@@ -186,18 +200,20 @@ set_target_properties(numsim_codegen PROPERTIES
 
 # ─── Material-law front-end ─────────────────────────────────────────────────
 #
-# Material laws as text (docs/matlaw.md).
+# Reader and checker of `.matlaw` documents (docs/matlaw.md). The numsim-cas
+# string parser stays a PRIVATE dependency.
 if(NUMSIM_CODEGEN_BUILD_MATLAW)
     add_library(numsim_codegen_matlaw STATIC
         src/matlaw/text.cpp
         src/matlaw/reader.cpp
         src/matlaw/expression.cpp
         src/matlaw/analysis.cpp
+        src/matlaw/typing.cpp
         )
     add_library(numsim::codegen_matlaw ALIAS numsim_codegen_matlaw)
     target_link_libraries(numsim_codegen_matlaw
         PUBLIC numsim_codegen
-        PRIVATE numsim_codegen_warnings)
+        PRIVATE NumSim_CAS::Parser numsim_codegen_warnings)
     set_target_properties(numsim_codegen_matlaw PROPERTIES
         POSITION_INDEPENDENT_CODE ON)
 endif()

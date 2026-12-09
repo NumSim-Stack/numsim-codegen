@@ -134,11 +134,62 @@ without a sign: `1`, `2.5`, `2.`, `.5`, `1e-3`, `2.5E+2`. The tests pin the
 table above in numbers, so a version 1 document keeps its meaning with every
 later reader.
 
+Operands:
+
+| Form | Meaning |
+|---|---|
+| `F` | the deformation gradient, a 3x3 tensor |
+| a parameter, an earlier definition | its value |
+| `+ - * /`, unary `-`, `( )` | arithmetic; scalar with scalar, scalar with tensor, tensor `+`/`-` tensor |
+| `a^b`, `pow(a, b)` | power of a scalar-valued `a` |
+| `[1, 2]` | index list, only as an argument of `inner_product` and `dot_product` |
+
+There is no product of two tensors with `*`: write
+`inner_product(A, [2], B, [1])` for `A B`.
+
+Functions. An argument is a *tensor* (3x3), a *scalar* (a number, or any
+expression of numbers, parameters and scalar definitions and functions, also
+one that depends on `F`), or a *plain scalar* (a scalar that does not depend
+on `F`):
+
+| Function | Arguments | Result |
+|---|---|---|
+| `trans(A)`, `inv(A)`, `sym(A)`, `skew(A)`, `dev(A)`, `vol(A)` | tensor | tensor |
+| `inner_product(A, [i], B, [j])` | tensor, one index, tensor, one index | tensor: `A` and `B` contracted over index `i` of `A` and `j` of `B` |
+| `identity_tensor(3, 2)` | exactly these numbers | the 3x3 identity |
+| `tr(A)`, `trace(A)`, `first_invariant(A)` | tensor | scalar, `tr A` |
+| `det(A)`, `third_invariant(A)` | tensor | scalar, `det A` |
+| `norm(A)` | tensor | scalar, `sqrt(A:A)` |
+| `dot(A)` | tensor | scalar, `A:A` |
+| `dot_product(A, [i, j], B, [k, l])` | tensor, two indices, tensor, two indices | scalar: `[1, 2], [1, 2]` is `A:B`, `[1, 2], [2, 1]` is `A:B^T` |
+| `log(x)`, `exp(x)`, `sqrt(x)` | scalar | scalar |
+| `pow(x, y)` | scalar, plain scalar | scalar |
+| `sin cos tan asin acos atan sinh cosh tanh asinh acosh atanh log10 abs sign` | plain scalar | scalar |
+| `min(x, y)`, `max(x, y)` | plain scalars | scalar |
+
+Index lists count from 1. The functions of a plain scalar are refused with an
+argument that depends on `F`.
+
+Constants are checked while the law is read. A division by a constant zero
+(`x/0`), and a constant that is not a finite number (`pow(10, 400)`,
+`log(0)`, `sqrt(-1)`) are errors with their position, wherever they stand in
+the expression: also in `0*log(0)*tr(F)`. A definition that is a number
+counts as that number where it is used: after `let n = 400`, `pow(10, n)` is
+refused like `pow(10, 400)`.
+
+Not in version 1, although the parser knows some of them: comparison operators
+and conditionals, `{ }`, tensors of another rank or dimension, the outer
+product, eigenvalue functions, `log`/`exp`/`sqrt` of a tensor, and
+`second_invariant` (write `(pow(tr(A), 2) - tr(inner_product(A, [2], A, [1])))/2`).
+
 ## Meaning
 
 Definitions are evaluated in document order. A definition may use `F`, the
 parameters and the definitions above it; using one that follows is an error
-(`forward-reference`).
+(`forward-reference`). A definition is a tensor, a scalar function of `F`, or a
+plain scalar, whichever its expression is. The energy must be scalar-valued and
+must depend on `F`: `tr(F) - tr(F)` is refused
+(`energy-independent-of-input`).
 
 A definition is a name for its expression, nothing more: the law means what it
 means with every definition written out. An unused definition or parameter is
@@ -150,9 +201,7 @@ parameters are generated without a domain check: outside the domain the
 material returns NaN or an infinity, it does not report an error. The reader
 says so once per such function (`unguarded-domain`). `x^-2` and
 `pow(x, 2.0)` have integer exponents. A divisor that depends on `F` is the
-business of the law and not reported. A constant made of numbers only must be
-a finite number: `1/0`, `log(0)` and `10^400` are errors, also through a
-definition that is a number.
+business of the law and not reported.
 
 ## Limits
 
@@ -223,11 +272,13 @@ continuation lines.
 | `non-finite-constant` | a constant sub-expression that is not a finite number |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |
 | `unknown-function` | a call of a name that is not a function of the version |
-| `unsupported-function` | a function that cannot be generated: `second_invariant` |
-| `unsupported-tensor` | an `identity_tensor` other than `identity_tensor(3, 2)` |
+| `unsupported-function` | a function that cannot be generated: `log`, `exp`, `sqrt` of a tensor, `second_invariant` |
+| `unsupported-tensor` | a tensor that is not 3x3: another `identity_tensor`, a definition of another rank |
 | `undefined-name` | a name that is neither `F`, a parameter nor a definition |
 | `forward-reference` | a definition used before its `let`, or in its own `let` |
-| `invalid-expression` | a syntax error: unbalanced brackets, a missing operand or operator, a unary `+`, an index list outside a call |
+| `invalid-expression` | a syntax error (unbalanced brackets, a missing operand or operator, a unary `+`, an index list outside a call), wrong operand types or argument counts |
+| `energy-not-scalar` | the energy is a tensor |
+| `energy-independent-of-input` | the energy does not depend on `F`; not reported when the law has another error |
 | `internal-error` | an unexpected failure; please report it |
 | `unused-parameter` (warning) | a parameter the energy does not use |
 | `unused-definition` (warning) | a definition the energy does not use |
@@ -237,7 +288,8 @@ continuation lines.
 
 The front-end is the library `numsim::codegen_matlaw`, built with
 `NUMSIM_CODEGEN_BUILD_MATLAW`. The option is on when numsim-codegen is the
-top-level project and off when it is part of another build.
+top-level project and off when it is part of another build; it turns
+`NUMSIM_CODEGEN_BUILD_CAS_PARSER` on, which fetches PEGTL.
 
 ```cpp
 #include <numsim_codegen/matlaw/matlaw.h>
@@ -251,8 +303,7 @@ std::string write_matlaw(law const &document);
 ```
 
 `read_matlaw` reads the statements of a document without looking into its
-expressions; `parse_matlaw` reads it and checks its names, functions,
-constants and size and the syntax of its expressions. `parse_result::document`
+expressions; `parse_matlaw` reads and checks all of it. `parse_result::document`
 is set when there is no error, `diagnostics` holds errors and warnings in
 document order. `validate` checks a `law` built in code. None of them throws
 for a mistake in a law; running out of memory is passed on as

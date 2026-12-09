@@ -5,8 +5,8 @@
 
 namespace numsim::codegen::matlaw::detail {
 
-// Names, limits and the shape of every expression of a law. Returns true if
-// there is no error. `where` may be null (a law built in code).
+// Names, limits and every expression of a law. Returns true if there is no
+// error. `where` may be null (a law built in code).
 [[nodiscard]] bool analyze(law const &document, origins const *where,
                            sink &out);
 

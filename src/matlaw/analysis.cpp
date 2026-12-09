@@ -1,7 +1,9 @@
 // Names, limits and expressions of a material law.
 #include "analysis.h"
 #include "expression.h"
+#include "typing.h"
 
+#include <numsim_codegen/code_emit/leaf_collector.h>
 #include <numsim_codegen/matlaw/matlaw.h>
 
 #include <algorithm>
@@ -71,30 +73,35 @@ public:
     f.what = symbol::role::input;
     f.resolved = true;
     f.varies = true;
+    f.expr = cas::make_expression<cas::tensor>(
+        std::string(deformation_gradient_symbol), tensor_dim, tensor_rank);
     m_symbols.emplace(std::string(deformation_gradient_symbol), std::move(f));
     declare_parameters();
     declare_definitions();
-    resolve_energy();
+    bool const energy = resolve_energy().has_value();
     report_unused();
     report_unguarded();
-    return m_out.errors() == 0;
+    return energy && m_out.errors() == 0;
   }
 
 private:
   struct symbol {
     enum class role { input, parameter, definition };
     role what = role::definition;
+    std::size_t id = 0;    // names its stand-in in the parser input
     std::size_t index = 0; // among the parameters or the definitions
     bool resolved = false; // false: a definition that failed
     bool varies = false;   // depends on F
+    value expr;
     std::size_t depth = 0;  // nesting with every definition expanded
     std::size_t tokens = 1; // tokens with every definition expanded
     std::optional<double> constant; // a definition that is a number
     std::set<std::string, std::less<>> references;
   };
 
-  // What an expression refers to.
+  // What an expression refers to, and what the parser makes of it.
   struct resolved {
+    value expr;
     std::size_t depth = 0;
     std::size_t tokens = 0;
     std::optional<double> constant;
@@ -278,9 +285,13 @@ private:
         ok = false;
       }
       symbol s;
+      s.id = m_symbols.size();
       s.what = symbol::role::parameter;
       s.index = i;
-      s.resolved = ok;
+      if (ok) {
+        s.resolved = true;
+        s.expr = cas::make_expression<cas::scalar>(p.name);
+      }
       m_symbols.emplace(p.name, std::move(s));
     }
   }
@@ -308,26 +319,68 @@ private:
               ? &m_where->definitions[i]
               : nullptr;
       symbol s;
+      s.id = m_symbols.size();
       s.index = i;
       if (auto r = resolve(where, d.position, "definition '" + d.name + "'",
                            i)) {
-        s.resolved = true;
-        s.depth = r->depth;
-        s.tokens = r->tokens;
-        s.constant = r->constant;
-        s.varies = r->varies;
+        bool shape_ok = true;
+        if (auto const *t = std::get_if<tensor_h>(&r->expr)) {
+          if (t->get().dim() != tensor_dim || t->get().rank() != tensor_rank) {
+            m_out.error("unsupported-tensor", d.position,
+                        "definition '" + d.name + "' is a tensor of rank " +
+                            std::to_string(t->get().rank()) +
+                            "; format version 1 has tensors of rank 2 only");
+            shape_ok = false;
+          }
+        }
+        if (shape_ok) {
+          s.resolved = true;
+          s.expr = std::move(r->expr);
+          s.depth = r->depth;
+          s.tokens = r->tokens;
+          s.constant = r->constant;
+          s.varies = r->varies;
+        }
         s.references = std::move(r->references);
       }
       m_symbols.emplace(d.name, std::move(s));
     }
   }
 
-  void resolve_energy() {
+  std::optional<t2s_h> resolve_energy() {
     std::size_t const self = m_law.definitions.size();
-    auto r = resolve(origin_of(self), m_law.energy_position, "energy", self);
-    if (!r) return;
+    origin const *where = origin_of(self);
+    auto r = resolve(where, m_law.energy_position, "energy", self);
+    if (!r) return std::nullopt;
     m_energy_references = std::move(r->references);
     m_energy_resolved = true;
+    auto const at = locate(where, 0, m_law.energy_position);
+    auto const *energy = std::get_if<t2s_h>(&r->expr);
+    if (std::holds_alternative<tensor_h>(r->expr)) {
+      m_out.error("energy-not-scalar", at,
+                  "the energy is a tensor; it must be a scalar function of F");
+      return std::nullopt;
+    }
+    LeafCollector leaves;
+    if (energy != nullptr) leaves.collect_t2s(*energy);
+    auto const &tensors = leaves.tensor_names();
+    if (energy == nullptr || tensors.empty()) {
+      // An earlier mistake may be what removed F.
+      if (m_out.errors() == 0)
+        m_out.error("energy-independent-of-input", at,
+                    "the energy does not depend on F");
+      return std::nullopt;
+    }
+    // The only tensor leaf is F.
+    for (auto const &name : tensors) {
+      if (name != deformation_gradient_symbol) {
+        m_out.error("internal-error", at,
+                    "unbound tensor '" + std::string(name) +
+                        "' left in the energy");
+        return std::nullopt;
+      }
+    }
+    return *energy;
   }
 
   // Checks one expression and resolves it against the names declared before
@@ -431,6 +484,13 @@ private:
                          std::to_string(limits::expanded_nesting) +
                          " nesting levels"});
     if (poisoned) return std::nullopt;
+    std::vector<bound_name> names;
+    for (auto const &name : result.references) {
+      auto const &s = m_symbols.find(name)->second;
+      names.push_back({name, s.id, &s.expr});
+    }
+    if (auto const bad = type_expression(text, tokens, tree, names, result.expr))
+      return refuse(*bad);
     note_domains(text, tokens, tree, at);
     return result;
   }

@@ -55,6 +55,9 @@ nesting_costs(std::string_view s, std::vector<token> const &tokens);
 
 [[nodiscard]] double number_value(std::string_view s, token const &t);
 
+// `value` without exponent, shortest text that reads back exactly.
+[[nodiscard]] std::string plain_number(double value);
+
 struct node {
   enum class kind { number, name, call, negate, binary, index_list };
   kind what = kind::number;

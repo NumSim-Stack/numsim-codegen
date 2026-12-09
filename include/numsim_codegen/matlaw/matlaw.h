@@ -16,9 +16,8 @@ namespace numsim::codegen::matlaw {
 // The input of kinematics `finite_strain` as a law writes it.
 inline constexpr std::string_view deformation_gradient_symbol = "F";
 
-// Reads and checks a document: the syntax of every expression, the names and
-// functions it uses, its constants and its size. Mistakes come back as
-// diagnostics; nothing is thrown for them.
+// Reads and checks a document: syntax, names, and the type of every
+// expression. Mistakes come back as diagnostics; nothing is thrown for them.
 [[nodiscard]] parse_result parse_matlaw(std::string_view text,
                                         std::string_view filename = "<input>");
 

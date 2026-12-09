@@ -174,7 +174,9 @@ jobs:
           CXX: g++-14
         run: |
           unset CPM_SOURCE_CACHE # sources in build/_deps, where the harness looks
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          # Without the material-law front-end: the build of a consumer that
+          # needs neither it nor the string parser.
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DNUMSIM_CODEGEN_BUILD_MATLAW=OFF
           cmake --build build --target numsim_codegen -j$(nproc)
 
       - name: Run the harness

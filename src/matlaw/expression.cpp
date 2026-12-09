@@ -134,6 +134,13 @@ double number_value(std::string_view s, token const &t) {
   return value;
 }
 
+std::string plain_number(double value) {
+  std::array<char, 400> buffer{};
+  auto const r = std::to_chars(buffer.data(), buffer.data() + buffer.size(),
+                               value, std::chars_format::fixed);
+  return std::string(buffer.data(), r.ptr);
+}
+
 bool is_integer_constant(node const &n) {
   return n.constant && std::isfinite(*n.constant) &&
          std::nearbyint(*n.constant) == *n.constant;
