@@ -30,6 +30,12 @@ inline std::vector<diagnostic> errors_of(parse_result const &r) {
   return out;
 }
 
+inline bool has_code(std::vector<diagnostic> const &diagnostics,
+                     std::string_view code) {
+  return std::any_of(diagnostics.begin(), diagnostics.end(),
+                     [&](diagnostic const &d) { return d.code == code; });
+}
+
 // The document must be refused with exactly one error: this code, here.
 inline void expect_error(reader read, std::string const &text,
                          std::string_view code, std::size_t line,

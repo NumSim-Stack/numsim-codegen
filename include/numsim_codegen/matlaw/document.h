@@ -3,6 +3,7 @@
 
 // Material-law documents (`.matlaw`, format version 1) as text: the statements
 // of a document, its reader and its canonical writer; see docs/matlaw.md.
+// Names are checked by parse_matlaw (matlaw.h).
 
 #include <cstddef>
 #include <optional>
@@ -17,10 +18,13 @@ namespace numsim::codegen::matlaw {
 inline constexpr int format_version = 1;
 
 // Hard limits of the format; exceeding one is an error, never a truncation.
+// The reader enforces the sizes and counts, the checker the rest.
 struct limits {
   static constexpr std::size_t input_bytes = 262144;
   static constexpr std::size_t parameters = 256;
   static constexpr std::size_t definitions = 256;
+  static constexpr std::size_t name_length = 64;
+  static constexpr std::size_t doc_length = 256;
 };
 
 // 1-based position in the document; 0 means "not known" (a law built in code).
