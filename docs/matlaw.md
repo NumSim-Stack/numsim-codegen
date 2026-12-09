@@ -461,7 +461,8 @@ document order. `validate` checks a `law` built in code. `build_model` returns
 the `ConstitutiveModel` with stress and tangent derived
 (`add_hyperelastic_potential`), ready for a target's `emit`; the model is named
 `model_name(law.name)` and its parameters `parameter_key(name)`. None of them
-throws for a mistake in a law. The limits on time, memory and output size are
+throws for a mistake in a law; running out of memory is passed on as
+`std::bad_alloc`. The limits on time, memory and output size are
 those of the tool: a program that calls the library on documents it did not
 write sets its own.
 

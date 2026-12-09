@@ -6,6 +6,7 @@
 #include <numsim_cas/tensor_to_scalar/visitors/tensor_to_scalar_substitution.h>
 
 #include <algorithm>
+#include <new>
 #include <string>
 
 namespace numsim::codegen::matlaw::detail {
@@ -312,6 +313,8 @@ type_expression(std::string_view text, std::vector<token> const &tokens,
     if (failed_at == 0 && e.has_position() && !back.empty())
       offset = e.position() < back.size() ? back[e.position()] : text.size();
     return lex_error{offset, "invalid-expression", parser_message(e.what())};
+  } catch (std::bad_alloc const &) {
+    throw; // not a mistake in the law
   } catch (std::exception const &e) {
     return lex_error{failed_at, "invalid-expression", parser_message(e.what())};
   }

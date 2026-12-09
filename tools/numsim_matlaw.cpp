@@ -335,6 +335,8 @@ int generate(matlaw::law const &law, options const &o, session &run,
                               : fs::path(f.filename),
                        std::move(f.contents)});
     }
+  } catch (std::bad_alloc const &) {
+    throw;
   } catch (std::exception const &e) {
     run.error("generation-failed",
               std::string("generation failed: ") + e.what());
@@ -402,11 +404,12 @@ int run(int argc, char **argv) {
   if (!read_input(o.law_path, text))
     return usage_error("cannot read '" + o.law_path + "'");
 
-  numsim_matlaw::limit_memory(o.memory_limit_mb);
+  // The watchdog first: its thread needs memory of its own.
   expiry on_expiry{&o};
   std::optional<numsim_matlaw::watchdog> timer;
   if (o.time_limit > 0.0)
     timer.emplace(o.time_limit, exit_internal, &report_expiry, &on_expiry);
+  numsim_matlaw::limit_memory(o.memory_limit_mb);
 
   session run(o);
   try {
@@ -431,6 +434,7 @@ int run(int argc, char **argv) {
     }
     return generate(law, o, run, timer ? &*timer : nullptr);
   } catch (std::bad_alloc const &) {
+    numsim_matlaw::lift_memory_limit(); // reporting needs memory as well
     run.error("memory-limit", "the run needs more memory than its limit of " +
                                   std::to_string(o.memory_limit_mb) +
                                   " MB (--memory-limit); nothing was written");

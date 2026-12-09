@@ -10,6 +10,7 @@
 #include <array>
 #include <cmath>
 #include <map>
+#include <new>
 #include <set>
 #include <string>
 
@@ -652,6 +653,8 @@ std::optional<t2s_h> analyze(law const &document, origins const *where,
     plain_leaves plain;
     return analyzer(document, where, out, leaves != nullptr ? *leaves : plain)
         .run();
+  } catch (std::bad_alloc const &) {
+    throw; // not a mistake in the law
   } catch (std::exception const &e) {
     out.error("internal-error", {}, std::string("unexpected failure: ") +
                                         e.what());
@@ -669,6 +672,8 @@ parse_result parse_matlaw(std::string_view text, std::string_view filename) {
     law document = detail::read_document(text, out, where);
     if (out.errors() == 0) (void)detail::analyze(document, &where, out, nullptr);
     if (out.errors() == 0) result.document = std::move(document);
+  } catch (std::bad_alloc const &) {
+    throw; // not a mistake in the law
   } catch (std::exception const &e) {
     out.error("internal-error", {}, std::string("unexpected failure: ") +
                                         e.what());

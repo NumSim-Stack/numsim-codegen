@@ -85,6 +85,16 @@ inline void limit_memory(unsigned long megabytes) {
 #endif
 }
 
+// Takes the cap back, as far as the process may.
+inline void lift_memory_limit() {
+#if defined(NUMSIM_MATLAW_HAS_RLIMIT)
+  rlimit limit{};
+  if (getrlimit(RLIMIT_AS, &limit) != 0) return;
+  limit.rlim_cur = limit.rlim_max;
+  (void)setrlimit(RLIMIT_AS, &limit);
+#endif
+}
+
 } // namespace numsim_matlaw
 
 #endif // NUMSIM_CODEGEN_TOOLS_LIMITS_H

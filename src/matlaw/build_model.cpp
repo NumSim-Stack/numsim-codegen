@@ -3,6 +3,8 @@
 
 #include <numsim_codegen/matlaw/build_model.h>
 
+#include <new>
+
 namespace numsim::codegen::matlaw {
 
 namespace {
@@ -56,12 +58,16 @@ build_result build_model(law const &document, std::string_view filename) {
                                          leaves.bound_input(),
                                          std::string(tangent_name));
         result.model = std::move(model);
+      } catch (std::bad_alloc const &) {
+        throw; // not a mistake in the law
       } catch (std::exception const &e) {
         out.error("generation-failed", {},
                   std::string("deriving stress and tangent failed: ") +
                       e.what());
       }
     }
+  } catch (std::bad_alloc const &) {
+    throw; // not a mistake in the law
   } catch (std::exception const &e) {
     out.error("internal-error", {}, std::string("unexpected failure: ") +
                                         e.what());

@@ -453,10 +453,16 @@ elseif(CASE STREQUAL "limits")
     string(JSON memory GET "${out}" defaults memory_limit_mb)
     if(memory)
         expect_json("${out}" "2048" defaults memory_limit_mb)
-        run(3 p28.matlaw --out starved --max-output-bytes 0 --memory-limit 24)
+        run(3 p28.matlaw --out starved --max-output-bytes 0 --memory-limit 8
+            --diagnostics-json diag.json)
         if(EXISTS "${dir}/starved")
             message(FATAL_ERROR "a run out of memory left output behind")
         endif()
+        # Out of memory is not a mistake in the law, wherever it happens.
+        file(READ "${dir}/diag.json" diag)
+        expect_json("${diag}" "memory-limit" diagnostics 0 code)
+        run(3 p28.matlaw --check --memory-limit 1)
+        expect_match("${err}" "\\[memory-limit\\]\n$")
     endif()
 
 else()
