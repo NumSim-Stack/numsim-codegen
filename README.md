@@ -179,10 +179,22 @@ come in through its `numsim_dependency`; `-DFETCHCONTENT_SOURCE_DIR_NUMSIM_CAS=<
 builds against a local numsim-cas checkout instead.
 `-DNUMSIM_CODEGEN_BUILD_CAS_PARSER=ON` builds numsim-cas with its string parser
 (fetches PEGTL) and the parser linkage test.
-`NUMSIM_CODEGEN_BUILD_MATLAW` builds the reader of material laws written as
-text ([docs/matlaw.md](docs/matlaw.md)), and with it numsim-cas with its string
-parser. It is on when numsim-codegen is the top-level project and off when it
-is added to another build; `-DNUMSIM_CODEGEN_BUILD_MATLAW=OFF` leaves it out.
+`NUMSIM_CODEGEN_BUILD_MATLAW` builds the material-law reader and its tool
+`numsim_matlaw`, and with them numsim-cas with its string parser. It is on
+when numsim-codegen is the top-level project and off when it is added to
+another build; `-DNUMSIM_CODEGEN_BUILD_MATLAW=OFF` leaves them out.
+
+### Material laws as text
+
+`numsim_matlaw` checks a hyperelastic law written as text and generates its
+material, without a C++ recipe:
+
+```bash
+build/tools/numsim_matlaw examples/matlaw/neo_hooke.matlaw --check
+```
+
+The format, its diagnostics and the tool are described in
+[docs/matlaw.md](docs/matlaw.md).
 
 The header-only test dependencies (Eigen, the numsim-materials /
 numsim-core e2e pins) are pulled with

@@ -67,3 +67,14 @@ target_link_libraries(numsim_matlaw_memory_tests
     PRIVATE numsim::codegen_matlaw numsim_codegen_warnings
             GTest::gtest GTest::gtest_main)
 gtest_discover_tests(numsim_matlaw_memory_tests)
+
+# numsim_matlaw as a separate process: exit codes, JSON, files.
+foreach(_ncg_case IN ITEMS describe check invalid_law usage generation_error)
+    add_test(NAME numsim_matlaw_cli_${_ncg_case}
+        COMMAND ${CMAKE_COMMAND}
+            -DTOOL=$<TARGET_FILE:numsim_matlaw>
+            -DEXAMPLES=${PROJECT_SOURCE_DIR}/examples/matlaw
+            -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli
+            -DCASE=${_ncg_case}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake)
+endforeach()
