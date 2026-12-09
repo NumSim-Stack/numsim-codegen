@@ -495,6 +495,10 @@ elseif(CASE STREQUAL "concurrent")
         message(FATAL_ERROR "neo_hooke.matlaw no longer sets mu = 4")
     endif()
     file(WRITE "${dir}/other.matlaw" "${other}")
+    if(NOT UNIX)
+        # Windows has neither the lock nor held signals (docs/matlaw.md).
+        return()
+    endif()
     run(0 "${neo}" --out four)
     run(0 other.matlaw --out five)
     set(outputs include/numsim_matlaw/matlaw_NeoHooke.h
@@ -507,11 +511,13 @@ elseif(CASE STREQUAL "concurrent")
             set(force --force)
             set(expected "0;0")
         endif()
+        # Two processes side by side, not a pipeline: in a pipeline the first
+        # can die of SIGPIPE when it writes after the second has ended.
         execute_process(
-            COMMAND "${TOOL}" "${neo}" --out race${trial} ${force}
-            COMMAND "${TOOL}" other.matlaw --out race${trial} ${force}
-            WORKING_DIRECTORY "${dir}" RESULTS_VARIABLE codes
-            OUTPUT_QUIET ERROR_VARIABLE stderr)
+            COMMAND sh -c "\"$0\" \"$1\" --out \"$3\" $4 >/dev/null & a=$!; \"$0\" \"$2\" --out \"$3\" $4 >/dev/null & b=$!; wait $a; x=$?; wait $b; echo \"$x;$?\""
+                "${TOOL}" "${neo}" other.matlaw race${trial} "${force}"
+            WORKING_DIRECTORY "${dir}" OUTPUT_VARIABLE codes
+            ERROR_VARIABLE stderr OUTPUT_STRIP_TRAILING_WHITESPACE)
         list(SORT codes)
         if(NOT codes STREQUAL expected)
             message(FATAL_ERROR "trial ${trial}: exit codes ${codes}\n${stderr}")
