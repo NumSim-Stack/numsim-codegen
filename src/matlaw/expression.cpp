@@ -195,8 +195,8 @@ std::optional<double> apply_function(std::string_view name,
 class tree_parser {
 public:
   tree_parser(std::string_view s, std::vector<token> const &tokens,
-              syntax_tree &out)
-      : m_s(s), m_tokens(tokens), m_out(out) {}
+              syntax_tree &out, known_constants const &known)
+      : m_s(s), m_tokens(tokens), m_out(out), m_known(known) {}
 
   std::optional<lex_error> run() {
     auto const root = expression();
@@ -322,6 +322,7 @@ private:
         n.what = node::kind::name;
         n.token = n.first = name;
         n.last = m_i;
+        if (m_known) n.constant = m_known(spelling(m_s, m_tokens[name]));
         return add(std::move(n));
       }
       return call(name);
@@ -401,6 +402,7 @@ private:
   std::string_view m_s;
   std::vector<token> const &m_tokens;
   syntax_tree &m_out;
+  known_constants const &m_known;
   std::size_t m_i = 0;
   std::optional<lex_error> m_error;
 };
@@ -409,10 +411,11 @@ private:
 
 std::optional<lex_error> parse_tree(std::string_view s,
                                     std::vector<token> const &tokens,
-                                    syntax_tree &out) {
+                                    syntax_tree &out,
+                                    known_constants const &known) {
   out.nodes.clear();
   out.nodes.reserve(tokens.size());
-  return tree_parser(s, tokens, out).run();
+  return tree_parser(s, tokens, out, known).run();
 }
 
 std::optional<lex_error> check_constants(std::string_view s,

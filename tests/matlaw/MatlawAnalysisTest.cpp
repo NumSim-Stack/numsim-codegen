@@ -205,6 +205,13 @@ TEST(MatlawAnalysis, ConstantsAreFinite) {
   expect_error(energy("asin(2)*tr(F)"), "non-finite-constant", 5, 10);
   expect_error(energy("exp(1000)*tr(F)"), "non-finite-constant", 5, 10);
   expect_error(energy("1e308*10*tr(F)"), "non-finite-constant", 5, 15);
+  // A definition that is a number is that number where it is used.
+  expect_error(with_body("let s = 7\nenergy = 7^s^7*tr(F)\n"),
+               "non-finite-constant", 5, 11);
+  expect_error(with_body("let s = 3 - 3\nlet t = s*2\nenergy = tr(F)/t\n"),
+               "division-by-zero", 6, 15);
+  expect_error(with_body("let s = 1e200\nenergy = pow(tr(F), s*s)\n"),
+               "non-finite-constant", 5, 22);
   expect_error("matlaw 1\nname Law\nkinematics finite_strain\n"
                "let bad = 1/0\nenergy = tr(F)\n",
                "division-by-zero", 4, 12);

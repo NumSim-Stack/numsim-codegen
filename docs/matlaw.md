@@ -204,7 +204,9 @@ Constants are checked while the law is read. A division by a constant zero or
 by an expression that is zero whatever `F` is (`x/0`, `x/(a - a)`,
 `1/det(F - F)`), and a constant that is not a finite number (`pow(10, 400)`,
 `log(0)`, `sqrt(-1)`) are errors with their position, wherever they stand in
-the expression: also in `0*log(0)*tr(F)`.
+the expression: also in `0*log(0)*tr(F)`. A definition that is a number
+counts as that number where it is used: after `let n = 400`, `pow(10, n)` is
+refused like `pow(10, 400)`.
 
 Not in version 1, although the parser knows some of them: comparison operators
 and conditionals, `{ }`, tensors of another rank or dimension, the outer
@@ -349,7 +351,7 @@ generation.
 | `invalid-expression` | a syntax error (unbalanced brackets, a missing operand or operator, a unary `+`, an index list outside a call), wrong operand types or argument counts |
 | `energy-not-scalar` | the energy is a tensor |
 | `energy-independent-of-input` | the energy does not depend on `F`; not reported when the law has another error |
-| `generation-failed` | deriving stress and tangent failed |
+| `generation-failed` | deriving stress and tangent failed, for a law that passed the checks: `det(skew(F))` has no derivative the generator can write |
 | `internal-error` | an unexpected failure; please report it |
 | `unused-parameter` (warning) | a parameter the energy does not use |
 | `unused-definition` (warning) | a definition the energy does not use |

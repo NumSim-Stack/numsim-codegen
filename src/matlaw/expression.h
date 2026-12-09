@@ -8,6 +8,7 @@
 #include "detail.h"
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -65,7 +66,7 @@ struct node {
   std::size_t first = 0; // its tokens are [first, last)
   std::size_t last = 0;
   std::vector<std::size_t> children; // operands or arguments, in order
-  std::optional<double> constant;    // its value when made of numbers only
+  std::optional<double> constant;    // its value when it is a number
 };
 
 struct syntax_tree {
@@ -73,11 +74,15 @@ struct syntax_tree {
   std::size_t root = 0;
 };
 
+// The value of a name that stands for a number, if it does.
+using known_constants =
+    std::function<std::optional<double>(std::string_view)>;
+
 // Reads the tokens with the precedence of the format. The tokens must have
 // passed check_shape and the nesting limit, which bounds the recursion.
 [[nodiscard]] std::optional<lex_error>
 parse_tree(std::string_view s, std::vector<token> const &tokens,
-           syntax_tree &out);
+           syntax_tree &out, known_constants const &known = {});
 
 // The first constant that is not a finite number, or division by a constant
 // zero.

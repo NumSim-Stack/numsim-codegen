@@ -110,6 +110,7 @@ private:
     value expr;
     std::size_t depth = 0;  // nesting with every definition expanded
     std::size_t tokens = 1; // tokens with every definition expanded
+    std::optional<double> constant; // a definition that is a number
     cost effort;            // of generating what it stands for
     std::set<std::string, std::less<>> references;
   };
@@ -119,6 +120,7 @@ private:
     value expr;
     std::size_t depth = 0;
     std::size_t tokens = 0;
+    std::optional<double> constant;
     cost effort;
     std::set<std::string, std::less<>> references;
   };
@@ -353,6 +355,7 @@ private:
           s.expr = std::move(r->expr);
           s.depth = r->depth;
           s.tokens = r->tokens;
+          s.constant = r->constant;
           s.effort = r->effort;
         }
         s.references = std::move(r->references);
@@ -430,10 +433,17 @@ private:
                            std::to_string(limits::nesting) + " levels"});
     }
     syntax_tree tree;
-    if (auto const bad = parse_tree(text, tokens, tree)) return refuse(*bad);
+    // A definition that is a number counts as that number where it is used.
+    auto const known = [&](std::string_view name) -> std::optional<double> {
+      auto const it = m_symbols.find(name);
+      return it == m_symbols.end() ? std::nullopt : it->second.constant;
+    };
+    if (auto const bad = parse_tree(text, tokens, tree, known))
+      return refuse(*bad);
 
     resolved result;
     result.tokens = tokens.size();
+    result.constant = tree.nodes[tree.root].constant;
     bool ok = true;
     bool poisoned = false;
     for (auto const &n : tree.nodes) {
