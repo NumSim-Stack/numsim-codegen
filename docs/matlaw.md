@@ -8,6 +8,7 @@ name files, environment variables or code.
 
 - [Example](#example)
 - [Document structure](#document-structure)
+- [Expressions](#expressions)
 - [Diagnostics](#diagnostics)
 - [The library](#the-library)
 - [Later versions](#later-versions)
@@ -85,6 +86,41 @@ blanks or a line break, numbers of parameters in the shortest form that reads
 back to the same double (`1e-05`; every form it writes is one the reader
 takes). Expressions are kept as written, numbers included. Reading the
 canonical form gives the same law, and writing it again gives the same bytes.
+
+## Expressions
+
+The grammar of an expression, with what binds tighter further down:
+
+```
+expression = product { ( "+" | "-" ) product }      ; left to right
+product    = unary { ( "*" | "/" ) unary }          ; left to right
+unary      = "-" unary | power
+power      = primary [ "^" unary ]                  ; right to left
+primary    = number | name | call | "(" expression ")"
+call       = name "(" argument { "," argument } ")"
+argument   = expression | "[" integer { "," integer } "]"
+number     = ( digits [ "." [ digits ] ] | "." digits )
+             [ ( "e" | "E" ) [ "+" | "-" ] digits ]
+```
+
+| Written | Means | Value |
+|---|---|---|
+| `-a^2` | `-(a^2)` | `-2^2` is -4 |
+| `2^3^2` | `2^(3^2)` | 512 |
+| `2^-1` | `2^(-1)` | 0.5 |
+| `a^-b^2` | `a^(-(b^2))` | |
+| `a/b/c` | `(a/b)/c` | `8/4/2` is 1 |
+| `a/b*c` | `(a/b)*c` | `8/4*2` is 4 |
+| `a - b - c` | `(a - b) - c` | |
+| `2/3` | the real number 2/3 | `7/2` is 3.5 |
+| `a - -b`, `--a` | `a - (-b)`, `a` | |
+
+Division is always real division; there is no integer division. There is no
+unary `+`: `+a` and `2*+a` are errors. A number is written as in a parameter,
+without a sign: `1`, `2.5`, `2.`, `.5`, `1e-3`, `2.5E+2`. The tests pin the
+table above in numbers, so a version 1 document keeps its meaning with every
+later reader. This version of the reader keeps expressions as text; the
+checks of names and types that apply this grammar to a document follow.
 
 ## Diagnostics
 
