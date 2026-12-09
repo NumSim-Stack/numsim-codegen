@@ -21,13 +21,8 @@
 //   * NUMSIM_CODEGEN_TENSOR_STUB throws — all Phase-A tensor stubs have since
 //     landed; the macro in tensor_code_emit.h has no remaining uses, so there
 //     is no runtime throw to exercise.
-//   * tensor_inner_product_to_scalar (a direct `throw` in
-//     tensor_to_scalar_code_emit.h, no stub macro) — the only surviving
-//     "not yet implemented" node. It is NOT producible through the recipe API:
-//     the `:` / dot double-contraction maps to the implemented `tensor_dot`
-//     handler, not to this general partial-index node. Reaching it needs a
-//     hand-built cas node with explicit index sequences, out of scope for a
-//     recipe-level negative test. Left documented rather than silently dropped.
+//   * tensor_inner_product_to_scalar is emitted now; its refusal of ranks
+//     above 2 is pinned next to the emission, in DotProductEmitTest.cpp.
 
 #include <numsim_codegen/numsim_codegen.h>
 

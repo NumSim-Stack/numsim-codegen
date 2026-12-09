@@ -232,12 +232,32 @@ public:
     m_result = register_temp(&v, "std::sqrt(" + apply(v.expr()) + ")");
   }
 
-  // ─── Phase A stub ───────────────────────────────────────────────
-
-  void operator()(cas::tensor_inner_product_to_scalar const &) override {
-    throw std::runtime_error(
-        "TensorToScalarCodeEmit: codegen for tensor_inner_product_to_scalar "
-        "not yet implemented. See numsim-codegen Phase A roadmap.");
+  // Full contraction of two tensors to a scalar, as the numsim-cas evaluator
+  // computes it: equal sequences are A_ij B_ij, {1,2}/{2,1} is A_ij B_ji.
+  void operator()(cas::tensor_inner_product_to_scalar const &v) override {
+    auto const &lhs_expr = v.expr_lhs().get();
+    auto const &rhs_expr = v.expr_rhs().get();
+    const std::size_t rank = lhs_expr.rank();
+    if (rank != rhs_expr.rank() || lhs_expr.dim() != rhs_expr.dim() ||
+        v.indices_lhs().size() != rank || v.indices_rhs().size() != rank ||
+        (rank != 1 && rank != 2)) {
+      throw std::runtime_error(
+          "TensorToScalarCodeEmit: a contraction to a scalar is emitted for "
+          "two tensors of the same dimension and of rank 1 or 2 only (got "
+          "rank " + std::to_string(rank) + " and rank " +
+          std::to_string(rhs_expr.rank()) + ")");
+    }
+    auto lhs = m_tensor.apply(v.expr_lhs());
+    auto rhs = m_tensor.apply(v.expr_rhs());
+    if (rank == 1) {
+      m_result = register_temp(&v, "tmech::dot(" + lhs + ", " + rhs + ")");
+    } else if (v.indices_lhs() == v.indices_rhs()) {
+      m_result =
+          register_temp(&v, "tmech::dcontract(" + lhs + ", " + rhs + ")");
+    } else {
+      m_result = register_temp(
+          &v, "tmech::dcontract(" + lhs + ", tmech::trans(" + rhs + "))");
+    }
   }
 
 private:

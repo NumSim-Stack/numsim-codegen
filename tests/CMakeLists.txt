@@ -5,6 +5,7 @@ add_executable(numsim_codegen_tests
     CodegenContextTest.cpp
     ScalarCodeEmitTest.cpp
     TensorCodeEmitTest.cpp
+    DotProductEmitTest.cpp
     SpectralCodeEmitTest.cpp
     SpectralMirrorTest.cpp
     RecipeTest.cpp
@@ -313,6 +314,31 @@ target_link_libraries(energy_check_driver
 
 gtest_discover_tests(energy_check_driver)
 
+# A full contraction to a scalar (dot_product) used non-linearly: generated,
+# compiled, and compared with finite differences for both index orders.
+add_executable(generate_dot_product_check
+    generated/generate_dot_product_check.cpp)
+target_link_libraries(generate_dot_product_check
+    PRIVATE numsim::codegen numsim_codegen_warnings)
+set(_ncg_dot_out ${CMAKE_CURRENT_BINARY_DIR}/generated/dot_product)
+set(_ncg_dot_headers
+    ${_ncg_dot_out}/DotStraight.h ${_ncg_dot_out}/DotSwapped.h
+    ${_ncg_dot_out}/DotPower.h ${_ncg_dot_out}/DotLog.h)
+add_custom_command(
+    OUTPUT ${_ncg_dot_headers}
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${_ncg_dot_out}
+    COMMAND $<TARGET_FILE:generate_dot_product_check> ${_ncg_dot_out}
+    DEPENDS generate_dot_product_check
+    COMMENT "Generating materials with a contraction to a scalar"
+    VERBATIM)
+add_executable(dot_product_check_driver
+    generated/dot_product_check_driver.cpp ${_ncg_dot_headers})
+target_include_directories(dot_product_check_driver PRIVATE ${_ncg_dot_out})
+target_link_libraries(dot_product_check_driver
+    PRIVATE numsim::codegen numsim_codegen_warnings_light
+            GTest::gtest GTest::gtest_main)
+gtest_discover_tests(dot_product_check_driver)
+
 # ─── numsim-materials end-to-end gate (Phase B) ──────────────────────────────
 #
 # The string-asserting NumSimMaterialTargetTest proves the emitted TEXT matches
@@ -494,6 +520,9 @@ if(_ncg_materials_inc AND _ncg_core_inc)
     target_link_libraries(numsim_stateless_check_driver
         PRIVATE numsim_codegen_warnings_light GTest::gtest GTest::gtest_main)
     gtest_discover_tests(numsim_stateless_check_driver)
+
+    # The material-law tests (matlaw/) compile generated materials as well.
+    set(_ncg_matlaw_e2e ON)
     message(STATUS "Phase B e2e gate ENABLED")
 else()
     message(STATUS "Phase B e2e gate SKIPPED: no local checkout at "
@@ -669,4 +698,8 @@ if(NUMSIM_CODEGEN_BUILD_CAS_PARSER)
         PRIVATE numsim::codegen NumSim_CAS::Parser
                 numsim_codegen_warnings GTest::gtest)
     gtest_discover_tests(numsim_cas_parser_test)
+endif()
+
+if(NUMSIM_CODEGEN_BUILD_MATLAW)
+    add_subdirectory(matlaw)
 endif()
