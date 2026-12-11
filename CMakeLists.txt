@@ -25,7 +25,7 @@ option(NUMSIM_CODEGEN_BUILD_TESTS "Build numsim-codegen tests" ON)
 option(NUMSIM_CODEGEN_BUILD_EXAMPLES "Build numsim-codegen examples" ON)
 option(NUMSIM_CODEGEN_USE_LOCAL_CAS "Use a local numsim-cas checkout (set NUMSIM_CAS_SOURCE_DIR)" OFF)
 option(NUMSIM_CODEGEN_BUILD_CAS_PARSER "Build numsim-cas with its string parser and the parser test" OFF)
-option(NUMSIM_CODEGEN_BUILD_MATLAW "Build the material-law front-end (.matlaw documents); turns the numsim-cas string parser on" ${PROJECT_IS_TOP_LEVEL})
+option(NUMSIM_CODEGEN_BUILD_MATLAW "Build the material-law front-end (.matlaw reader and numsim_matlaw); turns the numsim-cas string parser on" ${PROJECT_IS_TOP_LEVEL})
 if(NUMSIM_CODEGEN_BUILD_MATLAW)
     set(NUMSIM_CODEGEN_BUILD_CAS_PARSER ON)
 endif()
@@ -200,8 +200,9 @@ set_target_properties(numsim_codegen PROPERTIES
 
 # ─── Material-law front-end ─────────────────────────────────────────────────
 #
-# Reader and checker of `.matlaw` documents (docs/matlaw.md). The numsim-cas
-# string parser stays a PRIVATE dependency.
+# Reader, checker and writer of `.matlaw` documents and their translation into
+# a recipe (docs/matlaw.md). The numsim-cas string parser stays a PRIVATE
+# dependency.
 if(NUMSIM_CODEGEN_BUILD_MATLAW)
     add_library(numsim_codegen_matlaw STATIC
         src/matlaw/text.cpp
@@ -218,6 +219,7 @@ if(NUMSIM_CODEGEN_BUILD_MATLAW)
         PRIVATE NumSim_CAS::Parser numsim_codegen_warnings)
     set_target_properties(numsim_codegen_matlaw PROPERTIES
         POSITION_INDEPENDENT_CODE ON)
+    add_subdirectory(tools)
 endif()
 
 # ─── Tests ──────────────────────────────────────────────────────────────────
