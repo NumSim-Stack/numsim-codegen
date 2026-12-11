@@ -96,10 +96,26 @@ public:
 
   auto pool() -> ConstantPool & { return m_pool; }
 
+  // Before the namespace: the macro the nested type is declared with. GCC
+  // merges a static instance of the same material across all shared libraries
+  // of a process (STB_GNU_UNIQUE); hidden keeps one instance per library.
+  void emit_prologue(std::ostream &h) const {
+    if (m_pool.members().empty())
+      return;
+    h << "#ifndef NUMSIM_CODEGEN_HIDDEN\n"
+      << "#if defined(__GNUC__) || defined(__clang__)\n"
+      << "#define NUMSIM_CODEGEN_HIDDEN "
+         "__attribute__((visibility(\"hidden\")))\n"
+      << "#else\n"
+      << "#define NUMSIM_CODEGEN_HIDDEN\n"
+      << "#endif\n"
+      << "#endif\n\n";
+  }
+
   void emit(std::ostream &h) const {
     if (m_pool.members().empty())
       return;
-    h << "  struct " << m_type << " {\n";
+    h << "  struct NUMSIM_CODEGEN_HIDDEN " << m_type << " {\n";
     for (auto const &c : m_pool.members()) {
       h << "    "
         << (c.rank == 0 ? "value_type" : tensor_cxx_type(c.dim, c.rank)) << " "
@@ -1030,6 +1046,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   h << "#include <algorithm>\n";
   h << "#include <stdexcept>\n";
   h << "#include <utility>\n\n";
+  constants.emit_prologue(h);
   h << "namespace numsim::materials::generated {\n\n";
   emit_class_preamble(h, cls);
   h << "  using solver_type = numsim::materials::local_newton<Traits>;\n\n";
@@ -1346,6 +1363,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   h << "#include \"" << contract::material_base_include << "\"\n";
   h << "#include <tmech/tmech.h>\n";
   h << "#include <utility>\n\n";
+  constants.emit_prologue(h);
   h << "namespace numsim::materials::generated {\n\n";
   emit_class_preamble(h, cls);
   h << "\n";
@@ -1687,6 +1705,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   h << "#include \"" << contract::material_base_include << "\"\n";
   if (has_tensor) h << "#include <tmech/tmech.h>\n";
   h << "#include <utility>\n\n";
+  constants.emit_prologue(h);
   h << "namespace numsim::materials::generated {\n\n";
   emit_class_preamble(h, cls);
   h << "\n";

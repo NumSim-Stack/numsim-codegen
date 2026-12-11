@@ -142,7 +142,9 @@ TEST(ConstantPool, StatelessMaterialHoistsIdentityConstants) {
   EXPECT_EQ(body.find("std::pow(2.0"), std::string::npos) << body;
   EXPECT_NE(body.find("constants::get().c"), std::string::npos) << body;
   // One object per class, shared by every material object.
-  EXPECT_NE(h.find("  struct constants {\n"), std::string::npos) << h;
+  EXPECT_NE(h.find("  struct NUMSIM_CODEGEN_HIDDEN constants {\n"),
+            std::string::npos)
+      << h;
   EXPECT_NE(h.find("    tmech::tensor<value_type, 3, 2> c"), std::string::npos)
       << h;
   EXPECT_NE(h.find("    tmech::tensor<value_type, 3, 4> c"), std::string::npos)
@@ -175,7 +177,7 @@ TEST(ConstantPool, RateMaterialSharesConstantsAcrossCallbacks) {
     EXPECT_EQ(callback(h, name).find("tmech::eye"), std::string::npos)
         << callback(h, name);
   // Each distinct constant is one member.
-  auto const begin = h.find("  struct constants {\n");
+  auto const begin = h.find("  struct NUMSIM_CODEGEN_HIDDEN constants {\n");
   ASSERT_NE(begin, std::string::npos) << h;
   auto const end = h.find("    static auto get()", begin);
   std::set<std::string> rhs;
@@ -230,10 +232,39 @@ TEST(ConstantPool, AStateNamedLikeAConstantLeavesTheConstantsReachable) {
 TEST(ConstantPool, TheConstantsTypeAvoidsASymbolOfItsName) {
   auto const h =
       header_of(NumSimMaterialTarget{}.emit(linear_elastic("constants")));
-  EXPECT_NE(h.find("  struct constants_ {\n"), std::string::npos) << h;
+  EXPECT_NE(h.find("  struct NUMSIM_CODEGEN_HIDDEN constants_ {\n"),
+            std::string::npos)
+      << h;
   EXPECT_NE(callback(h, "compute").find("constants_::get().c"),
             std::string::npos)
       << h;
+}
+
+// GCC would merge the static instance of equally named materials in several
+// shared libraries; hidden visibility keeps one per library.
+TEST(ConstantPool, TheConstantsTypeIsHiddenOutsideItsLibrary) {
+  auto const h = header_of(NumSimMaterialTarget{}.emit(linear_elastic("eps")));
+  auto const macro = h.find("#ifndef NUMSIM_CODEGEN_HIDDEN\n"
+                            "#if defined(__GNUC__) || defined(__clang__)\n"
+                            "#define NUMSIM_CODEGEN_HIDDEN "
+                            "__attribute__((visibility(\"hidden\")))\n"
+                            "#else\n"
+                            "#define NUMSIM_CODEGEN_HIDDEN\n"
+                            "#endif\n"
+                            "#endif\n");
+  ASSERT_NE(macro, std::string::npos) << h;
+  EXPECT_LT(macro, h.find("namespace numsim::materials::generated {")) << h;
+  EXPECT_NE(h.find("  struct NUMSIM_CODEGEN_HIDDEN constants {\n"),
+            std::string::npos)
+      << h;
+
+  // Without constants there is neither the type nor the macro.
+  ConstitutiveModel m("NoConstants");
+  auto k = m.add_parameter("k", 2.0);
+  auto g = m.add_tensor_input("g", 3, 1);
+  m.add_output("q", k * g);
+  auto const plain = header_of(NumSimMaterialTarget{}.emit(m));
+  EXPECT_EQ(plain.find("NUMSIM_CODEGEN_HIDDEN"), std::string::npos) << plain;
 }
 
 } // namespace numsim::codegen
