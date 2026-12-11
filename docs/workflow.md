@@ -115,7 +115,7 @@ sequenceDiagram
 **Key invariants:**
 - Each pass advertises **preconditions** (tags it needs satisfied first) and **postconditions** (tags it satisfies on success). `PassManager::run` enforces these in registration order — registering a pass with unmet preconditions throws *before* the pass runs.
 - The **`CodeEmitPass` cycle-break** uses `std::unique_ptr<TensorToScalarCodeEmit>` indirection because `TensorCodeEmit` requires a `T2sApply` callback at construction (M3) but `TensorToScalarCodeEmit` holds a `TensorCodeEmit&` — a real cycle. The lambda captures the storage pointer; it's only invoked AFTER `make_unique` populates it.
-- The **CodeGenContext** accumulates `auto tN = ...;` lines via pointer-keyed CSE. Two references to the same `expression_holder` DAG node emit one temp, not two.
+- The **CodeGenContext** accumulates `auto tN = ...;` lines via value-keyed CSE (numsim-cas hash + `==`). Structurally equal subtrees emit one temp, even when they come from different trees, outputs or passes (e.g. a residual and its `cas::diff` Jacobian).
 
 ---
 

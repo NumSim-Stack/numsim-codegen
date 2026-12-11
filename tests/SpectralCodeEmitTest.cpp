@@ -113,10 +113,7 @@ TEST(SpectralCodeEmit, DistinctArgumentsGetDistinctDecompositions) {
   Fixture f;
   auto B = cas::make_expression<cas::tensor>("B", 3, 2);
   f.ctx.register_symbol_tensor(B, "B");
-  // Hold both eigenvalue nodes alive: the pointer-keyed CSE would otherwise
-  // alias if the first (temporary) node were freed and the second reallocated
-  // at the same address. In real codegen the whole tree stays live during
-  // emission, so this only matters for the test.
+  // Two eigenvalue nodes over different arguments are different values.
   auto eA = cas::make_expression<cas::tensor_to_scalar_eigenvalue>(f.A, 0);
   auto eB = cas::make_expression<cas::tensor_to_scalar_eigenvalue>(B, 0);
   f.t2s.apply(eA);

@@ -1,12 +1,14 @@
 #ifndef NUMSIM_CODEGEN_CONTEXT_H
 #define NUMSIM_CODEGEN_CONTEXT_H
 
+#include <numsim_cas/core/expression.h>
 #include <numsim_cas/core/expression_holder.h>
 #include <numsim_cas/scalar/scalar_expression.h>
 #include <numsim_cas/tensor/tensor_expression.h>
 #include <numsim_cas/tensor_to_scalar/tensor_to_scalar_expression.h>
 
 #include <cassert>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -15,11 +17,11 @@
 
 namespace numsim::codegen {
 
-// Shared state for the three per-domain code emitters. Tracks the CSE table
-// (pointer-identity-based, since numsim-cas's simplifier already dedupes
-// structurally-equal subexpressions via hash so they share the same node),
-// the list of generated statements in topological order, and the symbol
-// table mapping declared inputs / parameters to their C++ names.
+// Shared state for the three per-domain code emitters. Tracks the CSE tables
+// (by node pointer, and by value: structurally equal subtrees of different
+// trees share one result), the list of generated statements in topological
+// order, and the symbol table mapping declared inputs / parameters to their
+// C++ names.
 class CodeGenContext {
 public:
   // A single generated assignment line. The codegen always uses `auto` for
@@ -68,6 +70,28 @@ public:
       return &it->second;
     }
     return nullptr;
+  }
+
+  // Value-keyed CSE: the C++ expression already emitted for a subtree equal to
+  // `expr` (numsim-cas hash + ==), whichever tree, output or pass it came from.
+  template <typename ExprBase>
+  [[nodiscard]] auto find_value(cas::expression_holder<ExprBase> const &expr)
+      const -> std::string const * {
+    cas::expression const *node = &expr.get();
+    if (auto it = m_value_table.find(node); it != m_value_table.end()) {
+      return &it->second;
+    }
+    return nullptr;
+  }
+
+  // Record the emitted C++ expression for `expr`. The table holds the node,
+  // so a later lookup never compares against a destroyed tree.
+  template <typename ExprBase>
+  void remember_value(cas::expression_holder<ExprBase> const &expr,
+                      std::string result) {
+    assert(expr.is_valid());
+    m_value_table.try_emplace(
+        std::shared_ptr<cas::expression const>(expr.data()), std::move(result));
   }
 
   // Allocate a fresh temporary name and emit an `auto tN = rhs;` statement.
@@ -128,6 +152,7 @@ public:
   void reset() {
     m_statements.clear();
     m_cse_table.clear();
+    m_value_table.clear();
     m_shared_table.clear();
     // m_counter, m_named_symbols and m_reserved deliberately preserved.
   }
@@ -140,6 +165,28 @@ public:
   }
 
 private:
+  // Transparent hash/equality over cas nodes, so lookups take a raw pointer.
+  struct ValueHash {
+    using is_transparent = void;
+    auto operator()(cas::expression const *e) const -> std::size_t {
+      return e->hash_value();
+    }
+    auto operator()(std::shared_ptr<cas::expression const> const &e) const
+        -> std::size_t {
+      return e->hash_value();
+    }
+  };
+  struct ValueEqual {
+    using is_transparent = void;
+    static auto ptr(cas::expression const *e) { return e; }
+    static auto ptr(std::shared_ptr<cas::expression const> const &e) {
+      return e.get();
+    }
+    auto operator()(auto const &a, auto const &b) const -> bool {
+      return *ptr(a) == *ptr(b);
+    }
+  };
+
   auto fresh_name() -> std::string {
     for (;;) {
       auto name = "t" + std::to_string(m_counter++);
@@ -151,6 +198,9 @@ private:
 
   std::vector<Statement> m_statements;
   std::unordered_map<void const *, std::string> m_cse_table;
+  std::unordered_map<std::shared_ptr<cas::expression const>, std::string,
+                     ValueHash, ValueEqual>
+      m_value_table;
   std::unordered_map<std::string, std::string> m_shared_table;
   std::unordered_map<void const *, std::string> m_named_symbols;
   std::unordered_set<std::string> m_reserved;
