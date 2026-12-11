@@ -190,6 +190,7 @@ set_target_properties(numsim_codegen PROPERTIES
 if(NUMSIM_CODEGEN_BUILD_MATLAW)
     add_library(numsim_codegen_matlaw STATIC
         src/matlaw/text.cpp
+        src/matlaw/reader.cpp
         )
     add_library(numsim::codegen_matlaw ALIAS numsim_codegen_matlaw)
     target_link_libraries(numsim_codegen_matlaw

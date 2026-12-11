@@ -1,8 +1,8 @@
 #ifndef NUMSIM_CODEGEN_MATLAW_DOCUMENT_H
 #define NUMSIM_CODEGEN_MATLAW_DOCUMENT_H
 
-// Material-law documents (`.matlaw`, format version 1) as data: a law, its
-// canonical text, and the diagnostics that report a mistake in one.
+// Material-law documents (`.matlaw`, format version 1) as text: the statements
+// of a document, its reader and its canonical writer; see docs/matlaw.md.
 
 #include <cstddef>
 #include <optional>
@@ -15,6 +15,12 @@ namespace numsim::codegen::matlaw {
 
 // The format version this reader and writer implement.
 inline constexpr int format_version = 1;
+
+// Hard limits of the format; exceeding one is an error, never a truncation.
+struct limits {
+  static constexpr std::size_t input_bytes = 262144;
+  static constexpr std::size_t definitions = 256;
+};
 
 // 1-based position in the document; 0 means "not known" (a law built in code).
 struct source_position {
@@ -75,12 +81,24 @@ struct diagnostic {
 [[nodiscard]] std::string
 diagnostics_to_json(std::span<diagnostic const> diagnostics);
 
-// Canonical text of a law: one statement per line, expressions with single
-// spaces, numbers in the shortest form that reads back exactly.
+// Canonical text of a law. For a law that reads,
+// read_matlaw(write_matlaw(x)).document == x.
 [[nodiscard]] std::string write_matlaw(law const &document);
 
 // Shortest decimal text that reads back as exactly `value`.
 [[nodiscard]] std::string format_number(double value);
+
+struct parse_result {
+  std::optional<law> document; // set exactly when there is no error
+  std::vector<diagnostic> diagnostics;
+  [[nodiscard]] bool ok() const { return document.has_value(); }
+};
+
+// Reads the statements of a document: version, order, names and expressions.
+// Expressions are kept as text. Mistakes come back as diagnostics; nothing is
+// thrown for them.
+[[nodiscard]] parse_result read_matlaw(std::string_view text,
+                                       std::string_view filename = "<input>");
 
 } // namespace numsim::codegen::matlaw
 

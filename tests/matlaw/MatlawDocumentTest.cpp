@@ -131,6 +131,17 @@ TEST(MatlawDocument, Diagnostics) {
   EXPECT_NE(diagnostics_to_json(list).find("\"ok\": false"), std::string::npos);
   EXPECT_EQ(diagnostics_to_json({}),
             "{\n  \"ok\": true,\n  \"diagnostics\": []\n}\n");
+  // Sorted by position; what has none comes last.
+  std::vector<diagnostic> mixed{
+      {severity::error, "b", "f", 0, 0, "whole"},
+      {severity::error, "c", "f", 7, 2, "later"},
+      {severity::warning, "a", "f", 3, 9, "first"},
+      {severity::error, "d", "f", 7, 1, "before"}};
+  detail::sort_diagnostics(mixed);
+  EXPECT_EQ(mixed[0].message, "first");
+  EXPECT_EQ(mixed[1].message, "before");
+  EXPECT_EQ(mixed[2].message, "later");
+  EXPECT_EQ(mixed[3].message, "whole");
 }
 
 } // namespace numsim::codegen::matlaw

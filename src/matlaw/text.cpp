@@ -31,6 +31,15 @@ std::string normalize_expression(std::string_view text) {
   return out;
 }
 
+void sort_diagnostics(std::vector<diagnostic> &diagnostics) {
+  std::stable_sort(diagnostics.begin(), diagnostics.end(),
+                   [](diagnostic const &a, diagnostic const &b) {
+                     if ((a.line == 0) != (b.line == 0)) return b.line == 0;
+                     if (a.line != b.line) return a.line < b.line;
+                     return a.column < b.column;
+                   });
+}
+
 } // namespace detail
 
 bool operator==(parameter const &a, parameter const &b) {
