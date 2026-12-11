@@ -269,13 +269,8 @@ inline void LocalJacobianPass::run(PassContext &pctx) {
 
     // Issue #73 (option 2): the Jacobian comes from the sibling helper,
     // which diffs the residual `built` carries — same DAG, same resolved
-    // `cur_expr`, no second symbol-map walk.
-    //
-    // TODO(numsim-codegen#72): this residual is pointer-distinct from the
-    // one TimeIntegrationPass built, so the CodeGenContext's pointer-keyed
-    // CSE re-emits temporaries the residual pass already emitted. Fine at
-    // single-SV scale; Phase 4's multi-SV / rank-4 path needs value-based
-    // CSE or residual+Jacobian co-emission. See #72.
+    // `cur_expr`, no second symbol-map walk. Its subtrees equal to the
+    // residual's reuse the residual's temporaries through the value-keyed CSE.
     auto jacobian = detail::build_backward_euler_jacobian(built);
     model_mut.add_output(sv.name + "_jacobian", std::move(jacobian));
   }

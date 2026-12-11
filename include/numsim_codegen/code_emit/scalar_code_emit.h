@@ -20,8 +20,8 @@ namespace numsim::codegen {
 // Codegen visitor for the scalar domain. Walks an expression tree and
 // returns a C++ expression string (variable name or literal) for the
 // visited node. Side-effect: registers new `auto tN = ...;` statements in
-// the shared CodeGenContext for non-trivial subexpressions, with pointer-
-// based CSE.
+// the shared CodeGenContext for non-trivial subexpressions, with value-
+// based CSE (structurally equal subtrees share one temporary).
 //
 // Uses the void-returning visitor pattern (write to m_result, read after
 // accept) because numsim-cas's visitor_return template is fixed to return
@@ -42,10 +42,11 @@ public:
     if (auto *name = m_ctx.find_named(ptr)) {
       return *name;
     }
-    if (auto *name = m_ctx.find(ptr)) {
+    if (auto *name = m_ctx.find_value(expr)) {
       return *name;
     }
     expr.template get<cas::scalar_visitable_t>().accept(*this);
+    m_ctx.remember_value(expr, m_result);
     return m_result;
   }
 

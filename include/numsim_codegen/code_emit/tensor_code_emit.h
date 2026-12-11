@@ -57,10 +57,11 @@ public:
     if (auto *name = m_ctx.find_named(ptr)) {
       return *name;
     }
-    if (auto *name = m_ctx.find(ptr)) {
+    if (auto *name = m_ctx.find_value(expr)) {
       return *name;
     }
     expr.template get<cas::tensor_visitable_t>().accept(*this);
+    m_ctx.remember_value(expr, m_result);
     return m_result;
   }
 

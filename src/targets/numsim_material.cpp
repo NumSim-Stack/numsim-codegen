@@ -719,10 +719,12 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   auto const jac_rhs = rp.t2s().apply(cas::diff(req.residual, cur_expr));
   auto const eval_decls = rc.render_statements("      "); // inside the lambda
 
-  // Outputs (stress + any others), each in a fresh context so the CSE temp
-  // counter restarts. All are computed AFTER the solve, inside compute().
+  // Outputs, internal updates and tangents share one post-solve block: they
+  // are all written by compute() after the solve, so equal subexpressions are
+  // emitted once for all of them.
+  rc.reset();
   struct EmittedOutput {
-    std::string name, decls, rhs;
+    std::string name, rhs;
     bool is_tensor = false;
     std::size_t dim = 0, rank = 0;
     // Consistent tangent only: the implicit-function coupling term
@@ -755,9 +757,6 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
           "support yet. Use the standalone / MOOSE targets for "
           "scalar-from-tensor outputs (#142).");
     }
-    CodeGenContext oc;
-    CodeEmitPipeline op(oc);
-    register_all(oc);
     if (o.kind == OutputDecl::Kind::Scalar) {
       auto const &oexpr =
           std::get<cas::expression_holder<cas::scalar_expression>>(o.expr);
@@ -772,9 +771,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
               "an internal variable's previous value.");
         }
       }
-      oc.reset();
-      auto const orhs = op.scalar().apply(oexpr);
-      outputs.push_back({o.name, oc.render_statements("    "), orhs, false, 0, 0});
+      outputs.push_back({o.name, rp.scalar().apply(oexpr), false, 0, 0});
     } else {
       auto const &oexpr =
           std::get<cas::expression_holder<cas::tensor_expression>>(o.expr);
@@ -785,10 +782,8 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
                     "which is not the state, its previous value, a parameter, "
                     "or an internal variable's previous value."},
                    residual_tensor_rule);
-      oc.reset();
-      auto const orhs = op.tensor().apply(oexpr);
       outputs.push_back(
-          {o.name, oc.render_statements("    "), orhs, true, o.dim, o.rank});
+          {o.name, rp.tensor().apply(oexpr), true, o.dim, o.rank});
     }
   }
 
@@ -796,14 +791,11 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   // Each internal variable's `_new` value is set from its update expression
   // (referencing the converged Newton state, any `_old` values, params, inputs).
   struct EmittedUpdate {
-    std::string name, decls, rhs;
+    std::string name, rhs;
     bool is_tensor = false;
   };
   std::vector<EmittedUpdate> internal_updates;
   for (auto const &iv : internals) {
-    CodeGenContext uc;
-    CodeEmitPipeline up(uc);
-    register_all(uc);
     std::string rhs;
     if (iv.is_tensor) {
       auto const &uexpr =
@@ -821,8 +813,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
           throw std::runtime_error("NumSimMaterialTarget: update of '" +
                                    iv.name + "' references unbound tensor '" +
                                    n + "'.");
-      uc.reset();
-      rhs = up.tensor().apply(uexpr);
+      rhs = rp.tensor().apply(uexpr);
     } else {
       auto const &uexpr =
           std::get<cas::expression_holder<cas::scalar_expression>>(
@@ -834,11 +825,9 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
           throw std::runtime_error("NumSimMaterialTarget: update of '" +
                                    iv.name + "' references unbound scalar '" +
                                    n + "'.");
-      uc.reset();
-      rhs = up.scalar().apply(uexpr);
+      rhs = rp.scalar().apply(uexpr);
     }
-    internal_updates.push_back(
-        {iv.name, uc.render_statements("    "), rhs, iv.is_tensor});
+    internal_updates.push_back({iv.name, rhs, iv.is_tensor});
   }
 
   // ── Consistent tangent(s) dσ/dε (strain-coupled, Mode B) ──
@@ -928,17 +917,14 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     // The coupling term is gated at runtime (clamped non-root => dz/dε = 0).
     auto const coupling = cas::otimes(dsig_dz, dz_deps);             // rank-4
 
-    CodeGenContext tc;
-    CodeEmitPipeline tp(tc);
-    register_all(tc);
-    tc.reset();
-    auto const explicit_rhs = tp.tensor().apply(dsig_deps);
-    auto const coupling_rhs = tp.tensor().apply(coupling);
+    auto const explicit_rhs = rp.tensor().apply(dsig_deps);
+    auto const coupling_rhs = rp.tensor().apply(coupling);
     // dim from the operands (checked equal); rank = rank(σ) + rank(ε).
-    outputs.push_back({t.name, tc.render_statements("    "), explicit_rhs, true,
-                       src->dim, src->rank + arg->rank, coupling_rhs});
+    outputs.push_back({t.name, explicit_rhs, true, src->dim,
+                       src->rank + arg->rank, coupling_rhs});
     has_coupled_tangent = true;
   }
+  auto const post_solve_decls = rc.render_statements("    ");
 
   // Emitted-member uniqueness guard (same hazard as the rate path: synthesized
   // member names can collide with recipe symbols).
@@ -1103,8 +1089,8 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     << ".old_value() + d" << cur_name << ";\n";
   h << "    [[maybe_unused]] const value_type " << cur_name << " = m_"
     << cur_name << ".new_value();\n";
-  // #92: internal-variable updates (post-solve). Brace-scoped for CSE-temp
-  // isolation like outputs. NOTE: outputs/residual/tangent can reference ONLY an
+  // #92: internal-variable updates (post-solve), after the shared temporaries
+  // of every output. NOTE: outputs/residual/tangent can reference ONLY an
   // internal variable's `_old` value (bound above), never its post-update value
   // — there is no binding for `<iv>` current. This is LOAD-BEARING for the
   // consistent tangent: cas::diff(σ, ε) and cas::diff(R, ε) hold `<iv>_old` fixed
@@ -1112,32 +1098,21 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   // the algorithmic tangent. Exposing the post-update value to outputs would make
   // it strain-dependent and silently drop the ∂σ/∂εᵖ·dεᵖ/dε term — do NOT relax
   // the bound_scalar/bound_tensor sets to include internal-variable currents.
+  h << post_solve_decls;
   for (auto const &u : internal_updates) {
-    h << "    {\n";
-    if (!u.decls.empty()) h << u.decls;
-    h << "      m_" << u.name << ".new_value() = " << u.rhs << ";\n";
-    h << "    }\n";
+    h << "    m_" << u.name << ".new_value() = " << u.rhs << ";\n";
   }
   for (auto const &o : outputs) {
-    // Each output is rendered in its OWN CodeGenContext, so its CSE temporaries
-    // restart at t0 — and ALL outputs share this single compute() body. Without
-    // a nested scope, a second output with CSE temps would redeclare `t0` (a
-    // compile error the single-output test recipe never hit). Brace-scope every
-    // output so each block's temps are private. (A decl-free output gets a
-    // harmless empty-ish block.)
-    h << "    {\n";
-    if (!o.decls.empty()) h << o.decls; // rendered at 4-space; nested is fine
     if (o.coupling_rhs.empty()) {
-      h << "      m_out_" << o.name << " = " << o.rhs << ";\n";
+      h << "    m_out_" << o.name << " = " << o.rhs << ";\n";
     } else {
-      h << "      if (ncg_at_root) {\n";
-      h << "        m_out_" << o.name << " = " << o.rhs << " + "
-        << o.coupling_rhs << ";\n";
-      h << "      } else {\n";
-      h << "        m_out_" << o.name << " = " << o.rhs << ";\n";
-      h << "      }\n";
+      h << "    if (ncg_at_root) {\n";
+      h << "      m_out_" << o.name << " = " << o.rhs << " + " << o.coupling_rhs
+        << ";\n";
+      h << "    } else {\n";
+      h << "      m_out_" << o.name << " = " << o.rhs << ";\n";
+      h << "    }\n";
     }
-    h << "    }\n";
   }
   h << "  }\n\n";
 
