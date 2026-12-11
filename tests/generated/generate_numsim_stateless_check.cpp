@@ -13,6 +13,8 @@
 //   StatelessMixedRank       v = a F g + b F^T g, tangents w.r.t. g (rank 2,
 //                            non-symmetric) and F (rank 3): the index order is
 //                            observable
+//   StatelessIdentityStress  sigma = (K - 2G/3) tr(eps) I + 2G eps, the strain
+//                            named m_c0 like a member of the generated class
 #include <numsim_codegen/numsim_codegen.h>
 
 #include <numsim_cas/scalar/scalar_operators.h>
@@ -53,9 +55,9 @@ bool write_header(ConstitutiveModel const &model, char const *path) {
 } // namespace
 
 int main(int argc, char **argv) {
-  if (argc < 6) {
+  if (argc < 7) {
     std::cerr << "usage: generate_numsim_stateless_check <linear.h> "
-                 "<svk.h> <neohooke.h> <fourier.h> <mixed.h>\n";
+                 "<svk.h> <neohooke.h> <fourier.h> <mixed.h> <identity.h>\n";
     return 2;
   }
 
@@ -115,10 +117,22 @@ int main(int argc, char **argv) {
     mixed.add_algorithmic_tangent("dv_dF", "v", "F");
   }
 
+  ConstitutiveModel identity("StatelessIdentityStress");
+  {
+    auto K = identity.add_parameter("K", 10.0);
+    auto G = identity.add_parameter("G", 4.0);
+    auto eps = identity.add_tensor_input("m_c0", 3, 2, roles::Strain);
+    auto const I = make_expression<identity_tensor>(std::size_t{3}, std::size_t{2});
+    identity.add_output("stress",
+                        (K - (2.0 / 3.0) * G) * trace(eps) * I + 2.0 * G * eps);
+    identity.add_algorithmic_tangent("tangent", "stress", "m_c0");
+  }
+
   if (!write_header(linear, argv[1])) return 1;
   if (!write_header(svk, argv[2])) return 1;
   if (!write_header(nh, argv[3])) return 1;
   if (!write_header(fourier, argv[4])) return 1;
   if (!write_header(mixed, argv[5])) return 1;
+  if (!write_header(identity, argv[6])) return 1;
   return 0;
 }

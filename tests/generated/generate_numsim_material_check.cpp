@@ -18,6 +18,7 @@
 
 #include <numsim_cas/scalar/scalar_operators.h>
 #include <numsim_cas/scalar/scalar_std.h>
+#include <numsim_cas/tensor/identity_tensor.h>
 #include <numsim_cas/tensor/tensor_definitions.h>
 #include <numsim_cas/tensor/tensor_functions.h>
 #include <numsim_cas/tensor/tensor_operators.h>
@@ -54,11 +55,11 @@ bool write_header(ConstitutiveModel const& model, char const* path) {
 } // namespace
 
 int main(int argc, char** argv) {
-  if (argc < 11) {
+  if (argc < 12) {
     std::cerr << "usage: generate_numsim_material_check <linear.h> "
                  "<nonlinear.h> <viscoelastic.h> <returnmap.h> "
                  "<returnmapcubic.h> <j2return.h> <j2voce.h> <j2swift.h> "
-                 "<j2pathdep.h> <j2returnderived.h>\n";
+                 "<j2pathdep.h> <j2returnderived.h> <returnmapidentity.h>\n";
     return 2;
   }
 
@@ -259,6 +260,21 @@ int main(int argc, char** argv) {
                                   "dstress_dstrain");
   }
 
+  // ReturnMap with σ = z·ε + c·I: the identity is a shared constant, and the
+  // state is named m_c0 like a member of the generated class.
+  ConstitutiveModel returnmap_identity("ReturnMapIdentity");
+  {
+    auto c = returnmap_identity.add_parameter("c", 2.0);
+    auto eps = returnmap_identity.add_tensor_input("strain", 3, 2, roles::Strain);
+    auto z = returnmap_identity.add_scalar_state_variable(
+        "m_c0", make_expression<scalar_constant>(0.0));
+    auto const I = make_expression<identity_tensor>(std::size_t{3}, std::size_t{2});
+    returnmap_identity.add_scalar_residual_equation(z, z.current - c * trace(eps));
+    returnmap_identity.add_output("stress", z.current * eps + c * I);
+    returnmap_identity.add_algorithmic_tangent("dstress_dstrain", "stress",
+                                               "strain");
+  }
+
   if (!write_header(linear, argv[1])) return 1;
   if (!write_header(nonlinear, argv[2])) return 1;
   if (!write_header(viscoelastic, argv[3])) return 1;
@@ -269,5 +285,6 @@ int main(int argc, char** argv) {
   if (!write_header(j2swift, argv[8])) return 1;
   if (!write_header(j2pd, argv[9])) return 1;
   if (!write_header(j2d, argv[10])) return 1;
+  if (!write_header(returnmap_identity, argv[11])) return 1;
   return 0;
 }

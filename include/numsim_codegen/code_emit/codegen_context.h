@@ -29,6 +29,17 @@ public:
   struct Statement {
     std::string lhs; // e.g. "t5"
     std::string rhs; // e.g. "lam * t3"
+    // Reads no symbol (input, parameter, state), so its value never changes.
+    bool constant = false;
+    std::size_t dim = 0; // tensor shape; rank 0 is a scalar
+    std::size_t rank = 0;
+  };
+
+  // What an emitter produced for a subtree: its C++ expression, and whether
+  // that reads no symbol.
+  struct Emitted {
+    std::string text;
+    bool constant = false;
   };
 
   // Register a named external symbol (input, parameter, history variable).
@@ -66,8 +77,8 @@ public:
   // Value-keyed CSE: the C++ expression already emitted for a subtree equal to
   // `expr` (numsim-cas hash + ==), whichever tree, output or pass it came from.
   template <typename ExprBase>
-  [[nodiscard]] auto find_value(cas::expression_holder<ExprBase> const &expr)
-      const -> std::string const * {
+  [[nodiscard]] auto find_value(
+      cas::expression_holder<ExprBase> const &expr) const -> Emitted const * {
     cas::expression const *node = &expr.get();
     if (auto it = m_value_table.find(node); it != m_value_table.end()) {
       return &it->second;
@@ -75,14 +86,30 @@ public:
     return nullptr;
   }
 
-  // Record the emitted C++ expression for `expr`. The table holds the node,
-  // so a later lookup never compares against a destroyed tree.
+  // Record the emitted C++ expression for `expr`, and the constness and shape
+  // of the statement that declares it. The table holds the node, so a later
+  // lookup never compares against a destroyed tree.
   template <typename ExprBase>
   void remember_value(cas::expression_holder<ExprBase> const &expr,
-                      std::string result) {
+                      std::string result, bool constant, std::size_t dim = 0,
+                      std::size_t rank = 0) {
     assert(expr.is_valid());
+    if (!m_statements.empty() && m_statements.back().lhs == result) {
+      auto &s = m_statements.back();
+      s.constant = constant;
+      s.dim = dim;
+      s.rank = rank;
+    }
     m_value_table.try_emplace(
-        std::shared_ptr<cas::expression const>(expr.data()), std::move(result));
+        std::shared_ptr<cas::expression const>(expr.data()),
+        Emitted{std::move(result), constant});
+  }
+
+  // Count of symbol reads so far; an emitter compares it before and after a
+  // subtree to tell whether the subtree is constant.
+  void read_variable() { ++m_variable_reads; }
+  [[nodiscard]] auto variable_reads() const -> std::size_t {
+    return m_variable_reads;
   }
 
   // Allocate a fresh temporary name and emit an `auto tN = rhs;` statement.
@@ -121,6 +148,18 @@ public:
 
   [[nodiscard]] auto statements() const -> std::vector<Statement> const & {
     return m_statements;
+  }
+
+  void replace_statements(std::vector<Statement> statements) {
+    m_statements = std::move(statements);
+  }
+
+  // Applies `f` to every remembered C++ expression, e.g. after statements
+  // were moved elsewhere under another name.
+  template <typename F> void rewrite_values(F &&f) {
+    for (auto &entry : m_value_table) {
+      entry.second.text = f(entry.second.text);
+    }
   }
 
   [[nodiscard]] auto temporary_count() const -> std::size_t {
@@ -182,9 +221,10 @@ private:
   }
 
   std::vector<Statement> m_statements;
-  std::unordered_map<std::shared_ptr<cas::expression const>, std::string,
-                     ValueHash, ValueEqual>
+  std::unordered_map<std::shared_ptr<cas::expression const>, Emitted, ValueHash,
+                     ValueEqual>
       m_value_table;
+  std::size_t m_variable_reads = 0;
   std::unordered_map<std::string, std::string> m_shared_table;
   std::unordered_map<void const *, std::string> m_named_symbols;
   std::unordered_set<std::string> m_reserved;

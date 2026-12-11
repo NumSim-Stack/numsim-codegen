@@ -45,6 +45,7 @@
 #include "J2Swift.h"        // generated: J2 with Swift (power-law) hardening
 #include "J2PathDep.h"      // generated: PATH-DEPENDENT J2 (tensor εᵖ history, #92)
 #include "J2ReturnDerived.h" // generated: J2 return map DERIVED from yield f (#108)
+#include "ReturnMapIdentity.h" // generated: ReturnMap with σ = z·ε + c·I
 
 #include <gtest/gtest.h>
 
@@ -67,6 +68,7 @@ using J2Voce = numsim::materials::generated::J2Voce<policy>;
 using J2Swift = numsim::materials::generated::J2Swift<policy>;
 using J2PathDep = numsim::materials::generated::J2PathDep<policy>;
 using J2ReturnDerived = numsim::materials::generated::J2ReturnDerived<policy>;
+using ReturnMapIdentity = numsim::materials::generated::ReturnMapIdentity<policy>;
 using tensor2 = tmech::tensor<T, 3, 2>;
 #endif
 
@@ -452,6 +454,48 @@ TEST(NumSimMaterialEndToEnd, ResidualReturnMapTangentMatchesNumericalDiff) {
     ctx.commit();
   }
   // Smooth response (z = c·tr(ε), no transitions), so central FD is tight.
+  EXPECT_LT(max_rel, 1e-6) << "generated dσ/dε disagrees with numerical diff";
+}
+
+// The state is named m_c0, like a member of the generated class: the identity
+// in σ = z·ε + c·I must still read the shared constant, not the state.
+TEST(NumSimMaterialEndToEnd, StateNamedLikeAMemberReadsTheConstants) {
+  ctx_type ctx;
+  param_type p;
+
+  p.insert<std::string>("name", "stepper");
+  p.insert<T>("increment", T{0.02});
+  p.insert<std::vector<std::size_t>>("indices", {0, 0});
+  ctx.create<numsim::materials::tensor_component_stepper<2, policy>>(p);
+
+  p.clear();
+  p.insert<std::string>("name", "solver");
+  p.insert<T>("tolerance", T{1e-13});
+  p.insert<int>("max_iter", 50);
+  ctx.create<numsim::materials::local_newton<policy>>(p);
+
+  p.clear();
+  const T c = T{2.0};
+  p.insert<std::string>("name", "ReturnMapIdentity");
+  p.insert<T>("c", c);
+  p.insert<std::string>("solver_source", "solver");
+  p.insert<std::string>("strain_source", "stepper");
+  ctx.create<ReturnMapIdentity>(p);
+
+  ctx.finalize();
+  T max_rel = 0;
+  for (int i = 0; i < 4; ++i) {
+    ctx.update();
+    const auto eps = read_tensor(ctx, "stepper", "strain");
+    const T z = ctx.get<T>("ReturnMapIdentity", "m_c0");
+    const auto sig = read_tensor(ctx, "ReturnMapIdentity", "stress");
+    EXPECT_NEAR(z, c * (eps(0, 0) + eps(1, 1) + eps(2, 2)), 1e-10);
+    EXPECT_NEAR(sig(0, 0), z * eps(0, 0) + c, 1e-10);
+    EXPECT_NEAR(sig(1, 1), c, 1e-10);
+    EXPECT_NEAR(sig(0, 1), T{0}, 1e-12);
+    max_rel = std::max(max_rel, tangent_rel_error(ctx, "ReturnMapIdentity"));
+    ctx.commit();
+  }
   EXPECT_LT(max_rel, 1e-6) << "generated dσ/dε disagrees with numerical diff";
 }
 
