@@ -1,14 +1,14 @@
 # Material-law documents (`.matlaw`), format version 1
 
 A material-law document states a hyperelastic law as text: its parameters and
-its strain-energy density as a function of the deformation gradient. This
-document describes the format as far as the reader of this version reads it:
-the statements of a document; the expressions themselves follow. A law cannot
-name files, environment variables or code.
+its strain-energy density as a function of the deformation gradient.
+This document describes the format. A law cannot name files, environment
+variables or code.
 
 - [Example](#example)
 - [Document structure](#document-structure)
 - [Expressions](#expressions)
+- [Limits](#limits)
 - [Diagnostics](#diagnostics)
 - [The library](#the-library)
 - [Later versions](#later-versions)
@@ -70,12 +70,24 @@ rest of the document may hold; a reader refuses a version it does not know.
 The version is written without leading zeros. A `doc` text ends on the line it
 starts on: a `\` does not continue it.
 
+### Names
+
+An identifier starts with a letter, has letters, digits and `_`, at most 64
+characters, and no `__`. One namespace holds `F`, the parameters and the
+definitions. A name is refused when it is
+
+- `F` or a function name of the format (`det`, `pow`, ..., and
+  `second_invariant`),
+- already taken: a definition cannot redefine a definition, a parameter or
+  `F`.
+
 ### Parameters
 
 `parameter mu = 4 min 0 max 100 doc "shear modulus"` declares a scalar material
 parameter with its default value. `min` and `max` are optional inclusive
-bounds, `doc` is an optional description. A number is a double: one outside its
-range, `nan` and `inf` are not numbers.
+bounds: the default must lie inside them. `doc` is an optional description of
+at most 256 characters. A number is a double: one outside its range, `nan` and
+`inf` are not numbers.
 
 ### Canonical form
 
@@ -120,7 +132,17 @@ unary `+`: `+a` and `2*+a` are errors. A number is written as in a parameter,
 without a sign: `1`, `2.5`, `2.`, `.5`, `1e-3`, `2.5E+2`. The tests pin the
 table above in numbers, so a version 1 document keeps its meaning with every
 later reader. This version of the reader keeps expressions as text; the
-checks of names and types that apply this grammar to a document follow.
+checks that apply this grammar to a document follow.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| document size | 262144 bytes |
+| parameters | 256 |
+| definitions | 256 |
+| length of a name | 64 characters |
+| length of a `doc` text | 256 characters |
 
 ## Diagnostics
 
@@ -147,8 +169,17 @@ law.matlaw:12:1: error: unknown key 'energi'; format version 1 has name, kinemat
 | `missing-statement` | no `name`, `kinematics` or `energy` |
 | `invalid-number` | not a number, or outside the range of a double |
 | `unterminated-string` | a `doc` text without closing quote on its line |
+| `invalid-doc` | a `doc` text too long or with characters it cannot hold |
+| `invalid-bounds` | `min` above `max`, or the default outside its bounds |
+| `invalid-name` | a name that is not an identifier of the format |
+| `reserved-name` | a parameter or definition named like a function of the format |
+| `duplicate-name` | a parameter or definition name given twice |
+| `shadows-input` | a parameter or definition named `F` |
+| `shadows-parameter` | a definition named like a parameter |
+| `unsupported-kinematics` | `kinematics` is not `finite_strain` |
 | `empty-expression` | `let` or `energy` without expression |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |
+| `internal-error` | an unexpected failure; please report it |
 
 ## The library
 
@@ -157,17 +188,22 @@ The front-end is the library `numsim::codegen_matlaw`, built with
 top-level project and off when it is part of another build.
 
 ```cpp
+#include <numsim_codegen/matlaw/matlaw.h>
 
 namespace numsim::codegen::matlaw {
 parse_result read_matlaw(std::string_view text, std::string_view filename = "<input>");   // document.h
+parse_result parse_matlaw(std::string_view text, std::string_view filename = "<input>");
+std::vector<diagnostic> validate(law const &document);
 std::string write_matlaw(law const &document);
 }
 ```
 
 `read_matlaw` reads the statements of a document without looking into its
-expressions. `parse_result::document` is set when there is no error,
-`diagnostics` holds the errors in document order. Nothing is thrown
-for a mistake in a law.
+expressions; `parse_matlaw` reads it and checks its header, its parameters
+and the names it declares. `parse_result::document` is set when there is no
+error, `diagnostics` holds the errors in document order. `validate` checks a
+`law` built in code. None of them throws for a mistake in a law; running out
+of memory is passed on as `std::bad_alloc`.
 
 ## Later versions
 
