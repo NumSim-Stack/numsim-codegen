@@ -58,6 +58,82 @@ inline law expect_ok(reader read, std::string const &text) {
   return r.ok() ? *r.document : law{};
 }
 
+// A valid law of random shape. Names are tracked by what they stand for.
+inline law random_law(std::mt19937 &gen) {
+  auto const pick = [&](std::size_t n) {
+    return std::uniform_int_distribution<std::size_t>(0, n - 1)(gen);
+  };
+  std::uniform_real_distribution<double> real(-10.0, 10.0);
+  law d;
+  d.name = "Law" + std::to_string(pick(1000));
+  d.kinematics = "finite_strain";
+  std::vector<std::string> scalars, tensors{"F"}, t2s;
+  std::size_t const n_parameters = 1 + pick(5);
+  for (std::size_t i = 0; i < n_parameters; ++i) {
+    parameter p;
+    p.name = "p" + std::to_string(i);
+    p.default_value = real(gen);
+    if (pick(3) == 0) p.min = p.default_value - std::abs(real(gen));
+    if (pick(3) == 0) p.max = p.default_value + std::abs(real(gen));
+    if (pick(2) == 0) p.doc = "parameter #" + std::to_string(i) + " (test)";
+    scalars.push_back(p.name);
+    d.parameters.push_back(std::move(p));
+  }
+  auto const one = [&](std::vector<std::string> const &from) {
+    return from[pick(from.size())];
+  };
+  std::size_t const n_definitions = 1 + pick(12);
+  for (std::size_t i = 0; i < n_definitions; ++i) {
+    definition def;
+    def.name = "d" + std::to_string(i);
+    std::size_t const kind = t2s.empty() ? 1 + pick(2) : pick(3);
+    if (kind == 0) { // scalar
+      switch (pick(3)) {
+      case 0: def.expression = one(scalars) + "*" + one(scalars) + " + 1.5"; break;
+      case 1: def.expression = "sin(" + one(scalars) + ")/3"; break;
+      default: def.expression = "-" + one(scalars) + "^2"; break;
+      }
+      scalars.push_back(def.name);
+    } else if (kind == 1) { // tensor
+      switch (pick(5)) {
+      case 0: def.expression = "trans(" + one(tensors) + ")"; break;
+      case 1:
+        def.expression = "inner_product(" + one(tensors) + ", [2], " +
+                         one(tensors) + ", [1])";
+        break;
+      case 2: def.expression = one(tensors) + " + 2.5*" + one(tensors); break;
+      case 3: def.expression = "dev(sym(" + one(tensors) + "))"; break;
+      default: def.expression = one(tensors) + " - identity_tensor(3, 2)"; break;
+      }
+      tensors.push_back(def.name);
+    } else { // scalar function of F
+      switch (pick(6)) {
+      case 0: def.expression = "trace(" + one(tensors) + ")"; break;
+      case 1: def.expression = "det(" + one(tensors) + ") + " + one(scalars); break;
+      case 2: def.expression = "dot(" + one(tensors) + ")/2"; break;
+      case 3:
+        def.expression = t2s.empty() ? "tr(F)" : one(t2s) + "*" + one(t2s);
+        break;
+      case 4:
+        def.expression = t2s.empty() ? "det(F)" : "pow(" + one(t2s) + ", 2)";
+        break;
+      default:
+        def.expression = t2s.empty() ? "dot(F)"
+                                     : one(scalars) + "*exp(" + one(t2s) + "/10)";
+        break;
+      }
+      t2s.push_back(def.name);
+    }
+    d.definitions.push_back(std::move(def));
+  }
+  if (t2s.empty()) {
+    d.energy = "tr(" + one(tensors) + ") + dot(F)";
+  } else {
+    d.energy = one(scalars) + "*" + one(t2s) + " + " + one(t2s) + " + dot(F)";
+  }
+  return d;
+}
+
 } // namespace numsim::codegen::matlaw::test
 
 #endif // NUMSIM_CODEGEN_TESTS_MATLAW_TEST_H
