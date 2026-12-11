@@ -1,0 +1,18 @@
+# Yeoh solid in the isochoric first invariant, with a volumetric penalty:
+#   W = c1 (I1bar - 3) + c2 (I1bar - 3)^2 + c3 (I1bar - 3)^3 + kappa/2 (J - 1)^2
+matlaw 1
+
+name       Yeoh
+kinematics finite_strain
+
+parameter c1    = 0.5    min 0
+parameter c2    = -0.05
+parameter c3    = 0.01
+parameter kappa = 100    min 0  doc "bulk modulus of the penalty"
+
+let C     = inner_product(trans(F), [2], F, [1])
+let J     = det(F)
+let I1bar = pow(J, -2/3)*trace(C)
+
+energy = c1*(I1bar - 3) + c2*pow(I1bar - 3, 2) \
+       + c3*pow(I1bar - 3, 3) + kappa/2*pow(J - 1, 2)
