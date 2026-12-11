@@ -25,8 +25,16 @@ struct limits {
   static constexpr std::size_t definitions = 256;
   static constexpr std::size_t name_length = 64;
   static constexpr std::size_t doc_length = 256;
+  static constexpr std::size_t expression_bytes = 16384;
+  static constexpr std::size_t expression_tokens = 500;
+  // Tokens of all expressions of a document together.
+  static constexpr std::size_t document_tokens = 5000;
   // Brackets, unary-minus runs and ^-chains of one expression.
   static constexpr std::size_t nesting = 64;
+  // The same measure with every definition expanded in place.
+  static constexpr std::size_t expanded_nesting = 128;
+  // Tokens of an expression with every definition expanded in place.
+  static constexpr std::size_t expanded_tokens = 20000;
 };
 
 // 1-based position in the document; 0 means "not known" (a law built in code).

@@ -134,6 +134,11 @@ double number_value(std::string_view s, token const &t) {
   return value;
 }
 
+bool is_integer_constant(node const &n) {
+  return n.constant && std::isfinite(*n.constant) &&
+         std::nearbyint(*n.constant) == *n.constant;
+}
+
 namespace {
 
 double sign_of(double x) { return x > 0.0 ? 1.0 : x < 0.0 ? -1.0 : 0.0; }
@@ -183,8 +188,8 @@ std::optional<double> apply_function(std::string_view name,
 class tree_parser {
 public:
   tree_parser(std::string_view s, std::vector<token> const &tokens,
-              syntax_tree &out)
-      : m_s(s), m_tokens(tokens), m_out(out) {}
+              syntax_tree &out, known_constants const &known)
+      : m_s(s), m_tokens(tokens), m_out(out), m_known(known) {}
 
   std::optional<lex_error> run() {
     auto const root = expression();
@@ -310,6 +315,7 @@ private:
         n.what = node::kind::name;
         n.token = n.first = name;
         n.last = m_i;
+        if (m_known) n.constant = m_known(spelling(m_s, m_tokens[name]));
         return add(std::move(n));
       }
       return call(name);
@@ -389,6 +395,7 @@ private:
   std::string_view m_s;
   std::vector<token> const &m_tokens;
   syntax_tree &m_out;
+  known_constants const &m_known;
   std::size_t m_i = 0;
   std::optional<lex_error> m_error;
 };
@@ -397,10 +404,45 @@ private:
 
 std::optional<lex_error> parse_tree(std::string_view s,
                                     std::vector<token> const &tokens,
-                                    syntax_tree &out) {
+                                    syntax_tree &out,
+                                    known_constants const &known) {
   out.nodes.clear();
   out.nodes.reserve(tokens.size());
-  return tree_parser(s, tokens, out).run();
+  return tree_parser(s, tokens, out, known).run();
+}
+
+std::optional<lex_error> check_constants(std::string_view s,
+                                         std::vector<token> const &tokens,
+                                         syntax_tree const &tree) {
+  std::optional<lex_error> first;
+  auto const report = [&](std::size_t token_index, std::string_view code,
+                          std::string message) {
+    std::size_t const offset = tokens[token_index].begin;
+    if (!first || offset < first->offset)
+      first = lex_error{offset, code, std::move(message)};
+  };
+  for (auto const &n : tree.nodes) {
+    if (n.what == node::kind::binary && n.op == '/') {
+      auto const &divisor = tree.nodes[n.children[1]].constant;
+      if (divisor && *divisor == 0.0) {
+        report(n.token, "division-by-zero", "division by zero");
+        continue;
+      }
+    }
+    if (!n.constant || std::isfinite(*n.constant)) continue;
+    bool source = true;
+    for (auto const child : n.children) {
+      auto const &c = tree.nodes[child].constant;
+      source = source && c && std::isfinite(*c);
+    }
+    if (!source) continue;
+    std::string const what =
+        n.what == node::kind::call
+            ? std::string(spelling(s, tokens[n.token])) + " of these numbers"
+            : std::string("this operation on numbers");
+    report(n.token, "non-finite-constant", what + " is not a finite number");
+  }
+  return first;
 }
 
 } // namespace numsim::codegen::matlaw::detail

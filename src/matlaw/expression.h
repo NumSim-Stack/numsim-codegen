@@ -8,6 +8,7 @@
 #include "detail.h"
 
 #include <cstddef>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -70,11 +71,24 @@ struct syntax_tree {
   std::size_t root = 0;
 };
 
+// The value of a name that stands for a number, if it does.
+using known_constants =
+    std::function<std::optional<double>(std::string_view)>;
+
 // Reads the tokens with the precedence of the format. The tokens must have
 // passed check_shape and the nesting limit, which bounds the recursion.
 [[nodiscard]] std::optional<lex_error>
 parse_tree(std::string_view s, std::vector<token> const &tokens,
-           syntax_tree &out);
+           syntax_tree &out, known_constants const &known = {});
+
+// The first constant that is not a finite number, or division by a constant
+// zero.
+[[nodiscard]] std::optional<lex_error>
+check_constants(std::string_view s, std::vector<token> const &tokens,
+                syntax_tree const &tree);
+
+// True when the node is a constant with an integer value.
+[[nodiscard]] bool is_integer_constant(node const &n);
 
 } // namespace numsim::codegen::matlaw::detail
 
