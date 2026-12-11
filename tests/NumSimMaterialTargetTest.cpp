@@ -684,8 +684,7 @@ TEST(NumSimMaterialTarget, EmitsConsistentTangentForResidualMaterial) {
   // The implicit correction ∂σ/∂z ⊗ dz/dε: ∂σ/∂z = ε (the strain), assembled as
   // an outer product. Pinning this is the whole point — a dropped coupling term
   // would still leave a plausible-but-wrong ∂σ/∂ε.
-  EXPECT_NE(h.find("tmech::outer_product<tmech::sequence<1, 2>, "
-                   "tmech::sequence<3, 4>>(strain,"),
+  EXPECT_NE(h.find("tmech::otimes(strain,"),
             std::string::npos)
       << h;
   // dz/dε = −∂R/∂ε/∂R/∂z carries a negation — pin the sign (a dropped/flipped

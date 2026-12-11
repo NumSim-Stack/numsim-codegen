@@ -18,12 +18,16 @@
 #include <numsim_cas/tensor/wrappers/tensor_isotropic_function.h>
 #include <numsim_cas/tensor_to_scalar/tensor_to_scalar_expression.h>
 
+#include <array>
 #include <format>
 #include <functional>
+#include <optional>
 #include <ranges>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace numsim::codegen {
 
@@ -289,6 +293,10 @@ public:
   // numsim-cas stores contraction/placement sequences 0-based; tmech's
   // template sequence is 1-based, hence the +1 in `tmech_sequence_str`.
   void operator()(cas::outer_product_wrapper const &v) override {
+    if (auto o = rank2_outer(v)) {
+      m_result = register_temp(emit_rank2_outer(*o));
+      return;
+    }
     auto lhs = apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
     std::ostringstream os;
@@ -316,6 +324,10 @@ public:
     }
     if (children.size() == 1) {
       m_result = apply(children.front());
+      return;
+    }
+    if (auto o = rank2_outer(v)) {
+      m_result = register_temp(emit_rank2_outer(*o));
       return;
     }
     std::string acc = apply(children.front());
@@ -424,6 +436,10 @@ public:
   // but arbitrary permutations of any rank are supported by both sides.
   // cas stores indices 0-based; tmech::basis_change expects 1-based.
   void operator()(cas::permute_indices_wrapper const &v) override {
+    if (auto o = permuted_rank2_outer(v)) {
+      m_result = register_temp(emit_rank2_outer(*o));
+      return;
+    }
     auto inner = apply(v.expr());
     m_result =
         register_temp("tmech::basis_change<" + tmech_sequence_str(v.indices()) +
@@ -520,7 +536,107 @@ public:
     m_result = register_temp(acc);
   }
 
+  // A rank-2 ⊗ rank-2 outer product as one of tmech's named products:
+  //   otimes(X, Y) = X_ij Y_kl,  otimesu(X, Y) = X_ik Y_jl,  otimesl(X, Y) = X_il Y_jk.
+  // `pos` holds the 0-based result position of lhs_i, lhs_j, rhs_k, rhs_l.
+  struct Rank2OuterForm {
+    std::string_view fn;        // "otimes", "otimesu" or "otimesl"
+    bool swap = false;          // X is the rhs operand
+    bool trans_x = false;       // X enters transposed
+    bool trans_y = false;       // Y enters transposed
+  };
+
+  // Every placement maps: X holds result position 0, its other position
+  // picks the product, and an operand whose indices land in descending
+  // positions enters transposed.
+  static auto rank2_outer_form(std::array<std::size_t, 4> pos)
+      -> Rank2OuterForm {
+    Rank2OuterForm f;
+    if (pos[2] == 0 || pos[3] == 0) {
+      f.swap = true;
+      std::swap(pos[0], pos[2]);
+      std::swap(pos[1], pos[3]);
+    }
+    f.trans_x = pos[0] > pos[1];
+    f.trans_y = pos[2] > pos[3];
+    static constexpr std::array<std::string_view, 3> fns{"otimes", "otimesu",
+                                                         "otimesl"};
+    f.fn = fns[std::max(pos[0], pos[1]) - 1];
+    return f;
+  }
+
+  // Positions after `basis_change<perm>`: result(i) = T(i[perm...]), so the
+  // operand index at position p moves to perm[p].
+  static auto permute_positions(std::array<std::size_t, 4> pos,
+                                std::vector<std::size_t> const &perm)
+      -> std::array<std::size_t, 4> {
+    for (auto &p : pos) p = perm[p];
+    return pos;
+  }
+
 private:
+  struct Rank2Outer {
+    cas::expression_holder<cas::tensor_expression> lhs, rhs;
+    std::array<std::size_t, 4> pos;
+  };
+
+  static auto rank2_outer(cas::outer_product_wrapper const &v)
+      -> std::optional<Rank2Outer> {
+    auto const &il = v.indices_lhs().indices();
+    auto const &ir = v.indices_rhs().indices();
+    if (il.size() != 2 || ir.size() != 2 || v.expr_lhs().get().rank() != 2 ||
+        v.expr_rhs().get().rank() != 2) {
+      return std::nullopt;
+    }
+    return Rank2Outer{v.expr_lhs(), v.expr_rhs(), {il[0], il[1], ir[0], ir[1]}};
+  }
+
+  static auto rank2_outer(cas::simple_outer_product const &v)
+      -> std::optional<Rank2Outer> {
+    auto const &c = v.data();
+    if (c.size() != 2 || c[0].get().rank() != 2 || c[1].get().rank() != 2) {
+      return std::nullopt;
+    }
+    return Rank2Outer{c[0], c[1], {0, 1, 2, 3}};
+  }
+
+  // A rank-4 basis_change of a rank-2 ⊗ rank-2 outer product, folded into it.
+  // The rank-4 identity counts as one: it is emitted as otimesu(I, I).
+  static auto permuted_rank2_outer(cas::permute_indices_wrapper const &v)
+      -> std::optional<Rank2Outer> {
+    if (v.indices().indices().size() != 4) {
+      return std::nullopt;
+    }
+    std::optional<Rank2Outer> inner;
+    if (cas::is_same<cas::outer_product_wrapper>(v.expr())) {
+      inner = rank2_outer(v.expr().template get<cas::outer_product_wrapper>());
+    } else if (cas::is_same<cas::simple_outer_product>(v.expr())) {
+      inner = rank2_outer(v.expr().template get<cas::simple_outer_product>());
+    } else if (cas::is_same<cas::identity_tensor>(v.expr())) {
+      auto const I = cas::make_expression<cas::identity_tensor>(
+          v.expr().get().dim(), std::size_t{2});
+      inner = Rank2Outer{I, I, {0, 2, 1, 3}};
+    }
+    if (inner) {
+      inner->pos = permute_positions(inner->pos, v.indices().indices());
+    }
+    return inner;
+  }
+
+  auto emit_rank2_outer(Rank2Outer const &o) -> std::string {
+    auto const f = rank2_outer_form(o.pos);
+    auto lhs = apply(o.lhs);
+    auto rhs = apply(o.rhs);
+    if (f.swap) {
+      std::swap(lhs, rhs);
+    }
+    auto operand = [](std::string const &s, bool trans) {
+      return trans ? "tmech::trans(" + s + ")" : s;
+    };
+    return "tmech::" + std::string(f.fn) + "(" + operand(lhs, f.trans_x) +
+           ", " + operand(rhs, f.trans_y) + ")";
+  }
+
   // Emit (once per argument) the shared decomposition of `arg` and return the
   // temporary's name. All spectral quantities over `arg` reuse it.
   auto

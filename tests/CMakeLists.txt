@@ -4,6 +4,7 @@ add_executable(numsim_codegen_tests
     main.cpp
     CodegenContextTest.cpp
     ValueCseTest.cpp
+    Rank2OuterProductTest.cpp
     ScalarCodeEmitTest.cpp
     TensorCodeEmitTest.cpp
     DotProductEmitTest.cpp
