@@ -2,8 +2,9 @@
 
 A material-law document states a hyperelastic law as text: its parameters and
 its strain-energy density as a function of the deformation gradient.
-This document describes the format. A law cannot name files, environment
-variables or code.
+`build_model` derives stress and tangent symbolically and returns a
+numsim-codegen model, from which a target generates the material. A law cannot
+name files, environment variables or code.
 
 - [Example](#example)
 - [Document structure](#document-structure)
@@ -12,6 +13,7 @@ variables or code.
 - [Limits](#limits)
 - [Diagnostics](#diagnostics)
 - [The library](#the-library)
+- [Examples](#examples)
 - [Later versions](#later-versions)
 
 ## Example
@@ -62,9 +64,6 @@ number     = [ "+" | "-" ] ( digits [ "." [ digits ] ] | "." digits )
 string     = '"' { printable ASCII except '"' and '\' } '"'
 ```
 
-An expression is the rest of its statement; it is kept as text, with runs of
-blanks and line breaks as one space.
-
 `name` and `kinematics` may come in either order. A key that is not listed is
 an error, as is a statement out of order. The version line decides what the
 rest of the document may hold; a reader refuses a version it does not know.
@@ -81,6 +80,17 @@ definitions. A name is refused when it is
   `second_invariant`),
 - already taken: a definition cannot redefine a definition, a parameter or
   `F`.
+
+Every other identifier is a valid name, also a C++ keyword (`double`,
+`class`), a macro (`NULL`, `EOF`, `linux`), the name of a standard header
+(`stdio`) or of a device (`con`, `nul`): no name of a law is used as written
+in the generated code. The generated names carry a prefix:
+
+| In the law | Generated |
+|---|---|
+| `name NeoHooke` | class `matlaw_NeoHooke` |
+| `parameter mu` | parameter key `p_mu` (in the material and its configuration) |
+| a definition | no name of its own: it is written out where it is used |
 
 ### Parameters
 
@@ -185,6 +195,14 @@ product, eigenvalue functions, `log`/`exp`/`sqrt` of a tensor, and
 
 ## Meaning
 
+`kinematics finite_strain` fixes the input and the outputs:
+
+| | Symbol | In the generated material |
+|---|---|---|
+| input | `F`, deformation gradient, 3x3 | input property `deformation_gradient` |
+| stress | `P = dW/dF`, first Piola-Kirchhoff | output property `stress` |
+| tangent | `A = dP/dF = d2W/dFdF`, rank 4 | output property `tangent` |
+
 Definitions are evaluated in document order. A definition may use `F`, the
 parameters and the definitions above it; using one that follows is an error
 (`forward-reference`). A definition is a tensor, a scalar function of `F`, or a
@@ -220,6 +238,10 @@ taken for zero (`log(exp(-1000*dot(F)))`). What the parameters compute at
 their default values is a warning (`unguarded-domain`): `tr(F)/p` with
 `p = 0`, `asin(p)` with `p = 2`, and a divisor that is zero whatever `F` is
 with the parameters at their defaults, `tr(F)/((p - 1)*dot(F))` with `p = 1`.
+The derived stress and tangent are checked in the same way when they are
+derived, the defaults of the parameters included: the derivative of `c^x`
+holds `log(c)`, that of `sqrt(tr(skew(F))^2)` divides by zero, and that of
+`sqrt(p*dot(F))` with `p = 0` is a warning.
 
 ## Limits
 
@@ -257,7 +279,8 @@ law.matlaw:12:9: error: 'I3' is neither F, a parameter nor a definition [undefin
 ```
 
 A position inside an expression is the position in the document, also across
-continuation lines.
+continuation lines. A law with an error is not generated; warnings do not stop
+generation.
 
 | Code | Reported when |
 |---|---|
@@ -286,8 +309,8 @@ continuation lines.
 | `expression-too-long` | an expression exceeds its limit of bytes or tokens |
 | `nesting-too-deep` | an expression exceeds its nesting limit |
 | `law-too-large` | the expressions together, or the law with its definitions written out, exceed their limits |
-| `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression; the inverse of a tensor that is singular whatever `F` is |
-| `non-finite-constant` | a constant sub-expression that is not a finite number, as written or as numsim-cas computes it; the logarithm of an expression that is zero |
+| `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression; the inverse of a tensor that is singular whatever `F` is; also in the derived stress and tangent |
+| `non-finite-constant` | a constant sub-expression that is not a finite number, as written or as numsim-cas computes it, also in the derived stress and tangent; the logarithm of an expression that is zero |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |
 | `unknown-function` | a call of a name that is not a function of the version |
 | `unsupported-function` | a function that cannot be generated: `log`, `exp`, `sqrt` of a tensor, `second_invariant` |
@@ -297,6 +320,7 @@ continuation lines.
 | `invalid-expression` | a syntax error (unbalanced brackets, a missing operand or operator, a unary `+`, an index list outside a call), wrong operand types or argument counts |
 | `energy-not-scalar` | the energy is a tensor |
 | `energy-independent-of-input` | the energy does not depend on `F`; not reported when the law has another error |
+| `generation-failed` | deriving stress and tangent failed, for a law that passed the checks: `det(skew(F))` has no derivative the generator can write |
 | `internal-error` | an unexpected failure; please report it |
 | `unused-parameter` (warning) | a parameter the energy does not use |
 | `unused-definition` (warning) | a definition the energy does not use |
@@ -310,22 +334,82 @@ top-level project and off when it is part of another build; it turns
 `NUMSIM_CODEGEN_BUILD_CAS_PARSER` on, which fetches PEGTL.
 
 ```cpp
-#include <numsim_codegen/matlaw/matlaw.h>
+#include <numsim_codegen/matlaw/build_model.h>   // includes matlaw.h
 
 namespace numsim::codegen::matlaw {
 parse_result read_matlaw(std::string_view text, std::string_view filename = "<input>");   // document.h
 parse_result parse_matlaw(std::string_view text, std::string_view filename = "<input>");
 std::vector<diagnostic> validate(law const &document);
 std::string write_matlaw(law const &document);
+build_result build_model(law const &document, std::string_view filename = "<law>");
 }
 ```
 
 `read_matlaw` reads the statements of a document without looking into its
 expressions; `parse_matlaw` reads and checks all of it. `parse_result::document`
 is set when there is no error, `diagnostics` holds errors and warnings in
-document order. `validate` checks a `law` built in code. None of them throws
-for a mistake in a law; running out of memory is passed on as
+document order. `validate` checks a `law` built in code. `build_model` returns
+the `ConstitutiveModel` with stress and tangent derived
+(`add_hyperelastic_potential`), ready for a target's `emit`; the model is named
+`model_name(law.name)` and its parameters `parameter_key(name)`. None of them
+throws for a mistake in a law; running out of memory is passed on as
 `std::bad_alloc`.
+
+## Examples
+
+`examples/matlaw/` holds the three laws below. When numsim-materials is at
+hand (a checkout beside numsim-codegen, or
+`-DNUMSIM_CODEGEN_FETCH_MATERIALS=ON`), the test suite generates each, compiles
+it and checks its tangent against differences of its stress.
+
+Compressible Neo-Hooke solid: see [Example](#example).
+
+Mooney-Rivlin solid with a volumetric penalty:
+
+```
+# Mooney-Rivlin solid in the isochoric invariants, with a volumetric penalty:
+#   W = c10 (I1bar - 3) + c01 (I2bar - 3) + kappa/2 (J - 1)^2
+matlaw 1
+
+name       MooneyRivlin
+kinematics finite_strain
+
+parameter c10   = 0.4   min 0  doc "first Mooney-Rivlin constant"
+parameter c01   = 0.1   min 0  doc "second Mooney-Rivlin constant"
+parameter kappa = 50    min 0  doc "bulk modulus of the penalty"
+
+let C     = inner_product(trans(F), [2], F, [1])
+let I1    = trace(C)
+let I2    = (pow(I1, 2) - dot(C))/2             # dot(C) = C:C = tr(C*C)
+let J     = det(F)
+let I1bar = pow(J, -2/3)*I1
+let I2bar = pow(J, -4/3)*I2
+
+energy = c10*(I1bar - 3) + c01*(I2bar - 3) + kappa/2*pow(J - 1, 2)
+```
+
+Yeoh solid with a volumetric penalty:
+
+```
+# Yeoh solid in the isochoric first invariant, with a volumetric penalty:
+#   W = c1 (I1bar - 3) + c2 (I1bar - 3)^2 + c3 (I1bar - 3)^3 + kappa/2 (J - 1)^2
+matlaw 1
+
+name       Yeoh
+kinematics finite_strain
+
+parameter c1    = 0.5    min 0
+parameter c2    = -0.05
+parameter c3    = 0.01
+parameter kappa = 100    min 0  doc "bulk modulus of the penalty"
+
+let C     = inner_product(trans(F), [2], F, [1])
+let J     = det(F)
+let I1bar = pow(J, -2/3)*trace(C)
+
+energy = c1*(I1bar - 3) + c2*pow(I1bar - 3, 2) \
+       + c3*pow(I1bar - 3, 3) + kappa/2*pow(J - 1, 2)
+```
 
 ## Later versions
 

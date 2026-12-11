@@ -1,8 +1,11 @@
 // The numbers a law computes, judged on what numsim-cas makes of it: constants
-// it merges and divisors it keeps.
+// it merges, divisors it keeps, and what the derivatives add.
 #include "matlaw_test.h"
 
-#include <numsim_codegen/matlaw/matlaw.h>
+#include <numsim_codegen/matlaw/build_model.h>
+#include <numsim_codegen/targets/numsim_material.h>
+
+#include <regex>
 
 namespace numsim::codegen::matlaw {
 
@@ -22,6 +25,20 @@ void expect_refused(std::string const &body, std::string_view code,
   EXPECT_EQ(errors[0].code, code) << format_diagnostic(errors[0]);
   EXPECT_EQ(errors[0].line, line) << format_diagnostic(errors[0]);
   EXPECT_FALSE(errors[0].message.empty());
+}
+
+// Generated: the files, which must hold no number that is not finite.
+std::string generate(std::string const &body) {
+  auto const r = parse_matlaw(with_body(body), "doc.matlaw");
+  EXPECT_TRUE(r.ok()) << body;
+  if (!r.ok()) return {};
+  auto const built = build_model(*r.document, "doc.matlaw");
+  EXPECT_TRUE(built.ok()) << body;
+  if (!built.ok()) return {};
+  std::string all;
+  for (auto const &f : NumSimMaterialTarget{}.emit(*built.model))
+    all += f.contents;
+  return all;
 }
 
 } // namespace
@@ -115,6 +132,74 @@ TEST(MatlawValues, DefaultsOutsideTheDomain) {
       defaults = defaults || (d.code == "unguarded-domain" &&
                               d.message.find("default") != std::string::npos);
     EXPECT_TRUE(defaults) << body;
+  }
+}
+
+// What the derivatives add is checked when stress and tangent are derived: a
+// diagnostic, never a number the emitter cannot write. The derivative of c^x
+// holds log(c), that of sqrt(x) a division by sqrt(x).
+TEST(MatlawValues, DerivativesHaveFiniteConstants) {
+  for (auto const &[body, code] :
+       std::vector<std::pair<std::string_view, std::string_view>>{
+           {"energy = pow(tr(identity_tensor(3, 2)) - 4, tr(F))\n",
+            "non-finite-constant"},
+           {"energy = tr(F) + pow(tr(identity_tensor(3, 2)) - 5, det(F))\n",
+            "non-finite-constant"},
+           {"parameter mu = 1\nenergy = mu*dot(F) + sqrt(tr(skew(F))^2 + 0)\n",
+            "division-by-zero"}}) {
+    SCOPED_TRACE(body);
+    auto const r = parse_matlaw(with_body(std::string(body)), "doc.matlaw");
+    ASSERT_TRUE(r.ok());
+    auto const built = build_model(*r.document, "doc.matlaw");
+    ASSERT_FALSE(built.ok());
+    auto const errors = test::errors_of(parse_result{std::nullopt, built.diagnostics});
+    ASSERT_EQ(errors.size(), 1u);
+    EXPECT_EQ(errors[0].code, code) << format_diagnostic(errors[0]);
+    EXPECT_TRUE(errors[0].message.starts_with("in the derived stress"));
+  }
+}
+
+// What the derivatives compute at the defaults of the parameters: a warning,
+// as for the law itself. Here the stress is 0/0 whatever F is.
+TEST(MatlawValues, DerivativesAtTheDefaults) {
+  for (auto const *body :
+       {"parameter p = 0\nenergy = dot(F) + sqrt(p*dot(F))\n",
+        "parameter p = 1\nenergy = dot(F) + sqrt((p - 1)^2*dot(F))\n"}) {
+    SCOPED_TRACE(body);
+    auto const r = parse_matlaw(with_body(body), "doc.matlaw");
+    ASSERT_TRUE(r.ok());
+    auto const built = build_model(*r.document, "doc.matlaw");
+    ASSERT_TRUE(built.ok());
+    bool warned = false;
+    for (auto const &d : built.diagnostics)
+      warned = warned ||
+               (d.level == severity::warning &&
+                d.code == "unguarded-domain" &&
+                d.message.starts_with("in the derived stress or tangent: with "
+                                      "the default values of its parameters"));
+    EXPECT_TRUE(warned);
+  }
+}
+
+// What passes is generated with finite numbers only.
+TEST(MatlawValues, WhatPassesHasFiniteNumbers) {
+  std::regex const bad(R"(\b(inf|nan|INFINITY|NAN)\b)");
+  for (auto const *body :
+       {"energy = tr(F)*exp(700)*exp(8)\n",
+        "let a = tr(F) - tr(F) + 700\nenergy = tr(F) + exp(a)\n",
+        "energy = tr(F) + log(tr(identity_tensor(3, 2)) - 2)\n",
+        "energy = tr(F)*tr(identity_tensor(3, 2))^600\n",
+        "parameter p = 1\nenergy = tr(F)/p + asin(p/2)*det(F)\n",
+        "energy = tr(F)^1e200 + exp(1e200*tr(F)) + 1e308*det(F)^3\n",
+        // At the larger probes the power swallows the small term.
+        "let q0 = 2 - pow(2*det(F), 6) - (3 - tr(F))\n"
+        "let q1 = dot_product(F, [1, 2], sym(F), [2, 1]) - q0\n"
+        "energy = (q0 + q1)^-1 + tr(F)\n"}) {
+    SCOPED_TRACE(body);
+    auto const code = generate(body);
+    EXPECT_FALSE(code.empty());
+    std::smatch m;
+    EXPECT_FALSE(std::regex_search(code, m, bad)) << m.str();
   }
 }
 

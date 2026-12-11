@@ -521,6 +521,9 @@ if(_ncg_materials_inc AND _ncg_core_inc)
     target_link_libraries(numsim_stateless_check_driver
         PRIVATE numsim_codegen_warnings_light GTest::gtest GTest::gtest_main)
     gtest_discover_tests(numsim_stateless_check_driver)
+
+    # The material-law tests (matlaw/) compile generated materials as well.
+    set(_ncg_matlaw_e2e ON)
     message(STATUS "Phase B e2e gate ENABLED")
 else()
     message(STATUS "Phase B e2e gate SKIPPED: no local checkout at "
