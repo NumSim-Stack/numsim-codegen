@@ -696,3 +696,7 @@ if(NUMSIM_CODEGEN_BUILD_CAS_PARSER)
                 numsim_codegen_warnings GTest::gtest)
     gtest_discover_tests(numsim_cas_parser_test)
 endif()
+
+if(NUMSIM_CODEGEN_BUILD_MATLAW)
+    add_subdirectory(matlaw)
+endif()
