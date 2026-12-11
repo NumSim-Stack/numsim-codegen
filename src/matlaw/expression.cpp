@@ -1,6 +1,7 @@
-// Tokens, brackets and nesting of the expression language.
+// Tokens, precedence and constants of the expression language.
 #include "expression.h"
 
+#include <array>
 #include <charconv>
 #include <cmath>
 #include <utility>
@@ -125,6 +126,281 @@ std::vector<std::size_t> nesting_costs(std::string_view s,
     cost[i] = base + minus_run + caret_run;
   }
   return cost;
+}
+
+double number_value(std::string_view s, token const &t) {
+  double value = 0.0;
+  std::from_chars(s.data() + t.begin, s.data() + t.end, value);
+  return value;
+}
+
+namespace {
+
+double sign_of(double x) { return x > 0.0 ? 1.0 : x < 0.0 ? -1.0 : 0.0; }
+
+// The functions of a number, for constants. Tensor functions are not here.
+std::optional<double> apply_function(std::string_view name,
+                                     std::vector<double> const &a) {
+  using unary = double (*)(double);
+  static constexpr std::array<std::pair<std::string_view, unary>, 18> one{{
+      {"abs", [](double x) { return std::fabs(x); }},
+      {"acos", [](double x) { return std::acos(x); }},
+      {"acosh", [](double x) { return std::acosh(x); }},
+      {"asin", [](double x) { return std::asin(x); }},
+      {"asinh", [](double x) { return std::asinh(x); }},
+      {"atan", [](double x) { return std::atan(x); }},
+      {"atanh", [](double x) { return std::atanh(x); }},
+      {"cos", [](double x) { return std::cos(x); }},
+      {"cosh", [](double x) { return std::cosh(x); }},
+      {"exp", [](double x) { return std::exp(x); }},
+      {"log", [](double x) { return std::log(x); }},
+      {"log10", [](double x) { return std::log10(x); }},
+      {"sign", sign_of},
+      {"sin", [](double x) { return std::sin(x); }},
+      {"sinh", [](double x) { return std::sinh(x); }},
+      {"sqrt", [](double x) { return std::sqrt(x); }},
+      {"tan", [](double x) { return std::tan(x); }},
+      {"tanh", [](double x) { return std::tanh(x); }},
+  }};
+  if (a.size() == 1) {
+    for (auto const &[known, fn] : one)
+      if (known == name) return fn(a[0]);
+  } else if (a.size() == 2) {
+    if (name == "pow") return std::pow(a[0], a[1]);
+    if (name == "max") return std::fmax(a[0], a[1]);
+    if (name == "min") return std::fmin(a[0], a[1]);
+  }
+  return std::nullopt;
+}
+
+// expression := product (('+' | '-') product)*
+// product    := unary (('*' | '/') unary)*
+// unary      := '-' unary | power
+// power      := primary ['^' unary]
+// primary    := number | name | name '(' argument (',' argument)* ')'
+//             | '(' expression ')'
+// argument   := '[' integer (',' integer)* ']' | expression
+class tree_parser {
+public:
+  tree_parser(std::string_view s, std::vector<token> const &tokens,
+              syntax_tree &out)
+      : m_s(s), m_tokens(tokens), m_out(out) {}
+
+  std::optional<lex_error> run() {
+    auto const root = expression();
+    if (!m_error && m_i < m_tokens.size())
+      fail(m_i, at_operand_start()
+                    ? "an operator is missing in front of this"
+                    : "unexpected '" + std::string(spelling(m_s, m_tokens[m_i])) +
+                          "'");
+    if (m_error) return m_error;
+    m_out.root = root;
+    return std::nullopt;
+  }
+
+private:
+  [[nodiscard]] bool at(char c) const {
+    return m_i < m_tokens.size() && is_punct(m_s, m_tokens[m_i], c);
+  }
+  [[nodiscard]] bool at_operand_start() const {
+    return m_i < m_tokens.size() &&
+           (m_tokens[m_i].what != token::kind::punct || at('('));
+  }
+
+  std::size_t fail(std::size_t token_index, std::string message) {
+    if (!m_error) {
+      std::size_t const offset = token_index < m_tokens.size()
+                                     ? m_tokens[token_index].begin
+                                     : m_s.size();
+      m_error = lex_error{offset, "invalid-expression", std::move(message)};
+    }
+    m_i = m_tokens.size();
+    return 0;
+  }
+
+  std::size_t add(node n) {
+    m_out.nodes.push_back(std::move(n));
+    return m_out.nodes.size() - 1;
+  }
+
+  std::size_t binary(char op, std::size_t op_token, std::size_t lhs,
+                     std::size_t rhs) {
+    node n;
+    n.what = node::kind::binary;
+    n.op = op;
+    n.token = op_token;
+    n.first = m_out.nodes[lhs].first;
+    n.last = m_out.nodes[rhs].last;
+    n.children = {lhs, rhs};
+    auto const &a = m_out.nodes[lhs].constant;
+    auto const &b = m_out.nodes[rhs].constant;
+    if (a && b) {
+      switch (op) {
+      case '+': n.constant = *a + *b; break;
+      case '-': n.constant = *a - *b; break;
+      case '*': n.constant = *a * *b; break;
+      case '/': n.constant = *a / *b; break;
+      default: n.constant = std::pow(*a, *b); break;
+      }
+    }
+    return add(std::move(n));
+  }
+
+  std::size_t expression() {
+    std::size_t lhs = product();
+    while (!m_error && (at('+') || at('-'))) {
+      std::size_t const op = m_i++;
+      std::size_t const rhs = product();
+      if (m_error) break;
+      lhs = binary(m_s[m_tokens[op].begin], op, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  std::size_t product() {
+    std::size_t lhs = unary();
+    while (!m_error && (at('*') || at('/'))) {
+      std::size_t const op = m_i++;
+      std::size_t const rhs = unary();
+      if (m_error) break;
+      lhs = binary(m_s[m_tokens[op].begin], op, lhs, rhs);
+    }
+    return lhs;
+  }
+
+  std::size_t unary() {
+    if (!at('-')) return power();
+    std::size_t const op = m_i++;
+    std::size_t const operand = unary();
+    if (m_error) return 0;
+    node n;
+    n.what = node::kind::negate;
+    n.token = op;
+    n.first = op;
+    n.last = m_out.nodes[operand].last;
+    n.children = {operand};
+    if (auto const &c = m_out.nodes[operand].constant) n.constant = -*c;
+    return add(std::move(n));
+  }
+
+  std::size_t power() {
+    std::size_t const base = primary();
+    if (m_error || !at('^')) return base;
+    std::size_t const op = m_i++;
+    std::size_t const exponent = unary();
+    if (m_error) return 0;
+    return binary('^', op, base, exponent);
+  }
+
+  std::size_t primary() {
+    if (m_i >= m_tokens.size())
+      return fail(m_i, "the expression ends where an operand is expected");
+    auto const &t = m_tokens[m_i];
+    if (t.what == token::kind::number) {
+      node n;
+      n.token = n.first = m_i;
+      n.last = ++m_i;
+      n.constant = number_value(m_s, t);
+      return add(std::move(n));
+    }
+    if (t.what == token::kind::identifier) {
+      std::size_t const name = m_i++;
+      if (!at('(')) {
+        node n;
+        n.what = node::kind::name;
+        n.token = n.first = name;
+        n.last = m_i;
+        return add(std::move(n));
+      }
+      return call(name);
+    }
+    if (at('(')) {
+      std::size_t const open = m_i++;
+      std::size_t const inner = expression();
+      if (m_error) return 0;
+      if (!at(')')) return fail(m_i, "')' is expected here");
+      ++m_i;
+      // The brackets belong to the operand.
+      m_out.nodes[inner].first = open;
+      m_out.nodes[inner].last = m_i;
+      return inner;
+    }
+    if (at('+'))
+      return fail(m_i, "a sign '+' in front of an operand is not part of the "
+                       "format");
+    if (at('['))
+      return fail(m_i, "an index list `[...]` is an argument of "
+                       "inner_product only");
+    return fail(m_i, "an operand is expected in front of '" +
+                         std::string(spelling(m_s, t)) + "'");
+  }
+
+  std::size_t call(std::size_t name) {
+    node n;
+    n.what = node::kind::call;
+    n.token = n.first = name;
+    ++m_i; // '('
+    std::vector<double> values;
+    bool constant = true;
+    for (;;) {
+      std::size_t const argument = at('[') ? index_list() : expression();
+      if (m_error) return 0;
+      n.children.push_back(argument);
+      auto const &c = m_out.nodes[argument].constant;
+      constant = constant && c.has_value();
+      if (c) values.push_back(*c);
+      if (at(',')) {
+        ++m_i;
+        continue;
+      }
+      if (at(')')) break;
+      return fail(m_i, "',' or ')' is expected here");
+    }
+    n.last = ++m_i;
+    if (constant)
+      n.constant = apply_function(spelling(m_s, m_tokens[name]), values);
+    return add(std::move(n));
+  }
+
+  std::size_t index_list() {
+    node n;
+    n.what = node::kind::index_list;
+    n.token = n.first = m_i++;
+    for (;;) {
+      bool integer = m_i < m_tokens.size() &&
+                     m_tokens[m_i].what == token::kind::number;
+      if (integer)
+        for (char const c : spelling(m_s, m_tokens[m_i]))
+          integer = integer && is_digit(c);
+      if (!integer)
+        return fail(m_i, "an index list holds integers: `[1, 2]`");
+      ++m_i;
+      if (at(',')) {
+        ++m_i;
+        continue;
+      }
+      if (at(']')) break;
+      return fail(m_i, "',' or ']' is expected here");
+    }
+    n.last = ++m_i;
+    return add(std::move(n));
+  }
+
+  std::string_view m_s;
+  std::vector<token> const &m_tokens;
+  syntax_tree &m_out;
+  std::size_t m_i = 0;
+  std::optional<lex_error> m_error;
+};
+
+} // namespace
+
+std::optional<lex_error> parse_tree(std::string_view s,
+                                    std::vector<token> const &tokens,
+                                    syntax_tree &out) {
+  out.nodes.clear();
+  out.nodes.reserve(tokens.size());
+  return tree_parser(s, tokens, out).run();
 }
 
 } // namespace numsim::codegen::matlaw::detail

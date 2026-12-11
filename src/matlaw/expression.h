@@ -1,8 +1,9 @@
 #ifndef NUMSIM_CODEGEN_SRC_MATLAW_EXPRESSION_H
 #define NUMSIM_CODEGEN_SRC_MATLAW_EXPRESSION_H
 
-// The expression language of a material law as text: its tokens, the shape of
-// its brackets and how deep it nests.
+// The expression language of a material law as text: tokens, operator
+// precedence and the value of subexpressions made of numbers only. Types are
+// not known here; they are the business of the numsim-cas parser.
 
 #include "detail.h"
 
@@ -50,6 +51,30 @@ check_shape(std::string_view s, std::vector<token> const &tokens);
 // the path to it. This is the recursion a parser spends on the expression.
 [[nodiscard]] std::vector<std::size_t>
 nesting_costs(std::string_view s, std::vector<token> const &tokens);
+
+[[nodiscard]] double number_value(std::string_view s, token const &t);
+
+struct node {
+  enum class kind { number, name, call, negate, binary, index_list };
+  kind what = kind::number;
+  char op = 0;           // binary: + - * / ^
+  std::size_t token = 0; // number, name, call: itself; else the operator
+  std::size_t first = 0; // its tokens are [first, last)
+  std::size_t last = 0;
+  std::vector<std::size_t> children; // operands or arguments, in order
+  std::optional<double> constant;    // its value when it is a number
+};
+
+struct syntax_tree {
+  std::vector<node> nodes;
+  std::size_t root = 0;
+};
+
+// Reads the tokens with the precedence of the format. The tokens must have
+// passed check_shape and the nesting limit, which bounds the recursion.
+[[nodiscard]] std::optional<lex_error>
+parse_tree(std::string_view s, std::vector<token> const &tokens,
+           syntax_tree &out);
 
 } // namespace numsim::codegen::matlaw::detail
 
