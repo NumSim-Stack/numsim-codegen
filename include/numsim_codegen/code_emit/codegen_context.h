@@ -17,11 +17,10 @@
 
 namespace numsim::codegen {
 
-// Shared state for the three per-domain code emitters. Tracks the CSE tables
-// (by node pointer, and by value: structurally equal subtrees of different
-// trees share one result), the list of generated statements in topological
-// order, and the symbol table mapping declared inputs / parameters to their
-// C++ names.
+// Shared state for the three per-domain code emitters. Tracks the CSE table
+// (by value: structurally equal subtrees of different trees share one
+// result), the list of generated statements in topological order, and the
+// symbol table mapping declared inputs / parameters to their C++ names.
 class CodeGenContext {
 public:
   // A single generated assignment line. The codegen always uses `auto` for
@@ -57,14 +56,6 @@ public:
   // counter only skips over reserved candidates.
   void reserve_name(std::string name) { m_reserved.insert(std::move(name)); }
 
-  // CSE table operations.
-  [[nodiscard]] auto find(void const *ptr) const -> std::string const * {
-    if (auto it = m_cse_table.find(ptr); it != m_cse_table.end()) {
-      return &it->second;
-    }
-    return nullptr;
-  }
-
   [[nodiscard]] auto find_named(void const *ptr) const -> std::string const * {
     if (auto it = m_named_symbols.find(ptr); it != m_named_symbols.end()) {
       return &it->second;
@@ -95,22 +86,17 @@ public:
   }
 
   // Allocate a fresh temporary name and emit an `auto tN = rhs;` statement.
-  // The void* is the pointer-identity of the expression node, used for
-  // future CSE lookups. The `type` argument from older callers is accepted
-  // for source compatibility but ignored — the generated code uses `auto`.
-  auto emit_temporary(void const *ptr, std::string rhs,
-                      std::string /*type*/ = {}) -> std::string {
+  // Deduplication is the caller's: emitters look a subtree up by value first.
+  auto emit_temporary(std::string rhs) -> std::string {
     auto name = fresh_name();
     m_statements.push_back({name, std::move(rhs)});
-    m_cse_table[ptr] = name;
     return name;
   }
 
-  // String-keyed shared temporary. Unlike emit_temporary (keyed by node
-  // pointer), this dedupes by an arbitrary string key, so two DIFFERENT nodes
-  // that need the same derived value share one statement. Used for the shared
-  // spectral decomposition: the eigenvalue node (t2s domain) and the
-  // eigenprojection node (tensor domain) over the same tensor argument are
+  // String-keyed shared temporary: dedupes by an arbitrary string key, so two
+  // DIFFERENT nodes that need the same derived value share one statement. Used
+  // for the shared spectral decomposition: the eigenvalue node (t2s domain) and
+  // the eigenprojection node (tensor domain) over the same tensor argument are
   // distinct pointers, but must emit a single `spectral_decompose(A)` — they
   // key it by the argument's emitted name. Returns the existing temp on a hit.
   auto emit_shared(std::string const &key, std::string rhs) -> std::string {
@@ -151,7 +137,6 @@ public:
   // genuinely want the counter zeroed and the reservations dropped.
   void reset() {
     m_statements.clear();
-    m_cse_table.clear();
     m_value_table.clear();
     m_shared_table.clear();
     // m_counter, m_named_symbols and m_reserved deliberately preserved.
@@ -197,7 +182,6 @@ private:
   }
 
   std::vector<Statement> m_statements;
-  std::unordered_map<void const *, std::string> m_cse_table;
   std::unordered_map<std::shared_ptr<cas::expression const>, std::string,
                      ValueHash, ValueEqual>
       m_value_table;
