@@ -1,0 +1,367 @@
+// numsim_matlaw: turns a material-law document (.matlaw) into generated
+// material code. See docs/matlaw.md.
+//
+// Exit codes: 0 ok, 1 usage (arguments, unreadable input, existing output),
+// 2 invalid law, 3 internal or generation error.
+
+#include "detail.h"
+#include "output.h"
+
+#include <numsim_codegen/matlaw/build_model.h>
+#include <numsim_codegen/matlaw/matlaw.h>
+#include <numsim_codegen/targets/target_factory.h>
+
+#include <algorithm>
+#include <array>
+#include <exception>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <optional>
+#include <string>
+#include <new>
+#include <string_view>
+#include <vector>
+
+#ifndef NUMSIM_CODEGEN_VERSION
+#define NUMSIM_CODEGEN_VERSION "unknown"
+#endif
+
+namespace fs = std::filesystem;
+namespace matlaw = numsim::codegen::matlaw;
+using matlaw::detail::json_string;
+using numsim_matlaw::output_file;
+
+namespace {
+
+constexpr int exit_ok = 0;
+constexpr int exit_usage = 1;
+constexpr int exit_invalid_law = 2;
+constexpr int exit_internal = 3;
+
+constexpr std::array<std::string_view, 1> supported_targets{"numsim_material"};
+
+// Generated headers go here, below --out; a law is included as
+// "numsim_matlaw/matlaw_<Name>.h" with <out>/include on the include path.
+constexpr std::string_view header_directory = "include/numsim_matlaw";
+
+constexpr char const *usage_text =
+    "usage:\n"
+    "  numsim_matlaw LAW.matlaw --out DIR [--target numsim_material]\n"
+    "                [common options]\n"
+    "  numsim_matlaw LAW.matlaw --check [common options]\n"
+    "  numsim_matlaw LAW.matlaw --print-canonical [common options]\n"
+    "  numsim_matlaw --describe\n"
+    "  numsim_matlaw --help | --version\n"
+    "\n"
+    "common options: [--diagnostics-json FILE]\n"
+    "LAW.matlaw may be `-` for standard input.\n"
+    "exit codes: 0 ok, 1 usage, 2 invalid law, 3 internal or generation "
+    "error\n";
+
+struct options {
+  std::string law_path;
+  std::string target = "numsim_material";
+  std::string out_dir;
+  std::string diagnostics_json;
+  bool has_law = false;
+  bool has_out = false;
+  bool check = false;
+  bool describe = false;
+  bool print_canonical = false;
+  bool help = false;
+  bool version = false;
+};
+
+int usage_error(std::string_view message) {
+  std::cerr << "numsim_matlaw: " << message << "\n" << usage_text;
+  return exit_usage;
+}
+
+// Returns an error message, or nullopt.
+std::optional<std::string> parse_arguments(int argc, char **argv, options &o) {
+  for (int i = 1; i < argc; ++i) {
+    std::string_view const arg = argv[i];
+    auto const value = [&](std::string &into) -> bool {
+      if (i + 1 >= argc) return false;
+      into = argv[++i];
+      return true;
+    };
+    if (arg == "--help" || arg == "-h") {
+      o.help = true;
+    } else if (arg == "--version") {
+      o.version = true;
+    } else if (arg == "--describe") {
+      o.describe = true;
+    } else if (arg == "--check") {
+      o.check = true;
+    } else if (arg == "--print-canonical") {
+      o.print_canonical = true;
+    } else if (arg == "--target") {
+      if (!value(o.target)) return "--target needs a value";
+    } else if (arg == "--out") {
+      if (!value(o.out_dir)) return "--out needs a value";
+      o.has_out = true;
+    } else if (arg == "--diagnostics-json") {
+      if (!value(o.diagnostics_json)) return "--diagnostics-json needs a value";
+    } else if (arg.size() > 1 && arg.starts_with("-")) {
+      return "unknown option '" + std::string(arg) + "'";
+    } else if (o.has_law) {
+      return "more than one law file";
+    } else {
+      o.law_path = arg;
+      o.has_law = true;
+    }
+  }
+  return std::nullopt;
+}
+
+std::string describe_json() {
+  std::string out = "{\n";
+  out += "  \"tool\": \"numsim_matlaw\",\n";
+  out += "  \"version\": " + json_string(NUMSIM_CODEGEN_VERSION) + ",\n";
+  out += "  \"format_versions\": [" + std::to_string(matlaw::format_version) +
+         "],\n";
+  out += "  \"file_extension\": \".matlaw\",\n";
+  out += "  \"targets\": [";
+  for (std::size_t i = 0; i < supported_targets.size(); ++i)
+    out += (i ? ", " : "") + json_string(supported_targets[i]);
+  out += "],\n";
+  out += "  \"output\": {\"header\": \"" + std::string(header_directory) +
+         "/matlaw_<name>.h\", \"class\": "
+         "\"numsim::materials::generated::matlaw_<name>\", "
+         "\"parameter_key\": \"p_<parameter>\"},\n";
+  out += "  \"kinematics\": [\n";
+  out += "    {\"name\": \"finite_strain\", \"input\": " +
+         json_string(matlaw::deformation_gradient_symbol) +
+         ", \"rank\": 2, \"dimension\": 3, \"material_input\": " +
+         json_string(matlaw::input_name) + ", \"stress\": " +
+         json_string(matlaw::stress_name) + ", \"tangent\": " +
+         json_string(matlaw::tangent_name) + "}\n";
+  out += "  ],\n";
+  out += "  \"functions\": [";
+  bool first = true;
+  for (auto const name : matlaw::functions()) {
+    out += (first ? "" : ", ") + json_string(name);
+    first = false;
+  }
+  out += "],\n";
+  using lim = matlaw::limits;
+  out += "  \"limits\": {\"input_bytes\": " + std::to_string(lim::input_bytes) +
+         ", \"parameters\": " + std::to_string(lim::parameters) +
+         ", \"definitions\": " + std::to_string(lim::definitions) +
+         ", \"name_length\": " + std::to_string(lim::name_length) +
+         ", \"doc_length\": " + std::to_string(lim::doc_length) +
+         ", \"expression_bytes\": " + std::to_string(lim::expression_bytes) +
+         ", \"expression_tokens\": " + std::to_string(lim::expression_tokens) +
+         ", \"document_tokens\": " + std::to_string(lim::document_tokens) +
+         ", \"nesting\": " + std::to_string(lim::nesting) +
+         ", \"expanded_nesting\": " + std::to_string(lim::expanded_nesting) +
+         ", \"expanded_tokens\": " + std::to_string(lim::expanded_tokens) +
+         "},\n";
+  out += "  \"exit_codes\": {\"0\": \"ok\", \"1\": \"usage\", \"2\": \"invalid "
+         "law\", \"3\": \"internal or generation error\"}\n";
+  out += "}\n";
+  return out;
+}
+
+// Reads at most one byte more than the format allows, so that a document over
+// the limit is reported by the reader and never held in full.
+bool read_input(std::string const &path, std::string &text) {
+  std::size_t const cap = matlaw::limits::input_bytes + 1;
+  auto const slurp = [&](std::istream &is) {
+    text.resize(cap);
+    is.read(text.data(), static_cast<std::streamsize>(text.size()));
+    text.resize(static_cast<std::size_t>(is.gcount()));
+    return !is.bad();
+  };
+  if (path == "-") return slurp(std::cin);
+  std::error_code ec;
+  if (!fs::is_regular_file(path, ec)) return false;
+  std::ifstream is(path, std::ios::binary);
+  return is && slurp(is);
+}
+
+// One run on one law: its diagnostics, and how it ends.
+class session {
+public:
+  explicit session(options const &o) : m_o(o) {}
+
+  void add(matlaw::diagnostic d) {
+    std::cerr << matlaw::format_diagnostic(d) << "\n";
+    if (d.level == matlaw::severity::warning) ++m_warnings;
+    m_diagnostics.push_back(std::move(d));
+  }
+  void error(std::string_view code, std::string message) {
+    add({matlaw::severity::error, std::string(code), m_o.law_path, 0, 0,
+         std::move(message)});
+  }
+  [[nodiscard]] std::size_t warnings() const { return m_warnings; }
+
+  // Writes the diagnostics file and gives the exit code.
+  [[nodiscard]] int finish(int code) const {
+    if (m_o.diagnostics_json.empty()) return code;
+    std::ofstream os(m_o.diagnostics_json, std::ios::binary | std::ios::trunc);
+    os << matlaw::diagnostics_to_json(m_diagnostics);
+    os.flush();
+    if (os) return code;
+    std::cerr << "numsim_matlaw: cannot write " << m_o.diagnostics_json << "\n";
+    return exit_internal;
+  }
+
+private:
+  options const &m_o;
+  std::vector<matlaw::diagnostic> m_diagnostics;
+  std::size_t m_warnings = 0;
+};
+
+// Codes of a failure that is not a mistake in the law.
+bool is_internal(matlaw::diagnostic const &d) {
+  return d.code == "generation-failed" || d.code == "internal-error";
+}
+
+// Stress, tangent and the generated files, in memory. Returns an exit code
+// when something fails.
+std::optional<int> generate(matlaw::law const &law, options const &o,
+                            session &run, std::vector<output_file> &files) {
+  auto built = matlaw::build_model(law, o.law_path);
+  bool internal = false;
+  // The reader gave the warnings that have a place in the law; those of the
+  // derived stress and tangent have none.
+  for (auto const &d : built.diagnostics) {
+    if (d.level != matlaw::severity::error && d.line != 0) continue;
+    internal = internal || is_internal(d);
+    run.add(d);
+  }
+  if (!built.ok()) return internal ? exit_internal : exit_invalid_law;
+
+  std::string const stem = matlaw::model_name(law.name);
+  try {
+    auto const target = numsim::codegen::make_target(o.target);
+    for (auto &f : target->emit(*built.model)) {
+      // Generated names derive from the validated law name only.
+      if (!f.filename.starts_with(stem + ".") ||
+          f.filename.find_first_of("/\\") != std::string::npos) {
+        run.error("generation-failed",
+                  "the target produced an unexpected file name");
+        return exit_internal;
+      }
+      bool const header =
+          f.kind == numsim::codegen::EmittedFile::Kind::Header;
+      files.push_back({header ? fs::path(header_directory) / f.filename
+                              : fs::path(f.filename),
+                       std::move(f.contents)});
+    }
+  } catch (std::bad_alloc const &) {
+    throw;
+  } catch (std::exception const &e) {
+    run.error("generation-failed",
+              std::string("generation failed: ") + e.what());
+    return exit_internal;
+  }
+  return std::nullopt;
+}
+
+int write(matlaw::law const &law, options const &o, session &run,
+          std::vector<output_file> const &files) {
+  auto const written = numsim_matlaw::write_outputs(o.out_dir, files);
+  if (written.status == numsim_matlaw::write_status::exists) {
+    std::cerr << "numsim_matlaw: " << written.message << "\n";
+    return run.finish(exit_usage);
+  }
+  if (written.status == numsim_matlaw::write_status::failed) {
+    run.error("output-failed", written.message);
+    return run.finish(exit_internal);
+  }
+
+  std::string const stem = matlaw::model_name(law.name);
+  std::string report = "{\"ok\": true, \"law\": " + json_string(law.name) +
+                       ", \"target\": " + json_string(o.target) +
+                       ", \"class\": " + json_string(stem) + ", \"files\": [";
+  for (std::size_t i = 0; i < files.size(); ++i)
+    report += (i ? ", " : "") + json_string(files[i].relative.generic_string());
+  report += "], \"warnings\": " + std::to_string(run.warnings()) + "}\n";
+  int const code = run.finish(exit_ok);
+  if (code == exit_ok) std::cout << report;
+  return code;
+}
+
+int run(int argc, char **argv) {
+  options o;
+  if (auto const error = parse_arguments(argc, argv, o))
+    return usage_error(*error);
+  if (o.help) {
+    std::cout << usage_text;
+    return exit_ok;
+  }
+  if (o.version) {
+    std::cout << "numsim_matlaw " << NUMSIM_CODEGEN_VERSION << " (format "
+              << matlaw::format_version << ")\n";
+    return exit_ok;
+  }
+  if (o.describe) {
+    if (o.has_law || o.has_out || o.check || o.print_canonical)
+      return usage_error("--describe takes no other argument");
+    std::cout << describe_json();
+    return exit_ok;
+  }
+  if (!o.has_law) return usage_error("no law file given");
+  int const modes = int(o.check) + int(o.print_canonical) + int(o.has_out);
+  if (modes == 0)
+    return usage_error("one of --out, --check or --print-canonical is needed");
+  if (modes > 1)
+    return usage_error("--out, --check and --print-canonical exclude each "
+                       "other");
+  if (std::find(supported_targets.begin(), supported_targets.end(), o.target) ==
+      supported_targets.end())
+    return usage_error("unknown target '" + o.target + "'");
+  if (o.has_out && o.out_dir.empty()) return usage_error("--out is empty");
+
+  std::string text;
+  if (!read_input(o.law_path, text))
+    return usage_error("cannot read '" + o.law_path + "'");
+
+  session run(o);
+  try {
+    auto const parsed = matlaw::parse_matlaw(text, o.law_path);
+    for (auto const &d : parsed.diagnostics) run.add(d);
+    if (!parsed.ok()) return run.finish(exit_invalid_law);
+
+    auto const &law = *parsed.document;
+    if (o.print_canonical) {
+      int const code = run.finish(exit_ok);
+      if (code == exit_ok) std::cout << matlaw::write_matlaw(law);
+      return code;
+    }
+    // --check generates as well, and writes nothing.
+    std::vector<output_file> files;
+    if (auto const failed = generate(law, o, run, files))
+      return run.finish(*failed);
+    if (o.check) {
+      int const code = run.finish(exit_ok);
+      if (code == exit_ok)
+        std::cout << "{\"ok\": true, \"law\": " << json_string(law.name)
+                  << ", \"parameters\": " << law.parameters.size()
+                  << ", \"definitions\": " << law.definitions.size()
+                  << ", \"warnings\": " << run.warnings() << "}\n";
+      return code;
+    }
+    return write(law, o, run, files);
+  } catch (std::exception const &e) {
+    run.error("internal-error", std::string("unexpected failure: ") + e.what());
+  }
+  return run.finish(exit_internal);
+}
+
+} // namespace
+
+int main(int argc, char **argv) {
+  try {
+    return run(argc, argv);
+  } catch (std::exception const &e) {
+    std::cerr << "numsim_matlaw: internal error: " << e.what() << "\n";
+  } catch (...) {
+    std::cerr << "numsim_matlaw: internal error\n";
+  }
+  return exit_internal;
+}

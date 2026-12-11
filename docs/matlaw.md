@@ -2,8 +2,9 @@
 
 A material-law document states a hyperelastic law as text: its parameters and
 its strain-energy density as a function of the deformation gradient.
-This document describes the format. A law cannot name files, environment
-variables or code.
+`numsim_matlaw` reads it, derives stress and tangent symbolically and writes a
+numsim-materials material. Nothing is compiled or run by the tool, and a law
+cannot name files, environment variables or code.
 
 - [Example](#example)
 - [Document structure](#document-structure)
@@ -11,7 +12,9 @@ variables or code.
 - [Meaning](#meaning)
 - [Limits](#limits)
 - [Diagnostics](#diagnostics)
+- [The tool](#the-tool)
 - [The library](#the-library)
+- [Examples](#examples)
 - [Later versions](#later-versions)
 
 ## Example
@@ -32,6 +35,19 @@ let I1 = trace(C)
 let J  = det(F)
 
 energy = mu/2*(I1 - 3) - mu*log(J) + lambda/2*pow(log(J), 2)
+```
+
+```
+numsim_matlaw neo_hooke.matlaw --target numsim_material --out generated
+```
+
+writes `generated/include/numsim_matlaw/matlaw_NeoHooke.h` and
+`generated/matlaw_NeoHooke.config.json`. With `generated/include` on the
+include path the material is
+
+```cpp
+#include "numsim_matlaw/matlaw_NeoHooke.h"
+// numsim::materials::generated::matlaw_NeoHooke<Traits>, parameters "p_mu", "p_lambda"
 ```
 
 ## Document structure
@@ -62,9 +78,6 @@ number     = [ "+" | "-" ] ( digits [ "." [ digits ] ] | "." digits )
 string     = '"' { printable ASCII except '"' and '\' } '"'
 ```
 
-An expression is the rest of its statement; it is kept as text, with runs of
-blanks and line breaks as one space.
-
 `name` and `kinematics` may come in either order. A key that is not listed is
 an error, as is a statement out of order. The version line decides what the
 rest of the document may hold; a reader refuses a version it does not know.
@@ -82,6 +95,17 @@ definitions. A name is refused when it is
 - already taken: a definition cannot redefine a definition, a parameter or
   `F`.
 
+Every other identifier is a valid name, also a C++ keyword (`double`,
+`class`), a macro (`NULL`, `EOF`, `linux`), the name of a standard header
+(`stdio`) or of a device (`con`, `nul`): no name of a law is used as written
+in the generated code or in a file name. The generated names carry a prefix:
+
+| In the law | Generated |
+|---|---|
+| `name NeoHooke` | class `matlaw_NeoHooke`, files `matlaw_NeoHooke.*` |
+| `parameter mu` | parameter key `p_mu` (in the material and its configuration) |
+| a definition | no name of its own: it is written out where it is used |
+
 ### Parameters
 
 `parameter mu = 4 min 0 max 100 doc "shear modulus"` declares a scalar material
@@ -92,7 +116,7 @@ at most 256 characters. A number is a double: one outside its range, `nan` and
 
 ### Canonical form
 
-`write_matlaw` writes a law in one fixed form: no
+`write_matlaw` (and `--print-canonical`) writes a law in one fixed form: no
 comments, one statement per line, one space between the parts, a blank line
 between the groups, expressions with single spaces where the source had runs of
 blanks or a line break, numbers of parameters in the shortest form that reads
@@ -185,6 +209,14 @@ product, eigenvalue functions, `log`/`exp`/`sqrt` of a tensor, and
 
 ## Meaning
 
+`kinematics finite_strain` fixes the input and the outputs:
+
+| | Symbol | In the generated material |
+|---|---|---|
+| input | `F`, deformation gradient, 3x3 | input property `deformation_gradient` |
+| stress | `P = dW/dF`, first Piola-Kirchhoff | output property `stress` |
+| tangent | `A = dP/dF = d2W/dFdF`, rank 4 | output property `tangent` |
+
 Definitions are evaluated in document order. A definition may use `F`, the
 parameters and the definitions above it; using one that follows is an error
 (`forward-reference`). A definition is a tensor, a scalar function of `F`, or a
@@ -202,7 +234,28 @@ parameters are generated without a domain check: outside the domain the
 material returns NaN or an infinity, it does not report an error. The reader
 says so once per such function (`unguarded-domain`). `x^-2` and
 `pow(x, 2.0)` have integer exponents. A divisor that depends on `F` is not
-reported, unless it is zero whatever `F` is.
+reported, unless it is zero whatever `F` is (below).
+
+Every number the law computes is checked as numsim-cas computes it, after it
+has brought constants together: a constant that is not a finite number is an
+error (`non-finite-constant`, `division-by-zero`), also when it only appears
+once the definitions are written out (`let a = tr(F) - tr(F) + 1000`, then
+`exp(a)`). A divisor, the argument of a logarithm and a tensor to invert that
+are zero, or singular, whatever `F` is are errors as well (`tr(F)/tr(dev(F))`,
+`log(tr(skew(F)))`). These are found by evaluating them at a few
+deformation gradients with integer entries, where such an expression comes out
+as exactly zero; an expression that is zero only at some `F` is not refused.
+The probes find what is zero as a polynomial in the entries of `F`; an
+identity through a root, a norm or an inverse (`norm(F)^2 - dot(F)`,
+`det(F)*det(inv(F)) - 1`) is not found, and a value that underflows to zero is
+taken for zero (`log(exp(-1000*dot(F)))`). What the parameters compute at
+their default values is a warning (`unguarded-domain`): `tr(F)/p` with
+`p = 0`, `asin(p)` with `p = 2`, and a divisor that is zero whatever `F` is
+with the parameters at their defaults, `tr(F)/((p - 1)*dot(F))` with `p = 1`.
+The derived stress and tangent are checked in the same way when they are
+derived, the defaults of the parameters included: the derivative of `c^x`
+holds `log(c)`, that of `sqrt(tr(skew(F))^2)` divides by zero, and that of
+`sqrt(p*dot(F))` with `p = 0` is a warning.
 
 ## Limits
 
@@ -240,11 +293,13 @@ law.matlaw:12:9: error: 'I3' is neither F, a parameter nor a definition [undefin
 ```
 
 A position inside an expression is the position in the document, also across
-continuation lines.
+continuation lines. A law with an error is not generated; warnings do not stop
+generation.
 
 | Code | Reported when |
 |---|---|
 | `input-too-large` | the document is larger than 262144 bytes |
+| `output-failed` | an output file could not be written, or its path is not a plain path below `--out` |
 | `invalid-character` | a byte outside printable ASCII outside a comment; a character an expression cannot hold (`{`, `<`, `"`, ...) |
 | `dangling-continuation` | the last line ends in `\` |
 | `missing-version` | the first statement is not `matlaw` |
@@ -269,8 +324,8 @@ continuation lines.
 | `expression-too-long` | an expression exceeds its limit of bytes or tokens |
 | `nesting-too-deep` | an expression exceeds its nesting limit |
 | `law-too-large` | the expressions together, or the law with its definitions written out, exceed their limits |
-| `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression |
-| `non-finite-constant` | a constant sub-expression that is not a finite number; the logarithm of an expression that is zero |
+| `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression; the inverse of a tensor that is singular whatever `F` is; also in the derived stress and tangent |
+| `non-finite-constant` | a constant sub-expression that is not a finite number, as written or as numsim-cas computes it, also in the derived stress and tangent; the logarithm of an expression that is zero |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |
 | `unknown-function` | a call of a name that is not a function of the version |
 | `unsupported-function` | a function that cannot be generated: `log`, `exp`, `sqrt` of a tensor, `second_invariant` |
@@ -280,10 +335,88 @@ continuation lines.
 | `invalid-expression` | a syntax error (unbalanced brackets, a missing operand or operator, a unary `+`, an index list outside a call), wrong operand types or argument counts |
 | `energy-not-scalar` | the energy is a tensor |
 | `energy-independent-of-input` | the energy does not depend on `F`; not reported when the law has another error |
+| `generation-failed` | deriving stress and tangent failed, for a law that passed the checks: `det(skew(F))` has no derivative the generator can write; `--check` reports it as well |
 | `internal-error` | an unexpected failure; please report it |
 | `unused-parameter` (warning) | a parameter the energy does not use |
 | `unused-definition` (warning) | a definition the energy does not use |
-| `unguarded-domain` (warning) | `log`, `log10`, `sqrt`, `asin`, `acos`, `acosh`, `atanh`, a non-integer power or a division by an expression of the parameters is used |
+| `unguarded-domain` (warning) | `log`, `log10`, `sqrt`, `asin`, `acos`, `acosh`, `atanh`, a non-integer power or a division by an expression of the parameters is used; the default values of the parameters are outside a domain |
+
+## The tool
+
+```
+numsim_matlaw LAW.matlaw --out DIR [--target numsim_material]
+              [common options]
+numsim_matlaw LAW.matlaw --check [common options]
+numsim_matlaw LAW.matlaw --print-canonical [common options]
+numsim_matlaw --describe
+numsim_matlaw --help | --version
+
+common options: [--diagnostics-json FILE]
+```
+
+`LAW.matlaw` may be `-` for standard input.
+
+| Option | Effect |
+|---|---|
+| `--out DIR` | generate into `DIR` (created when missing) |
+| `--target T` | the target; `numsim_material` is the only one and the default |
+| `--check` | check the law, derive stress and tangent and generate the material in memory; writes nothing |
+| `--print-canonical` | print the canonical form on standard output |
+| `--diagnostics-json FILE` | also write the diagnostics as JSON to `FILE` |
+| `--describe` | print as JSON: tool and format versions, targets, output names, kinematics, functions, limits, exit codes |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | usage: bad arguments, unreadable input, output exists |
+| 2 | the law is invalid; diagnostics on standard error |
+| 3 | internal or generation error: the target failed, a file could not be written |
+
+Diagnostics go to standard error, one per line. On success standard output
+holds one line of JSON:
+
+```
+{"ok": true, "law": "NeoHooke", "target": "numsim_material", "class": "matlaw_NeoHooke", "files": ["include/numsim_matlaw/matlaw_NeoHooke.h", "matlaw_NeoHooke.config.json"], "warnings": 1}
+```
+
+and for `--check`
+
+```
+{"ok": true, "law": "NeoHooke", "parameters": 2, "definitions": 3, "warnings": 1}
+```
+
+The diagnostics file holds every diagnostic of the run, whatever its exit
+code: those of the law, and a failure of the generation or of the output
+(`generation-failed`, `output-failed`):
+
+```
+{"ok": false, "diagnostics": [{"severity": "error", "code": "undefined-name", "file": "law.matlaw", "line": 4, "column": 10, "message": "..."}]}
+```
+
+Output files, all below `--out`:
+
+| File | Content |
+|---|---|
+| `include/numsim_matlaw/matlaw_<Name>.h` | the material, `numsim::materials::generated::matlaw_<Name>`; include it as `"numsim_matlaw/matlaw_<Name>.h"` with `<out>/include` on the include path |
+| `matlaw_<Name>.config.json` | an input-file entry for the material with the default parameters, keyed `p_<parameter>` |
+
+No file is named by the law alone, and the header sits in a directory of its
+own, so a law named `stdio` or `con` meets neither a standard header nor a
+device name.
+
+The tool writes nowhere else, and all or nothing. Before anything is created
+every path is checked: a directory below `--out` that is a symbolic link or
+not a directory is an error (exit 3), as is an existing output file, also a
+symbolic link (exit 1). The files are written under new temporary names beside
+their places (`.<file>.<process>-<n>.tmp`, never an existing name, never
+through a link) and moved into place when all are complete. A move never
+replaces a file, so a file that another run wrote in the meantime is kept and
+the run ends with exit 1. A run that fails, also for lack of memory, takes back
+what it did: the files it put in place, the temporaries and the directories it
+created. A run ended by a signal can leave its temporaries behind, and the
+files it has put in place; the temporaries are never taken for output and can
+be removed. The output has no time stamp, host name or path, so the same law
+gives the same bytes.
 
 ## The library
 
@@ -293,22 +426,82 @@ top-level project and off when it is part of another build; it turns
 `NUMSIM_CODEGEN_BUILD_CAS_PARSER` on, which fetches PEGTL.
 
 ```cpp
-#include <numsim_codegen/matlaw/matlaw.h>
+#include <numsim_codegen/matlaw/build_model.h>   // includes matlaw.h
 
 namespace numsim::codegen::matlaw {
 parse_result read_matlaw(std::string_view text, std::string_view filename = "<input>");   // document.h
 parse_result parse_matlaw(std::string_view text, std::string_view filename = "<input>");
 std::vector<diagnostic> validate(law const &document);
 std::string write_matlaw(law const &document);
+build_result build_model(law const &document, std::string_view filename = "<law>");
 }
 ```
 
 `read_matlaw` reads the statements of a document without looking into its
 expressions; `parse_matlaw` reads and checks all of it. `parse_result::document`
 is set when there is no error, `diagnostics` holds errors and warnings in
-document order. `validate` checks a `law` built in code. None of them throws
-for a mistake in a law; running out of memory is passed on as
+document order. `validate` checks a `law` built in code. `build_model` returns
+the `ConstitutiveModel` with stress and tangent derived
+(`add_hyperelastic_potential`), ready for a target's `emit`; the model is named
+`model_name(law.name)` and its parameters `parameter_key(name)`. None of them
+throws for a mistake in a law; running out of memory is passed on as
 `std::bad_alloc`.
+
+## Examples
+
+`examples/matlaw/` holds the three laws below. When numsim-materials is at
+hand (a checkout beside numsim-codegen, or
+`-DNUMSIM_CODEGEN_FETCH_MATERIALS=ON`), the test suite generates each, compiles
+it and checks its tangent against differences of its stress.
+
+Compressible Neo-Hooke solid: see [Example](#example).
+
+Mooney-Rivlin solid with a volumetric penalty:
+
+```
+# Mooney-Rivlin solid in the isochoric invariants, with a volumetric penalty:
+#   W = c10 (I1bar - 3) + c01 (I2bar - 3) + kappa/2 (J - 1)^2
+matlaw 1
+
+name       MooneyRivlin
+kinematics finite_strain
+
+parameter c10   = 0.4   min 0  doc "first Mooney-Rivlin constant"
+parameter c01   = 0.1   min 0  doc "second Mooney-Rivlin constant"
+parameter kappa = 50    min 0  doc "bulk modulus of the penalty"
+
+let C     = inner_product(trans(F), [2], F, [1])
+let I1    = trace(C)
+let I2    = (pow(I1, 2) - dot(C))/2             # dot(C) = C:C = tr(C*C)
+let J     = det(F)
+let I1bar = pow(J, -2/3)*I1
+let I2bar = pow(J, -4/3)*I2
+
+energy = c10*(I1bar - 3) + c01*(I2bar - 3) + kappa/2*pow(J - 1, 2)
+```
+
+Yeoh solid with a volumetric penalty:
+
+```
+# Yeoh solid in the isochoric first invariant, with a volumetric penalty:
+#   W = c1 (I1bar - 3) + c2 (I1bar - 3)^2 + c3 (I1bar - 3)^3 + kappa/2 (J - 1)^2
+matlaw 1
+
+name       Yeoh
+kinematics finite_strain
+
+parameter c1    = 0.5    min 0
+parameter c2    = -0.05
+parameter c3    = 0.01
+parameter kappa = 100    min 0  doc "bulk modulus of the penalty"
+
+let C     = inner_product(trans(F), [2], F, [1])
+let J     = det(F)
+let I1bar = pow(J, -2/3)*trace(C)
+
+energy = c1*(I1bar - 3) + c2*pow(I1bar - 3, 2) \
+       + c3*pow(I1bar - 3, 3) + kappa/2*pow(J - 1, 2)
+```
 
 ## Later versions
 
