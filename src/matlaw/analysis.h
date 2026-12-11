@@ -5,9 +5,10 @@
 
 namespace numsim::codegen::matlaw::detail {
 
-// The header, the parameters and the declared names of a law. Returns true if
-// there is no error.
-[[nodiscard]] bool analyze(law const &document, sink &out);
+// Names and the shape of every expression of a law. Returns true if there is
+// no error. `where` may be null (a law built in code).
+[[nodiscard]] bool analyze(law const &document, origins const *where,
+                           sink &out);
 
 } // namespace numsim::codegen::matlaw::detail
 

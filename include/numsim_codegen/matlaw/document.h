@@ -3,7 +3,7 @@
 
 // Material-law documents (`.matlaw`, format version 1) as text: the statements
 // of a document, its reader and its canonical writer; see docs/matlaw.md.
-// Names are checked by parse_matlaw (matlaw.h).
+// Names and expressions are checked by parse_matlaw (matlaw.h).
 
 #include <cstddef>
 #include <optional>
@@ -25,6 +25,8 @@ struct limits {
   static constexpr std::size_t definitions = 256;
   static constexpr std::size_t name_length = 64;
   static constexpr std::size_t doc_length = 256;
+  // Brackets, unary-minus runs and ^-chains of one expression.
+  static constexpr std::size_t nesting = 64;
 };
 
 // 1-based position in the document; 0 means "not known" (a law built in code).

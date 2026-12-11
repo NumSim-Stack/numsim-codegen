@@ -8,6 +8,7 @@ variables or code.
 - [Example](#example)
 - [Document structure](#document-structure)
 - [Expressions](#expressions)
+- [Meaning](#meaning)
 - [Limits](#limits)
 - [Diagnostics](#diagnostics)
 - [The library](#the-library)
@@ -131,8 +132,17 @@ Division is always real division; there is no integer division. There is no
 unary `+`: `+a` and `2*+a` are errors. A number is written as in a parameter,
 without a sign: `1`, `2.5`, `2.`, `.5`, `1e-3`, `2.5E+2`. The tests pin the
 table above in numbers, so a version 1 document keeps its meaning with every
-later reader. This version of the reader keeps expressions as text; the
-checks that apply this grammar to a document follow.
+later reader.
+
+## Meaning
+
+Definitions are evaluated in document order. A definition may use `F`, the
+parameters and the definitions above it; using one that follows is an error
+(`forward-reference`).
+
+A definition is a name for its expression, nothing more: the law means what it
+means with every definition written out. An unused definition or parameter is
+a warning; an unused parameter is still a parameter of the material.
 
 ## Limits
 
@@ -143,21 +153,28 @@ checks that apply this grammar to a document follow.
 | definitions | 256 |
 | length of a name | 64 characters |
 | length of a `doc` text | 256 characters |
+| nesting of one expression | 64 levels |
+
+A nesting level is a bracket, a run of unary minus signs or a chain of `^`. The
+nesting limit bounds the recursion of the parser.
 
 ## Diagnostics
 
-A diagnostic has a severity (`error`), a code, the file, a 1-based line and
-column (0 when it concerns the whole document) and a message. On standard
-error it reads
+A diagnostic has a severity (`error` or `warning`), a code, the file, a
+1-based line and column (0 when it concerns the whole document) and a message.
+On standard error it reads
 
 ```
-law.matlaw:12:1: error: unknown key 'energi'; format version 1 has name, kinematics, parameter, let and energy [unknown-key]
+law.matlaw:12:9: error: 'I3' is neither F, a parameter nor a definition [undefined-name]
 ```
+
+A position inside an expression is the position in the document, also across
+continuation lines.
 
 | Code | Reported when |
 |---|---|
 | `input-too-large` | the document is larger than 262144 bytes |
-| `invalid-character` | a byte outside printable ASCII outside a comment |
+| `invalid-character` | a byte outside printable ASCII outside a comment; a character an expression cannot hold (`{`, `<`, `"`, ...) |
 | `dangling-continuation` | the last line ends in `\` |
 | `missing-version` | the first statement is not `matlaw` |
 | `malformed-version` | the version is not an integer, or has a leading zero |
@@ -178,8 +195,14 @@ law.matlaw:12:1: error: unknown key 'energi'; format version 1 has name, kinemat
 | `shadows-parameter` | a definition named like a parameter |
 | `unsupported-kinematics` | `kinematics` is not `finite_strain` |
 | `empty-expression` | `let` or `energy` without expression |
+| `nesting-too-deep` | an expression exceeds its nesting limit |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |
+| `undefined-name` | a name that is neither `F`, a parameter nor a definition |
+| `forward-reference` | a definition used before its `let`, or in its own `let` |
+| `invalid-expression` | a syntax error: unbalanced brackets, a missing operand or operator, a unary `+`, an index list outside a call |
 | `internal-error` | an unexpected failure; please report it |
+| `unused-parameter` (warning) | a parameter the energy does not use |
+| `unused-definition` (warning) | a definition the energy does not use |
 
 ## The library
 
@@ -199,11 +222,11 @@ std::string write_matlaw(law const &document);
 ```
 
 `read_matlaw` reads the statements of a document without looking into its
-expressions; `parse_matlaw` reads it and checks its header, its parameters
-and the names it declares. `parse_result::document` is set when there is no
-error, `diagnostics` holds the errors in document order. `validate` checks a
-`law` built in code. None of them throws for a mistake in a law; running out
-of memory is passed on as `std::bad_alloc`.
+expressions; `parse_matlaw` reads it and checks its names and the syntax of
+its expressions. `parse_result::document` is set when there is no error,
+`diagnostics` holds errors and warnings in document order. `validate` checks a `law` built in code. None of them throws
+for a mistake in a law; running out of memory is passed on as
+`std::bad_alloc`.
 
 ## Later versions
 
