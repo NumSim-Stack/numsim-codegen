@@ -191,6 +191,7 @@ if(NUMSIM_CODEGEN_BUILD_MATLAW)
     add_library(numsim_codegen_matlaw STATIC
         src/matlaw/text.cpp
         src/matlaw/reader.cpp
+        src/matlaw/expression.cpp
         )
     add_library(numsim::codegen_matlaw ALIAS numsim_codegen_matlaw)
     target_link_libraries(numsim_codegen_matlaw
