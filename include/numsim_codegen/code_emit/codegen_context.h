@@ -154,6 +154,14 @@ public:
     m_statements = std::move(statements);
   }
 
+  // Applies `f` to every remembered C++ expression, e.g. after statements
+  // were moved elsewhere under another name.
+  template <typename F> void rewrite_values(F &&f) {
+    for (auto &entry : m_value_table) {
+      entry.second.text = f(entry.second.text);
+    }
+  }
+
   [[nodiscard]] auto temporary_count() const -> std::size_t {
     return m_statements.size();
   }

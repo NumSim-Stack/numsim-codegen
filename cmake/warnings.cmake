@@ -76,6 +76,7 @@ add_library(numsim::codegen_warnings ALIAS numsim_codegen_warnings)
 # only — catches the unused-variable / dead-code class in the StandaloneCxxTarget
 # output that this driver compiles, so a future standalone-emit regression that
 # reintroduces them fails CI. Same Debug/option `-Werror` gating as the full set.
+# `-Wshadow` catches a generated local that hides a member of the generated class.
 #
 # SCOPE LIMIT (do not overstate): this driver compiles ONLY StandaloneCxxTarget
 # output. NumSimMaterialTarget-emitted code — where the `[[maybe_unused]]` fixes
@@ -83,6 +84,6 @@ add_library(numsim::codegen_warnings ALIAS numsim_codegen_warnings)
 # Closing that is the end-to-end NumSimMaterialTarget CI gap (#89), not this.
 add_library(numsim_codegen_warnings_light INTERFACE)
 target_compile_options(numsim_codegen_warnings_light INTERFACE
-    $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang,AppleClang>>:-Wall;-Wextra>
+    $<$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang,AppleClang>>:-Wall;-Wextra;-Wshadow>
     $<$<AND:$<OR:$<CONFIG:Debug>,$<BOOL:${NUMSIM_CODEGEN_WERROR}>>,$<OR:$<CXX_COMPILER_ID:GNU>,$<CXX_COMPILER_ID:Clang,AppleClang>>>:-Werror>
 )

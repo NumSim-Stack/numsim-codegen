@@ -435,12 +435,15 @@ if(_ncg_materials_inc AND _ncg_core_inc)
         ${CMAKE_CURRENT_BINARY_DIR}/generated/J2PathDep.h)
     set(GENERATED_J2DERIVED_HEADER
         ${CMAKE_CURRENT_BINARY_DIR}/generated/J2ReturnDerived.h)
+    set(GENERATED_RETURNMAP_IDENTITY_HEADER
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/ReturnMapIdentity.h)
     add_custom_command(
         OUTPUT ${GENERATED_LINEAR_HEADER} ${GENERATED_NONLINEAR_HEADER}
                ${GENERATED_VISCO_HEADER} ${GENERATED_RETURNMAP_HEADER}
                ${GENERATED_RETURNMAP_CUBIC_HEADER} ${GENERATED_J2_HEADER}
                ${GENERATED_J2_VOCE_HEADER} ${GENERATED_J2_SWIFT_HEADER}
                ${GENERATED_J2PATHDEP_HEADER} ${GENERATED_J2DERIVED_HEADER}
+               ${GENERATED_RETURNMAP_IDENTITY_HEADER}
         COMMAND ${CMAKE_COMMAND} -E make_directory
                 ${CMAKE_CURRENT_BINARY_DIR}/generated
         COMMAND $<TARGET_FILE:generate_numsim_material_check>
@@ -449,6 +452,7 @@ if(_ncg_materials_inc AND _ncg_core_inc)
                 ${GENERATED_RETURNMAP_CUBIC_HEADER} ${GENERATED_J2_HEADER}
                 ${GENERATED_J2_VOCE_HEADER} ${GENERATED_J2_SWIFT_HEADER}
                 ${GENERATED_J2PATHDEP_HEADER} ${GENERATED_J2DERIVED_HEADER}
+                ${GENERATED_RETURNMAP_IDENTITY_HEADER}
         DEPENDS generate_numsim_material_check
         COMMENT "Generating numsim-materials rate materials via NumSimMaterialTarget"
         VERBATIM)
@@ -459,7 +463,8 @@ if(_ncg_materials_inc AND _ncg_core_inc)
         ${GENERATED_VISCO_HEADER} ${GENERATED_RETURNMAP_HEADER}
         ${GENERATED_RETURNMAP_CUBIC_HEADER} ${GENERATED_J2_HEADER}
         ${GENERATED_J2_VOCE_HEADER} ${GENERATED_J2_SWIFT_HEADER}
-        ${GENERATED_J2PATHDEP_HEADER} ${GENERATED_J2DERIVED_HEADER})
+        ${GENERATED_J2PATHDEP_HEADER} ${GENERATED_J2DERIVED_HEADER}
+        ${GENERATED_RETURNMAP_IDENTITY_HEADER})
     # numsim-materials, numsim-core, Eigen and tmech are header-only and included
     # as SYSTEM so their warnings stay silent under the first-party -Werror gate.
     # tmech (via cas's CPM) is needed for the tensor-stress material/test.
@@ -491,12 +496,15 @@ if(_ncg_materials_inc AND _ncg_core_inc)
         ${CMAKE_CURRENT_BINARY_DIR}/generated/StatelessFourier.h)
     set(GENERATED_STATELESS_MIXED_HEADER
         ${CMAKE_CURRENT_BINARY_DIR}/generated/StatelessMixedRank.h)
+    set(GENERATED_STATELESS_IDENTITY_HEADER
+        ${CMAKE_CURRENT_BINARY_DIR}/generated/StatelessIdentityStress.h)
     add_custom_command(
         OUTPUT ${GENERATED_STATELESS_LINEAR_HEADER}
                ${GENERATED_STATELESS_SVK_HEADER}
                ${GENERATED_STATELESS_NEOHOOKE_HEADER}
                ${GENERATED_STATELESS_FOURIER_HEADER}
                ${GENERATED_STATELESS_MIXED_HEADER}
+               ${GENERATED_STATELESS_IDENTITY_HEADER}
         COMMAND ${CMAKE_COMMAND} -E make_directory
                 ${CMAKE_CURRENT_BINARY_DIR}/generated
         COMMAND $<TARGET_FILE:generate_numsim_stateless_check>
@@ -505,6 +513,7 @@ if(_ncg_materials_inc AND _ncg_core_inc)
                 ${GENERATED_STATELESS_NEOHOOKE_HEADER}
                 ${GENERATED_STATELESS_FOURIER_HEADER}
                 ${GENERATED_STATELESS_MIXED_HEADER}
+                ${GENERATED_STATELESS_IDENTITY_HEADER}
         DEPENDS generate_numsim_stateless_check
         COMMENT "Generating stateless numsim-materials materials via NumSimMaterialTarget"
         VERBATIM)
@@ -512,7 +521,7 @@ if(_ncg_materials_inc AND _ncg_core_inc)
         generated/numsim_stateless_check_driver.cpp
         ${GENERATED_STATELESS_LINEAR_HEADER} ${GENERATED_STATELESS_SVK_HEADER}
         ${GENERATED_STATELESS_NEOHOOKE_HEADER} ${GENERATED_STATELESS_FOURIER_HEADER}
-        ${GENERATED_STATELESS_MIXED_HEADER})
+        ${GENERATED_STATELESS_MIXED_HEADER} ${GENERATED_STATELESS_IDENTITY_HEADER})
     target_include_directories(numsim_stateless_check_driver SYSTEM PRIVATE
         ${_ncg_materials_inc}
         ${_ncg_core_inc}

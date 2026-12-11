@@ -16,46 +16,52 @@
 namespace numsim::codegen {
 
 // Values that read no symbol, taken out of the statements of generated
-// callbacks so a target can compute each once (e.g. as a member of the
+// callbacks so a target can compute each once (e.g. in one static object per
 // generated class). Equal values from several callbacks share one entry.
 class ConstantPool {
 public:
   struct Member {
-    std::string name; // e.g. "m_c0"
-    std::string rhs;  // reads only literals and earlier members
+    std::string name; // e.g. "c0"
+    std::string rhs;  // reads only literals and earlier members, by name
     std::size_t dim = 0;
     std::size_t rank = 0; // 0: scalar
   };
 
-  // `taken`: member base names (without "m_") the generated class uses already.
-  explicit ConstantPool(std::set<std::string> taken)
-      : m_taken(std::move(taken)) {}
+  // `access`: what the callbacks write before a member name to read it, e.g.
+  // "constants::get().".
+  explicit ConstantPool(std::string access) : m_access(std::move(access)) {}
 
   // Moves the constant statements of `ctx` into the pool and renames their
-  // uses in the statements left behind. Returns the renames, for the caller's
-  // own strings that read the statements (see rename()).
+  // uses in the statements left behind and in the value table of `ctx`.
+  // Returns the renames, for the caller's own strings that read the
+  // statements (see rename()).
   auto hoist(CodeGenContext &ctx) -> std::map<std::string, std::string> {
-    std::map<std::string, std::string> renames;
+    std::map<std::string, std::string> renames; // for the callbacks
+    std::map<std::string, std::string> members; // inside the pool
     std::set<std::string> kept_names;
     std::vector<CodeGenContext::Statement> kept;
     for (auto statement : ctx.statements()) {
-      statement.rhs = rename(statement.rhs, renames);
       if (!statement.constant || reads_any(statement.rhs, kept_names)) {
+        statement.rhs = rename(statement.rhs, renames);
         kept_names.insert(statement.lhs);
         kept.push_back(std::move(statement));
         continue;
       }
-      auto key = std::tuple{statement.dim, statement.rank, statement.rhs};
+      auto key = std::tuple{statement.dim, statement.rank,
+                            rename(statement.rhs, members)};
       auto it = m_by_value.find(key);
       if (it == m_by_value.end()) {
-        auto name = "m_" + fresh_base();
+        auto name = "c" + std::to_string(m_members.size());
         m_members.push_back(
-            {name, statement.rhs, statement.dim, statement.rank});
+            {name, std::get<2>(key), statement.dim, statement.rank});
         it = m_by_value.emplace(std::move(key), std::move(name)).first;
       }
-      renames[statement.lhs] = it->second;
+      members[statement.lhs] = it->second;
+      renames[statement.lhs] = m_access + it->second;
     }
     ctx.replace_statements(std::move(kept));
+    ctx.rewrite_values(
+        [&](std::string const &text) { return rename(text, renames); });
     return renames;
   }
 
@@ -115,20 +121,10 @@ private:
     return found;
   }
 
-  auto fresh_base() -> std::string {
-    for (;;) {
-      auto base = "c" + std::to_string(m_counter++);
-      if (m_taken.insert(base).second) {
-        return base;
-      }
-    }
-  }
-
-  std::set<std::string> m_taken;
+  std::string m_access;
   std::vector<Member> m_members;
   std::map<std::tuple<std::size_t, std::size_t, std::string>, std::string>
       m_by_value;
-  std::size_t m_counter = 0;
 };
 
 } // namespace numsim::codegen

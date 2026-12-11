@@ -86,25 +86,44 @@ std::string tensor_cxx_type(std::size_t dim, std::size_t rank) {
          std::to_string(rank) + ">";
 }
 
-// The member bases a constant member must avoid: every symbol of the model.
-std::set<std::string> symbol_names(ConstitutiveModel const &model) {
-  std::set<std::string> names;
-  for (auto const &entry : model.scalar_symbol_map())
-    names.insert(entry.first);
-  for (auto const &entry : model.tensor_symbol_map())
-    names.insert(entry.first);
-  return names;
-}
+// Values that read no symbol live in one static object per generated class,
+// so every material object shares them; a nested type named unlike any symbol
+// or output holds them. Parameters are symbols: set_parameter can change them.
+class MaterialConstants {
+public:
+  explicit MaterialConstants(ConstitutiveModel const &model)
+      : m_type(type_name(model)), m_pool(m_type + "::get().") {}
 
-// Values that read no symbol, computed once per material by in-class
-// initializers instead of on every call. Parameters are symbols: set_parameter
-// can change them after construction.
-void emit_constant_members(std::ostream &h, ConstantPool const &constants) {
-  for (auto const &c : constants.members()) {
-    h << "  " << (c.rank == 0 ? "value_type" : tensor_cxx_type(c.dim, c.rank))
-      << " const " << c.name << " = " << c.rhs << ";\n";
+  auto pool() -> ConstantPool & { return m_pool; }
+
+  void emit(std::ostream &h) const {
+    if (m_pool.members().empty())
+      return;
+    h << "  struct " << m_type << " {\n";
+    for (auto const &c : m_pool.members()) {
+      h << "    "
+        << (c.rank == 0 ? "value_type" : tensor_cxx_type(c.dim, c.rank)) << " "
+        << c.name << " = " << c.rhs << ";\n";
+    }
+    h << "    static auto get() -> " << m_type << " const & {\n"
+      << "      static " << m_type << " const instance{};\n"
+      << "      return instance;\n"
+      << "    }\n"
+      << "  };\n";
   }
-}
+
+private:
+  static auto type_name(ConstitutiveModel const &model) -> std::string {
+    auto const reserved = detail::emission_reserved_names(RecipeView{model});
+    std::string name = "constants";
+    while (reserved.contains(name))
+      name += "_";
+    return name;
+  }
+
+  std::string m_type;
+  ConstantPool m_pool;
+};
 
 // ── Helpers shared by the rate, residual and stateless emission paths ──────
 // The paths consume the same collected shapes and emit the same boilerplate;
@@ -736,11 +755,11 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   CodeEmitPipeline rp(rc);
   register_all(rc);
   rc.reset();
-  ConstantPool constants(symbol_names(model));
+  MaterialConstants constants(model);
   auto res_rhs = rp.t2s().apply(req.residual);
   auto jac_rhs = rp.t2s().apply(cas::diff(req.residual, cur_expr));
   {
-    auto const renames = constants.hoist(rc);
+    auto const renames = constants.pool().hoist(rc);
     res_rhs = ConstantPool::rename(res_rhs, renames);
     jac_rhs = ConstantPool::rename(jac_rhs, renames);
   }
@@ -952,7 +971,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     has_coupled_tangent = true;
   }
   {
-    auto const renames = constants.hoist(rc);
+    auto const renames = constants.pool().hoist(rc);
     for (auto &o : outputs) {
       o.rhs = ConstantPool::rename(o.rhs, renames);
       o.coupling_rhs = ConstantPool::rename(o.coupling_rhs, renames);
@@ -1168,7 +1187,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   for (auto const &p : params) emit_param_member(h, p);
   h << "  numsim::materials::material_ref<solver_type, Traits>& m_solver;\n";
   for (auto const &ti : tensor_inputs) emit_input_member(h, ti);
-  emit_constant_members(h, constants);
+  constants.emit(h);
   emit_class_footer(h);
 
   // ── JSON config scaffold ──
@@ -1311,8 +1330,8 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   ctx.reset();
   std::vector<std::string> rhs;
   for (auto const &o : outputs) rhs.push_back(pipeline.tensor().apply(o.expr));
-  ConstantPool constants(symbol_names(model));
-  auto const renames = constants.hoist(ctx);
+  MaterialConstants constants(model);
+  auto const renames = constants.pool().hoist(ctx);
   for (auto &r : rhs)
     r = ConstantPool::rename(r, renames);
   auto const decls = ctx.render_statements("    ");
@@ -1374,7 +1393,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
     emit_source_member(h, ti);
     emit_input_member(h, ti);
   }
-  emit_constant_members(h, constants);
+  constants.emit(h);
   emit_class_footer(h);
 
   std::ostringstream j;
@@ -1503,15 +1522,15 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   CodeEmitPipeline pipeline(ctx);
   register_scalar_symbols(ctx, model, param_names, reserved_names);
   ctx.reset(); // clear CSE + statements; keep symbol registrations + counter
-  // Constants of every callback below become shared members.
-  ConstantPool constants(symbol_names(model));
+  // Constants of every callback below share one static object.
+  MaterialConstants constants(model);
   auto const hoisted = [&](CodeGenContext &c, std::string const &rhs) {
-    return ConstantPool::rename(rhs, constants.hoist(c));
+    return ConstantPool::rename(rhs, constants.pool().hoist(c));
   };
   auto rate_rhs = pipeline.scalar().apply(eq.rate);
   auto drate_rhs = pipeline.scalar().apply(cas::diff(eq.rate, cur_expr));
   {
-    auto const renames = constants.hoist(ctx);
+    auto const renames = constants.pool().hoist(ctx);
     rate_rhs = ConstantPool::rename(rate_rhs, renames);
     drate_rhs = ConstantPool::rename(drate_rhs, renames);
   }
@@ -1775,7 +1794,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   h << "  const numsim::materials::input_property<value_type,\n";
   h << "      numsim::materials::property_traits>& m_" << cur_name << ";\n";
   for (auto const &ti : tensor_inputs) emit_input_member(h, ti);
-  emit_constant_members(h, constants);
+  constants.emit(h);
   emit_class_footer(h);
 
   // ── JSON config (a SCAFFOLD — placeholder integration policy) ──────

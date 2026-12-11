@@ -1,7 +1,8 @@
 // End-to-end gate for stateless NumSimMaterialTarget materials — driver half.
 //
 // Compiles the generated StatelessLinearElastic / StatelessSaintVenant /
-// StatelessNeoHooke / StatelessFourier / StatelessMixedRank against the real
+// StatelessNeoHooke / StatelessFourier / StatelessMixedRank /
+// StatelessIdentityStress against the real
 // numsim-materials headers, drives them through a property graph and checks
 //   * stress and tangent of the energy-derived materials against the
 //     hand-written numsim-materials material of the same law (relative 1e-10),
@@ -24,6 +25,7 @@
 #include "numsim-materials/materials/saint_venant_kirchhoff.h"
 
 #include "StatelessFourier.h"
+#include "StatelessIdentityStress.h"
 #include "StatelessLinearElastic.h"
 #include "StatelessMixedRank.h"
 #include "StatelessNeoHooke.h"
@@ -183,6 +185,8 @@ void make_generated(graph &g, const std::string &input_name, const std::string &
   g.material = type_name;
   if (type_name == "StatelessLinearElastic")
     g.ctx.create<nm::generated::StatelessLinearElastic<policy>>(p);
+  else if (type_name == "StatelessIdentityStress")
+    g.ctx.create<nm::generated::StatelessIdentityStress<policy>>(p);
   else if (type_name == "StatelessSaintVenant")
     g.ctx.create<nm::generated::StatelessSaintVenant<policy>>(p);
   else
@@ -193,6 +197,30 @@ void make_generated(graph &g, const std::string &input_name, const std::string &
 TEST(NumSimStatelessEndToEnd, LinearElasticMatchesHandWrittenAndFiniteDifferences) {
   graph gen, ref;
   make_generated(gen, "strain", "StatelessLinearElastic");
+
+  ref.add_source("strain");
+  ref.material = "ref";
+  param_type p;
+  p.insert<std::string>("name", "ref");
+  p.insert<T>("K", kK);
+  p.insert<T>("G", kG);
+  p.insert<std::string>("strain_producer_name", "src");
+  ref.ctx.create<nm::linear_elasticity<policy>>(p);
+  ref.ctx.finalize();
+
+  const tensor2 eps = sample_strain();
+  gen.evaluate(eps);
+  ref.evaluate(eps);
+  EXPECT_LT(relative_error(gen.stress(), ref.stress()), 1e-10);
+  EXPECT_LT(relative_error(gen.tangent(), ref.tangent()), 1e-10);
+  EXPECT_LT(relative_error(gen.tangent(), symmetrized(numerical_tangent(gen, eps, 1e-6))), 1e-7);
+}
+
+// The strain is named m_c0, like a member of the generated class: the
+// identity the stress reads must still be the shared constant, not the input.
+TEST(NumSimStatelessEndToEnd, InputNamedLikeAMemberReadsTheConstants) {
+  graph gen, ref;
+  make_generated(gen, "m_c0", "StatelessIdentityStress");
 
   ref.add_source("strain");
   ref.material = "ref";
