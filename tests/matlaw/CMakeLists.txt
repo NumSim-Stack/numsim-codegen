@@ -4,6 +4,7 @@ add_executable(numsim_matlaw_tests
     MatlawReaderTest.cpp
     MatlawExpressionTest.cpp
     MatlawAnalysisTest.cpp
+    MatlawTypingTest.cpp
     )
 # The tests reach the layers below the public headers as well.
 target_include_directories(numsim_matlaw_tests

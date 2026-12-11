@@ -7,6 +7,8 @@
 #include <gtest/gtest.h>
 
 #include <cmath>
+#include <cstring>
+#include <random>
 #include <string>
 
 namespace numsim::codegen::matlaw::detail {
@@ -86,6 +88,23 @@ TEST(MatlawExpression, Numbers) {
   // A sign is an operator, and there is no '+' sign.
   EXPECT_EQ(mistake_in("+1"), "invalid-expression@0");
   EXPECT_EQ(mistake_in("2*+1"), "invalid-expression@2");
+}
+
+TEST(MatlawExpression, NumbersWithoutExponent) {
+  std::mt19937_64 gen(172);
+  std::vector<double> values{0.0, 1.0, 0.1, 1e300, 1e-300, 5e-324,
+                             1.7976931348623157e308, 1.0 / 3.0, 1e22, 1e23};
+  for (int i = 0; i < 2000; ++i) {
+    std::uint64_t const bits = gen() & 0x7FFFFFFFFFFFFFFFULL;
+    double v = 0.0;
+    std::memcpy(&v, &bits, sizeof v);
+    if (std::isfinite(v)) values.push_back(v);
+  }
+  for (double const v : values) {
+    std::string const text = plain_number(v);
+    EXPECT_EQ(text.find_first_of("eE"), std::string::npos) << text;
+    EXPECT_EQ(value_of(text), v) << text;
+  }
 }
 
 TEST(MatlawExpression, Functions) {
