@@ -3,8 +3,9 @@
 A material-law document states a hyperelastic law as text: its parameters and
 its strain-energy density as a function of the deformation gradient.
 `build_model` derives stress and tangent symbolically and returns a
-numsim-codegen model, from which a target generates the material. A law cannot
-name files, environment variables or code.
+numsim-codegen model, from which a target generates the material;
+`numsim_matlaw` does the same from the command line. A law cannot name files,
+environment variables or code.
 
 - [Example](#example)
 - [Document structure](#document-structure)
@@ -12,6 +13,7 @@ name files, environment variables or code.
 - [Meaning](#meaning)
 - [Limits](#limits)
 - [Diagnostics](#diagnostics)
+- [The tool](#the-tool)
 - [The library](#the-library)
 - [Examples](#examples)
 - [Later versions](#later-versions)
@@ -102,7 +104,7 @@ at most 256 characters. A number is a double: one outside its range, `nan` and
 
 ### Canonical form
 
-`write_matlaw` writes a law in one fixed form: no
+`write_matlaw` (and `--print-canonical`) writes a law in one fixed form: no
 comments, one statement per line, one space between the parts, a blank line
 between the groups, expressions with single spaces where the source had runs of
 blanks or a line break, numbers of parameters in the shortest form that reads
@@ -320,11 +322,53 @@ generation.
 | `invalid-expression` | a syntax error (unbalanced brackets, a missing operand or operator, a unary `+`, an index list outside a call), wrong operand types or argument counts |
 | `energy-not-scalar` | the energy is a tensor |
 | `energy-independent-of-input` | the energy does not depend on `F`; not reported when the law has another error |
-| `generation-failed` | deriving stress and tangent failed, for a law that passed the checks: `det(skew(F))` has no derivative the generator can write |
+| `generation-failed` | deriving stress and tangent failed, for a law that passed the checks: `det(skew(F))` has no derivative the generator can write; `--check` reports it as well |
 | `internal-error` | an unexpected failure; please report it |
 | `unused-parameter` (warning) | a parameter the energy does not use |
 | `unused-definition` (warning) | a definition the energy does not use |
 | `unguarded-domain` (warning) | `log`, `log10`, `sqrt`, `asin`, `acos`, `acosh`, `atanh`, a non-integer power or a division by an expression of the parameters is used; the default values of the parameters are outside a domain |
+
+## The tool
+
+```
+numsim_matlaw LAW.matlaw --check [--target numsim_material] [common options]
+numsim_matlaw LAW.matlaw --print-canonical [common options]
+numsim_matlaw --describe
+numsim_matlaw --help | --version
+
+common options: [--diagnostics-json FILE]
+```
+
+`LAW.matlaw` may be `-` for standard input.
+
+| Option | Effect |
+|---|---|
+| `--target T` | the target; `numsim_material` is the only one and the default |
+| `--check` | check the law, derive stress and tangent and generate the material in memory; writes nothing |
+| `--print-canonical` | print the canonical form on standard output |
+| `--diagnostics-json FILE` | also write the diagnostics as JSON to `FILE` |
+| `--describe` | print as JSON: tool and format versions, targets, kinematics, functions, limits, exit codes |
+
+| Exit code | Meaning |
+|---|---|
+| 0 | done |
+| 1 | usage: bad arguments, unreadable input |
+| 2 | the law is invalid; diagnostics on standard error |
+| 3 | internal or generation error: the target failed |
+
+Diagnostics go to standard error, one per line. On success `--check` writes
+one line of JSON on standard output:
+
+```
+{"ok": true, "law": "NeoHooke", "parameters": 2, "definitions": 3, "warnings": 1}
+```
+
+The diagnostics file holds every diagnostic of the run, whatever its exit
+code: those of the law, and a failure of the generation (`generation-failed`):
+
+```
+{"ok": false, "diagnostics": [{"severity": "error", "code": "undefined-name", "file": "law.matlaw", "line": 4, "column": 10, "message": "..."}]}
+```
 
 ## The library
 
