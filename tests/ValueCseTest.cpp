@@ -203,7 +203,10 @@ TEST(ValueCse, StatelessMaterialSharesStressAndTangentTemporaries) {
   auto const h = header_of(NumSimMaterialTarget{}.emit(make_neo_hooke()));
   EXPECT_EQ(count(h, "tmech::inv("), 1u) << h;
   EXPECT_EQ(count(h, "tmech::basis_change<tmech::sequence<2, 1>>("), 1u) << h;
-  EXPECT_EQ(count(h, "tmech::otimesu("), 1u) << h;
+  EXPECT_EQ(count(h, "tmech::otimesu(tmech::eye<double, 3, 2>(), "
+                    "tmech::eye<double, 3, 2>())"),
+            1u)
+      << h;
   EXPECT_EQ(count(h, " = tmech::eye<double, 3, 2>();"), 1u) << h;
   auto const body = h.substr(h.find("void compute()"));
   auto const writes = body.substr(body.find("m_out_stress ="));
