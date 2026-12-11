@@ -60,6 +60,14 @@ if(_ncg_matlaw_e2e)
     gtest_discover_tests(matlaw_check_driver)
 endif()
 
+# The output writer of numsim_matlaw on its own: rollback at every step,
+# planted links.
+add_executable(numsim_matlaw_output_tests
+    MatlawOutputTest.cpp ${PROJECT_SOURCE_DIR}/tools/output.cpp)
+target_link_libraries(numsim_matlaw_output_tests
+    PRIVATE numsim_codegen_warnings GTest::gtest GTest::gtest_main)
+gtest_discover_tests(numsim_matlaw_output_tests)
+
 # Running out of memory in the library, at every step: a binary of its own,
 # as it replaces the global allocation functions.
 add_executable(numsim_matlaw_memory_tests MatlawMemoryTest.cpp)
@@ -69,7 +77,8 @@ target_link_libraries(numsim_matlaw_memory_tests
 gtest_discover_tests(numsim_matlaw_memory_tests)
 
 # numsim_matlaw as a separate process: exit codes, JSON, files.
-foreach(_ncg_case IN ITEMS describe check invalid_law usage generation_error)
+foreach(_ncg_case IN ITEMS
+        describe check invalid_law usage generate generation_error)
     add_test(NAME numsim_matlaw_cli_${_ncg_case}
         COMMAND ${CMAKE_COMMAND}
             -DTOOL=$<TARGET_FILE:numsim_matlaw>

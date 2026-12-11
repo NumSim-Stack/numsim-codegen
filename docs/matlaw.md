@@ -2,10 +2,9 @@
 
 A material-law document states a hyperelastic law as text: its parameters and
 its strain-energy density as a function of the deformation gradient.
-`build_model` derives stress and tangent symbolically and returns a
-numsim-codegen model, from which a target generates the material;
-`numsim_matlaw` does the same from the command line. A law cannot name files,
-environment variables or code.
+`numsim_matlaw` reads it, derives stress and tangent symbolically and writes a
+numsim-materials material. Nothing is compiled or run by the tool, and a law
+cannot name files, environment variables or code.
 
 - [Example](#example)
 - [Document structure](#document-structure)
@@ -36,6 +35,19 @@ let I1 = trace(C)
 let J  = det(F)
 
 energy = mu/2*(I1 - 3) - mu*log(J) + lambda/2*pow(log(J), 2)
+```
+
+```
+numsim_matlaw neo_hooke.matlaw --target numsim_material --out generated
+```
+
+writes `generated/include/numsim_matlaw/matlaw_NeoHooke.h` and
+`generated/matlaw_NeoHooke.config.json`. With `generated/include` on the
+include path the material is
+
+```cpp
+#include "numsim_matlaw/matlaw_NeoHooke.h"
+// numsim::materials::generated::matlaw_NeoHooke<Traits>, parameters "p_mu", "p_lambda"
 ```
 
 ## Document structure
@@ -86,11 +98,11 @@ definitions. A name is refused when it is
 Every other identifier is a valid name, also a C++ keyword (`double`,
 `class`), a macro (`NULL`, `EOF`, `linux`), the name of a standard header
 (`stdio`) or of a device (`con`, `nul`): no name of a law is used as written
-in the generated code. The generated names carry a prefix:
+in the generated code or in a file name. The generated names carry a prefix:
 
 | In the law | Generated |
 |---|---|
-| `name NeoHooke` | class `matlaw_NeoHooke` |
+| `name NeoHooke` | class `matlaw_NeoHooke`, files `matlaw_NeoHooke.*` |
 | `parameter mu` | parameter key `p_mu` (in the material and its configuration) |
 | a definition | no name of its own: it is written out where it is used |
 
@@ -287,6 +299,7 @@ generation.
 | Code | Reported when |
 |---|---|
 | `input-too-large` | the document is larger than 262144 bytes |
+| `output-failed` | an output file could not be written, or its path is not a plain path below `--out` |
 | `invalid-character` | a byte outside printable ASCII outside a comment; a character an expression cannot hold (`{`, `<`, `"`, ...) |
 | `dangling-continuation` | the last line ends in `\` |
 | `missing-version` | the first statement is not `matlaw` |
@@ -331,7 +344,9 @@ generation.
 ## The tool
 
 ```
-numsim_matlaw LAW.matlaw --check [--target numsim_material] [common options]
+numsim_matlaw LAW.matlaw --out DIR [--target numsim_material]
+              [common options]
+numsim_matlaw LAW.matlaw --check [common options]
 numsim_matlaw LAW.matlaw --print-canonical [common options]
 numsim_matlaw --describe
 numsim_matlaw --help | --version
@@ -343,32 +358,65 @@ common options: [--diagnostics-json FILE]
 
 | Option | Effect |
 |---|---|
+| `--out DIR` | generate into `DIR` (created when missing) |
 | `--target T` | the target; `numsim_material` is the only one and the default |
 | `--check` | check the law, derive stress and tangent and generate the material in memory; writes nothing |
 | `--print-canonical` | print the canonical form on standard output |
 | `--diagnostics-json FILE` | also write the diagnostics as JSON to `FILE` |
-| `--describe` | print as JSON: tool and format versions, targets, kinematics, functions, limits, exit codes |
+| `--describe` | print as JSON: tool and format versions, targets, output names, kinematics, functions, limits, exit codes |
 
 | Exit code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | usage: bad arguments, unreadable input |
+| 1 | usage: bad arguments, unreadable input, output exists |
 | 2 | the law is invalid; diagnostics on standard error |
-| 3 | internal or generation error: the target failed |
+| 3 | internal or generation error: the target failed, a file could not be written |
 
-Diagnostics go to standard error, one per line. On success `--check` writes
-one line of JSON on standard output:
+Diagnostics go to standard error, one per line. On success standard output
+holds one line of JSON:
+
+```
+{"ok": true, "law": "NeoHooke", "target": "numsim_material", "class": "matlaw_NeoHooke", "files": ["include/numsim_matlaw/matlaw_NeoHooke.h", "matlaw_NeoHooke.config.json"], "warnings": 1}
+```
+
+and for `--check`
 
 ```
 {"ok": true, "law": "NeoHooke", "parameters": 2, "definitions": 3, "warnings": 1}
 ```
 
 The diagnostics file holds every diagnostic of the run, whatever its exit
-code: those of the law, and a failure of the generation (`generation-failed`):
+code: those of the law, and a failure of the generation or of the output
+(`generation-failed`, `output-failed`):
 
 ```
 {"ok": false, "diagnostics": [{"severity": "error", "code": "undefined-name", "file": "law.matlaw", "line": 4, "column": 10, "message": "..."}]}
 ```
+
+Output files, all below `--out`:
+
+| File | Content |
+|---|---|
+| `include/numsim_matlaw/matlaw_<Name>.h` | the material, `numsim::materials::generated::matlaw_<Name>`; include it as `"numsim_matlaw/matlaw_<Name>.h"` with `<out>/include` on the include path |
+| `matlaw_<Name>.config.json` | an input-file entry for the material with the default parameters, keyed `p_<parameter>` |
+
+No file is named by the law alone, and the header sits in a directory of its
+own, so a law named `stdio` or `con` meets neither a standard header nor a
+device name.
+
+The tool writes nowhere else, and all or nothing. Before anything is created
+every path is checked: a directory below `--out` that is a symbolic link or
+not a directory is an error (exit 3), as is an existing output file, also a
+symbolic link (exit 1). The files are written under new temporary names beside
+their places (`.<file>.<process>-<n>.tmp`, never an existing name, never
+through a link) and moved into place when all are complete. A move never
+replaces a file, so a file that another run wrote in the meantime is kept and
+the run ends with exit 1. A run that fails, also for lack of memory, takes back
+what it did: the files it put in place, the temporaries and the directories it
+created. A run ended by a signal can leave its temporaries behind, and the
+files it has put in place; the temporaries are never taken for output and can
+be removed. The output has no time stamp, host name or path, so the same law
+gives the same bytes.
 
 ## The library
 
