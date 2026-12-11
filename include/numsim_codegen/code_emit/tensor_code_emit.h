@@ -59,19 +59,26 @@ public:
     }
     void const *ptr = &expr.get();
     if (auto *name = m_ctx.find_named(ptr)) {
+      m_ctx.read_variable();
       return *name;
     }
-    if (auto *name = m_ctx.find_value(expr)) {
-      return *name;
+    if (auto *hit = m_ctx.find_value(expr)) {
+      if (!hit->constant) {
+        m_ctx.read_variable();
+      }
+      return hit->text;
     }
+    auto const reads = m_ctx.variable_reads();
     expr.template get<cas::tensor_visitable_t>().accept(*this);
-    m_ctx.remember_value(expr, m_result);
+    m_ctx.remember_value(expr, m_result, m_ctx.variable_reads() == reads,
+                         expr.get().dim(), expr.get().rank());
     return m_result;
   }
 
   // ─── Leaf nodes ──────────────────────────────────────────────────
 
   void operator()(cas::tensor const &v) override {
+    m_ctx.read_variable();
     if (auto *name = m_ctx.find_named(&v)) {
       m_result = *name;
     } else {

@@ -2,6 +2,7 @@
 
 #include <numsim_codegen/code_emit/code_emit_pipeline.h>
 #include <numsim_codegen/code_emit/codegen_context.h>
+#include <numsim_codegen/code_emit/constant_pool.h>
 #include <numsim_codegen/code_emit/leaf_collector.h>
 #include <numsim_codegen/passes/internal/algorithmic_tangent.h>
 #include <numsim_codegen/recipe.h>
@@ -83,6 +84,26 @@ std::string fmt(double v) { return std::format("{}", v); }
 std::string tensor_cxx_type(std::size_t dim, std::size_t rank) {
   return "tmech::tensor<value_type, " + std::to_string(dim) + ", " +
          std::to_string(rank) + ">";
+}
+
+// The member bases a constant member must avoid: every symbol of the model.
+std::set<std::string> symbol_names(ConstitutiveModel const &model) {
+  std::set<std::string> names;
+  for (auto const &entry : model.scalar_symbol_map())
+    names.insert(entry.first);
+  for (auto const &entry : model.tensor_symbol_map())
+    names.insert(entry.first);
+  return names;
+}
+
+// Values that read no symbol, computed once per material by in-class
+// initializers instead of on every call. Parameters are symbols: set_parameter
+// can change them after construction.
+void emit_constant_members(std::ostream &h, ConstantPool const &constants) {
+  for (auto const &c : constants.members()) {
+    h << "  " << (c.rank == 0 ? "value_type" : tensor_cxx_type(c.dim, c.rank))
+      << " const " << c.name << " = " << c.rhs << ";\n";
+  }
 }
 
 // ── Helpers shared by the rate, residual and stateless emission paths ──────
@@ -715,8 +736,14 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   CodeEmitPipeline rp(rc);
   register_all(rc);
   rc.reset();
-  auto const res_rhs = rp.t2s().apply(req.residual);
-  auto const jac_rhs = rp.t2s().apply(cas::diff(req.residual, cur_expr));
+  ConstantPool constants(symbol_names(model));
+  auto res_rhs = rp.t2s().apply(req.residual);
+  auto jac_rhs = rp.t2s().apply(cas::diff(req.residual, cur_expr));
+  {
+    auto const renames = constants.hoist(rc);
+    res_rhs = ConstantPool::rename(res_rhs, renames);
+    jac_rhs = ConstantPool::rename(jac_rhs, renames);
+  }
   auto const eval_decls = rc.render_statements("      "); // inside the lambda
 
   // Outputs, internal updates and tangents share one post-solve block: they
@@ -923,6 +950,15 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     outputs.push_back({t.name, explicit_rhs, true, src->dim,
                        src->rank + arg->rank, coupling_rhs});
     has_coupled_tangent = true;
+  }
+  {
+    auto const renames = constants.hoist(rc);
+    for (auto &o : outputs) {
+      o.rhs = ConstantPool::rename(o.rhs, renames);
+      o.coupling_rhs = ConstantPool::rename(o.coupling_rhs, renames);
+    }
+    for (auto &u : internal_updates)
+      u.rhs = ConstantPool::rename(u.rhs, renames);
   }
   auto const post_solve_decls = rc.render_statements("    ");
 
@@ -1132,6 +1168,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   for (auto const &p : params) emit_param_member(h, p);
   h << "  numsim::materials::material_ref<solver_type, Traits>& m_solver;\n";
   for (auto const &ti : tensor_inputs) emit_input_member(h, ti);
+  emit_constant_members(h, constants);
   emit_class_footer(h);
 
   // ── JSON config scaffold ──
@@ -1274,6 +1311,10 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   ctx.reset();
   std::vector<std::string> rhs;
   for (auto const &o : outputs) rhs.push_back(pipeline.tensor().apply(o.expr));
+  ConstantPool constants(symbol_names(model));
+  auto const renames = constants.hoist(ctx);
+  for (auto &r : rhs)
+    r = ConstantPool::rename(r, renames);
   auto const decls = ctx.render_statements("    ");
 
   auto const &cls = model.name();
@@ -1333,6 +1374,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
     emit_source_member(h, ti);
     emit_input_member(h, ti);
   }
+  emit_constant_members(h, constants);
   emit_class_footer(h);
 
   std::ostringstream j;
@@ -1461,8 +1503,18 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   CodeEmitPipeline pipeline(ctx);
   register_scalar_symbols(ctx, model, param_names, reserved_names);
   ctx.reset(); // clear CSE + statements; keep symbol registrations + counter
-  auto const rate_rhs = pipeline.scalar().apply(eq.rate);
-  auto const drate_rhs = pipeline.scalar().apply(cas::diff(eq.rate, cur_expr));
+  // Constants of every callback below become shared members.
+  ConstantPool constants(symbol_names(model));
+  auto const hoisted = [&](CodeGenContext &c, std::string const &rhs) {
+    return ConstantPool::rename(rhs, constants.hoist(c));
+  };
+  auto rate_rhs = pipeline.scalar().apply(eq.rate);
+  auto drate_rhs = pipeline.scalar().apply(cas::diff(eq.rate, cur_expr));
+  {
+    auto const renames = constants.hoist(ctx);
+    rate_rhs = ConstantPool::rename(rate_rhs, renames);
+    drate_rhs = ConstantPool::rename(drate_rhs, renames);
+  }
   auto const decls = ctx.render_statements("    ");
 
   // Register the scalar symbols (state→local, params→m_<name>) into a fresh
@@ -1524,7 +1576,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
         }
       }
       oc.reset();
-      auto const orhs = op.scalar().apply(oexpr);
+      auto const orhs = hoisted(oc, op.scalar().apply(oexpr));
       outputs.push_back({o.name, oc.render_statements("    "), orhs, false, 0, 0});
     } else {
       auto const &oexpr =
@@ -1547,7 +1599,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
       // from m_<name>.get()).
       register_tensor_symbols(oc, model);
       oc.reset();
-      auto const orhs = op.tensor().apply(oexpr);
+      auto const orhs = hoisted(oc, op.tensor().apply(oexpr));
       outputs.push_back(
           {o.name, oc.render_statements("    "), orhs, true, o.dim, o.rank});
     }
@@ -1568,7 +1620,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     register_scalars(tc);
     register_tensor_symbols(tc, model);
     tc.reset();
-    auto const trhs = tp.tensor().apply(tangent_expr);
+    auto const trhs = hoisted(tc, tp.tensor().apply(tangent_expr));
     outputs.push_back(
         {t.name, tc.render_statements("    "), trhs, true, tdim, trank});
   }
@@ -1723,6 +1775,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   h << "  const numsim::materials::input_property<value_type,\n";
   h << "      numsim::materials::property_traits>& m_" << cur_name << ";\n";
   for (auto const &ti : tensor_inputs) emit_input_member(h, ti);
+  emit_constant_members(h, constants);
   emit_class_footer(h);
 
   // ── JSON config (a SCAFFOLD — placeholder integration policy) ──────
