@@ -54,6 +54,30 @@ TEST(MatlawValues, ConstantsAsNumsimCasComputesThem) {
                  "non-finite-constant", 4);
 }
 
+// A divisor or the argument of a logarithm that is zero whatever F is, also
+// when numsim-cas does not see it: they are evaluated at integer-valued F,
+// where such an expression comes out as exactly 0.
+TEST(MatlawValues, ZeroWhateverFIs) {
+  expect_refused("energy = tr(F)/tr(skew(F))\n", "division-by-zero", 4);
+  expect_refused("energy = tr(F)/tr(dev(F))\n", "division-by-zero", 4);
+  expect_refused("energy = tr(F)*tr(dev(F))^-2\n", "division-by-zero", 4);
+  expect_refused("energy = tr(F) + log(tr(skew(F)))\n", "non-finite-constant",
+                 4);
+  expect_refused("parameter p = 2\nlet s = p*tr(skew(F))\nenergy = tr(F)/s\n",
+                 "division-by-zero", 6);
+  expect_refused("energy = tr(inv(dev(F) + vol(F) - F)) + tr(F)\n",
+                 "division-by-zero", 4);
+  // Where an inverse inside meets a singular F, the rest is still zero.
+  expect_refused("energy = tr(F)/(tr(inv(F))*tr(skew(F)))\n",
+                 "division-by-zero", 4);
+  expect_refused("energy = dot(F) + log(tr(inv(F))*tr(skew(F)))\n",
+                 "non-finite-constant", 4);
+  // Zero at some F is not zero whatever F is.
+  EXPECT_TRUE(parse_matlaw(with_body("energy = tr(F)/det(F) + log(det(F)) + "
+                                     "1/(tr(F) - 3) + tr(inv(sym(F)))\n"))
+                  .ok());
+}
+
 // A refused expression is freed while the check goes on with the next one; what
 // was learnt of its nodes must not be taken for the nodes that reuse their
 // memory.
@@ -77,6 +101,10 @@ TEST(MatlawValues, DefaultsOutsideTheDomain) {
         "parameter p = 2\nenergy = tr(F)*asin(p)\n",
         "parameter p = -1\nlet q = sqrt(p)\nenergy = q*tr(F)\n",
         "parameter p = 0\nenergy = tr(F)*pow(p, -1)\n",
+        // Zero whatever F is, with the parameters at their defaults.
+        "parameter p = 1\nenergy = tr(F)/((p - 1)*dot(F))\n",
+        "parameter p = 1\nenergy = tr(F)/(dot(F) - p*dot(F))\n",
+        "parameter p = 1\nenergy = tr(inv(F - F*p))*tr(F)\n",
         // A singular tensor to invert is never inverted.
         "parameter p = 0\nlet A = inv(inner_product(identity_tensor(3, 2)*p, "
         "[2], identity_tensor(3, 2), [1]))\nenergy = tr(F)\n"}) {

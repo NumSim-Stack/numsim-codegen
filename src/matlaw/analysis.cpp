@@ -299,7 +299,7 @@ private:
     }
   }
 
-  // The parameters with their defaults, for the checks of values.
+  // The parameters with their defaults, and F, for the checks of values.
   void start_value_check() {
     std::vector<std::pair<scalar_h, double>> parameters;
     for (auto const &p : m_law.parameters) {
@@ -310,7 +310,10 @@ private:
       parameters.emplace_back(std::get<scalar_h>(it->second.expr),
                               p.default_value);
     }
-    m_values = std::make_unique<value_check>(std::move(parameters));
+    auto const &input =
+        m_symbols.find(deformation_gradient_symbol)->second.expr;
+    m_values = std::make_unique<value_check>(std::move(parameters),
+                                             std::get<tensor_h>(input));
   }
 
   void declare_definitions() {

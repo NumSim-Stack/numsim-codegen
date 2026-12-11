@@ -27,10 +27,14 @@ struct value_problem {
 // of a law can be checked one expression after the other.
 class value_check {
 public:
-  // `parameters` with their default values. The walk also evaluates what
-  // depends on the parameters at their defaults (a warning when that is not
-  // finite).
-  explicit value_check(std::vector<std::pair<scalar_h, double>> parameters);
+  // `parameters` with their default values, `input` the tensor F. The walk
+  // also evaluates what depends on the parameters at their defaults (a
+  // warning when that is not finite) and evaluates divisors, logarithms and
+  // inverses that depend on F at a few integer-valued F (an error when they
+  // are exactly zero at every one of them, a warning when they are so with
+  // the parameters at their defaults).
+  value_check(std::vector<std::pair<scalar_h, double>> parameters,
+              tensor_h input);
   ~value_check();
   value_check(value_check const &) = delete;
   value_check &operator=(value_check const &) = delete;

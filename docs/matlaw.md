@@ -202,14 +202,24 @@ parameters are generated without a domain check: outside the domain the
 material returns NaN or an infinity, it does not report an error. The reader
 says so once per such function (`unguarded-domain`). `x^-2` and
 `pow(x, 2.0)` have integer exponents. A divisor that depends on `F` is not
-reported, unless it is zero whatever `F` is.
+reported, unless it is zero whatever `F` is (below).
 
 Every number the law computes is checked as numsim-cas computes it, after it
 has brought constants together: a constant that is not a finite number is an
 error (`non-finite-constant`, `division-by-zero`), also when it only appears
 once the definitions are written out (`let a = tr(F) - tr(F) + 1000`, then
-`exp(a)`). What the parameters compute at their default values is a warning
-(`unguarded-domain`): `tr(F)/p` with `p = 0`, `asin(p)` with `p = 2`.
+`exp(a)`). A divisor, the argument of a logarithm and a tensor to invert that
+are zero, or singular, whatever `F` is are errors as well (`tr(F)/tr(dev(F))`,
+`log(tr(skew(F)))`). These are found by evaluating them at a few
+deformation gradients with integer entries, where such an expression comes out
+as exactly zero; an expression that is zero only at some `F` is not refused.
+The probes find what is zero as a polynomial in the entries of `F`; an
+identity through a root, a norm or an inverse (`norm(F)^2 - dot(F)`,
+`det(F)*det(inv(F)) - 1`) is not found, and a value that underflows to zero is
+taken for zero (`log(exp(-1000*dot(F)))`). What the parameters compute at
+their default values is a warning (`unguarded-domain`): `tr(F)/p` with
+`p = 0`, `asin(p)` with `p = 2`, and a divisor that is zero whatever `F` is
+with the parameters at their defaults, `tr(F)/((p - 1)*dot(F))` with `p = 1`.
 
 ## Limits
 
@@ -276,7 +286,7 @@ continuation lines.
 | `expression-too-long` | an expression exceeds its limit of bytes or tokens |
 | `nesting-too-deep` | an expression exceeds its nesting limit |
 | `law-too-large` | the expressions together, or the law with its definitions written out, exceed their limits |
-| `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression |
+| `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression; the inverse of a tensor that is singular whatever `F` is |
 | `non-finite-constant` | a constant sub-expression that is not a finite number, as written or as numsim-cas computes it; the logarithm of an expression that is zero |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |
 | `unknown-function` | a call of a name that is not a function of the version |
