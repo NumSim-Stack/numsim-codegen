@@ -204,6 +204,13 @@ says so once per such function (`unguarded-domain`). `x^-2` and
 `pow(x, 2.0)` have integer exponents. A divisor that depends on `F` is not
 reported, unless it is zero whatever `F` is.
 
+Every number the law computes is checked as numsim-cas computes it, after it
+has brought constants together: a constant that is not a finite number is an
+error (`non-finite-constant`, `division-by-zero`), also when it only appears
+once the definitions are written out (`let a = tr(F) - tr(F) + 1000`, then
+`exp(a)`). What the parameters compute at their default values is a warning
+(`unguarded-domain`): `tr(F)/p` with `p = 0`, `asin(p)` with `p = 2`.
+
 ## Limits
 
 Of a law:
@@ -270,7 +277,7 @@ continuation lines.
 | `nesting-too-deep` | an expression exceeds its nesting limit |
 | `law-too-large` | the expressions together, or the law with its definitions written out, exceed their limits |
 | `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression |
-| `non-finite-constant` | a constant sub-expression that is not a finite number; the logarithm of an expression that is zero |
+| `non-finite-constant` | a constant sub-expression that is not a finite number, as written or as numsim-cas computes it; the logarithm of an expression that is zero |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |
 | `unknown-function` | a call of a name that is not a function of the version |
 | `unsupported-function` | a function that cannot be generated: `log`, `exp`, `sqrt` of a tensor, `second_invariant` |
@@ -283,7 +290,7 @@ continuation lines.
 | `internal-error` | an unexpected failure; please report it |
 | `unused-parameter` (warning) | a parameter the energy does not use |
 | `unused-definition` (warning) | a definition the energy does not use |
-| `unguarded-domain` (warning) | `log`, `log10`, `sqrt`, `asin`, `acos`, `acosh`, `atanh`, a non-integer power or a division by an expression of the parameters is used |
+| `unguarded-domain` (warning) | `log`, `log10`, `sqrt`, `asin`, `acos`, `acosh`, `atanh`, a non-integer power or a division by an expression of the parameters is used; the default values of the parameters are outside a domain |
 
 ## The library
 
