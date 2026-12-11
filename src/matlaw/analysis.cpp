@@ -91,6 +91,7 @@ private:
     std::size_t id = 0;    // names its stand-in in the parser input
     std::size_t index = 0; // among the parameters or the definitions
     bool resolved = false; // false: a definition that failed
+    bool zero = false;     // zero whatever F is
     bool varies = false;   // depends on F
     value expr;
     std::size_t depth = 0;  // nesting with every definition expanded
@@ -335,6 +336,7 @@ private:
         }
         if (shape_ok) {
           s.resolved = true;
+          s.zero = is_zero(r->expr);
           s.expr = std::move(r->expr);
           s.depth = r->depth;
           s.tokens = r->tokens;
@@ -487,7 +489,7 @@ private:
     std::vector<bound_name> names;
     for (auto const &name : result.references) {
       auto const &s = m_symbols.find(name)->second;
-      names.push_back({name, s.id, &s.expr});
+      names.push_back({name, s.id, &s.expr, s.zero});
     }
     if (auto const bad = type_expression(text, tokens, tree, names, result.expr))
       return refuse(*bad);

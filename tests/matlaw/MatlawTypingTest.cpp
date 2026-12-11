@@ -1,5 +1,5 @@
 // The types of the expressions of a material law: what the numsim-cas parser
-// makes of them, and the energy.
+// makes of them, the energy, and expressions that are zero.
 #include "matlaw_test.h"
 
 #include <numsim_codegen/matlaw/matlaw.h>
@@ -57,6 +57,19 @@ TEST(MatlawTyping, EnergyType) {
                "energy-independent-of-input", 4, 10);
   expect_error(with_body("energy = tr(F) - tr(F)\n"),
                "energy-independent-of-input", 4, 10);
+  // A factor that is zero removes F as well.
+  for (auto const *energy :
+       {"0*tr(F)", "tr(F)*0", "a*tr(F)*0 + a", "0*tr(F) + tr(F) - tr(F)",
+        "(a - a)*det(F)", "det(F - F)*tr(F)", "tr(0*F)", "0/det(F) + a",
+        "z*tr(F)"})
+    expect_error(with_body("parameter a = 1\nlet z = (a - a)*det(F)\n"
+                           "energy = " + std::string(energy) + "\n"),
+                 "energy-independent-of-input", 6, 10);
+  // ... and leaves the rest alone.
+  for (auto const *energy : {"0*tr(F) + det(F)", "tr(0*F + F)", "a + tr(F)*1",
+                             "(0*tr(F) + 2)*det(F)"})
+    (void)expect_ok(with_body("parameter a = 1\nlet z = det(F)\n"
+                              "energy = z + " + std::string(energy) + "\n"));
   // A mistake elsewhere is reported alone.
   expect_error(with_body("parameter a = 1\nenergy = a*nope\n"),
                "undefined-name", 5, 12);
@@ -78,6 +91,21 @@ TEST(MatlawTyping, FunctionsOfTensors) {
   (void)expect_ok(with_body("energy = dot_product(F, [1, 2], F, [2, 1])*tr(F)\n"));
   expect_error(with_body("energy = dot_product(F, [1], F, [1])\n"),
                "invalid-expression", 4, 10);
+}
+
+// What is zero whatever F is, is no divisor and has no logarithm; a number
+// need not be written for that.
+TEST(MatlawTyping, ExpressionsThatAreZero) {
+  auto const energy = [](std::string const &e) {
+    return with_body("let z = F - F\nenergy = " + e + "\n");
+  };
+  expect_error(energy("0/det(F - F) + tr(F)"), "division-by-zero", 5, 11);
+  expect_error(energy("1/det(z) + tr(F)"), "division-by-zero", 5, 11);
+  expect_error(energy("tr(F)/(0*det(F))"), "division-by-zero", 5, 15);
+  expect_error(energy("pow(det(z), -1) + tr(F)"), "division-by-zero", 5, 10);
+  expect_error(energy("det(z)^-2 + tr(F)"), "division-by-zero", 5, 16);
+  expect_error(energy("log(det(z)) + tr(F)"), "non-finite-constant", 5, 10);
+  (void)expect_ok(energy("tr(F)/det(F + z) + log(det(F)) + det(F)^-2"));
 }
 
 } // namespace numsim::codegen::matlaw
