@@ -41,7 +41,7 @@ plans.
 
 ## Status
 
-Working today: scalar / tensor / tensor-to-scalar emission with pointer-based
+Working today: scalar / tensor / tensor-to-scalar emission with value-based
 CSE; semantic roles (open set); scalar and tensor state variables with
 `_old` pairing; backward-Euler time integration lowered to in-function
 Newton solves (scalar and coupled N×N via Eigen); algorithmic (consistent)

@@ -43,10 +43,11 @@ public:
     if (auto *name = m_ctx.find_named(ptr)) {
       return *name;
     }
-    if (auto *name = m_ctx.find(ptr)) {
+    if (auto *name = m_ctx.find_value(expr)) {
       return *name;
     }
     expr.template get<cas::tensor_to_scalar_visitable_t>().accept(*this);
+    m_ctx.remember_value(expr, m_result);
     return m_result;
   }
 
@@ -75,33 +76,32 @@ public:
     auto cond = apply(v.expr_cond());
     auto then_branch = apply(v.expr_then());
     auto else_branch = apply(v.expr_else());
-    m_result = register_temp(&v, "(" + wrap_if_compound(cond) + " != 0.0 ? " +
-                                     wrap_if_compound(then_branch) + " : " +
-                                     wrap_if_compound(else_branch) + ")");
+    m_result = register_temp("(" + wrap_if_compound(cond) + " != 0.0 ? " +
+                             wrap_if_compound(then_branch) + " : " +
+                             wrap_if_compound(else_branch) + ")");
   }
 
   // ─── Tensor reductions ───────────────────────────────────────────
 
   void operator()(cas::tensor_trace const &v) override {
     auto inner = m_tensor.apply(v.expr());
-    m_result = register_temp(&v, "tmech::trace(" + inner + ")");
+    m_result = register_temp("tmech::trace(" + inner + ")");
   }
 
   void operator()(cas::tensor_det const &v) override {
     auto inner = m_tensor.apply(v.expr());
-    m_result = register_temp(&v, "tmech::det(" + inner + ")");
+    m_result = register_temp("tmech::det(" + inner + ")");
   }
 
   void operator()(cas::tensor_dot const &v) override {
     auto inner = m_tensor.apply(v.expr());
-    m_result =
-        register_temp(&v, "tmech::dcontract(" + inner + ", " + inner + ")");
+    m_result = register_temp("tmech::dcontract(" + inner + ", " + inner + ")");
   }
 
   void operator()(cas::tensor_norm const &v) override {
     auto inner = m_tensor.apply(v.expr());
-    m_result = register_temp(&v, "std::sqrt(tmech::dcontract(" + inner + ", " +
-                                     inner + "))");
+    m_result = register_temp("std::sqrt(tmech::dcontract(" + inner + ", " +
+                             inner + "))");
   }
 
   // ─── Spectral scalars (#325/#326) ────────────────────────────────
@@ -112,8 +112,8 @@ public:
     auto const a = m_tensor.apply(v.expr());
     auto const decomp =
         emit_shared_decomposition(m_ctx, a, v.expr().get().dim());
-    m_result = register_temp(&v, decomp + ".eigenvalues[" +
-                                     std::to_string(v.index()) + "]");
+    m_result = register_temp(decomp + ".eigenvalues[" +
+                             std::to_string(v.index()) + "]");
   }
 
   // [f; λ_{i…}](A), the confluent divided difference. Emitted as a call into
@@ -139,9 +139,9 @@ public:
     if (all_equal) {
       const std::string lam =
           decomp + ".eigenvalues[" + std::to_string(idx.front()) + "]";
-      m_result = register_temp(
-          &v, "numsim::codegen::rt::confluent_derivative(" + kind + ", " + lam +
-                  ", " + std::to_string(idx.size() - 1) + ")");
+      m_result = register_temp("numsim::codegen::rt::confluent_derivative(" +
+                               kind + ", " + lam + ", " +
+                               std::to_string(idx.size() - 1) + ")");
       return;
     }
 
@@ -153,8 +153,8 @@ public:
       pts += decomp + ".eigenvalues[" + std::to_string(idx[j]) + "]";
     }
     pts += "}";
-    m_result = register_temp(&v, "numsim::codegen::rt::divided_difference(" +
-                                     kind + ", " + pts + ")");
+    m_result = register_temp("numsim::codegen::rt::divided_difference(" + kind +
+                             ", " + pts + ")");
   }
 
   // ─── Algebraic combinators ───────────────────────────────────────
@@ -166,7 +166,7 @@ public:
     if (is_single_token(inner) && !inner.starts_with('-')) {
       m_result = "-" + inner;
     } else {
-      m_result = register_temp(&v, "-(" + inner + ")");
+      m_result = register_temp("-(" + inner + ")");
     }
   }
 
@@ -188,7 +188,7 @@ public:
     if (first) {
       m_result = "0.0";
     } else {
-      m_result = register_temp(&v, os.str());
+      m_result = register_temp(os.str());
     }
   }
 
@@ -210,26 +210,26 @@ public:
     if (first) {
       m_result = "1.0";
     } else {
-      m_result = register_temp(&v, os.str());
+      m_result = register_temp(os.str());
     }
   }
 
   void operator()(cas::tensor_to_scalar_pow const &v) override {
     auto lhs = apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
-    m_result = register_temp(&v, "std::pow(" + lhs + ", " + rhs + ")");
+    m_result = register_temp("std::pow(" + lhs + ", " + rhs + ")");
   }
 
   void operator()(cas::tensor_to_scalar_log const &v) override {
-    m_result = register_temp(&v, "std::log(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::log(" + apply(v.expr()) + ")");
   }
 
   void operator()(cas::tensor_to_scalar_exp const &v) override {
-    m_result = register_temp(&v, "std::exp(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::exp(" + apply(v.expr()) + ")");
   }
 
   void operator()(cas::tensor_to_scalar_sqrt const &v) override {
-    m_result = register_temp(&v, "std::sqrt(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::sqrt(" + apply(v.expr()) + ")");
   }
 
   // Full contraction of two tensors to a scalar, as the numsim-cas evaluator
@@ -250,22 +250,18 @@ public:
     auto lhs = m_tensor.apply(v.expr_lhs());
     auto rhs = m_tensor.apply(v.expr_rhs());
     if (rank == 1) {
-      m_result = register_temp(&v, "tmech::dot(" + lhs + ", " + rhs + ")");
+      m_result = register_temp("tmech::dot(" + lhs + ", " + rhs + ")");
     } else if (v.indices_lhs() == v.indices_rhs()) {
-      m_result =
-          register_temp(&v, "tmech::dcontract(" + lhs + ", " + rhs + ")");
+      m_result = register_temp("tmech::dcontract(" + lhs + ", " + rhs + ")");
     } else {
-      m_result = register_temp(
-          &v, "tmech::dcontract(" + lhs + ", tmech::trans(" + rhs + "))");
+      m_result = register_temp("tmech::dcontract(" + lhs + ", tmech::trans(" +
+                               rhs + "))");
     }
   }
 
 private:
-  auto register_temp(void const *ptr, std::string rhs) -> std::string {
-    if (auto *existing = m_ctx.find(ptr)) {
-      return *existing;
-    }
-    return m_ctx.emit_temporary(ptr, std::move(rhs));
+  auto register_temp(std::string rhs) -> std::string {
+    return m_ctx.emit_temporary(std::move(rhs));
   }
 
   static auto is_single_token(std::string const &s) -> bool {

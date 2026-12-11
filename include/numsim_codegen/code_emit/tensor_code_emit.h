@@ -18,12 +18,16 @@
 #include <numsim_cas/tensor/wrappers/tensor_isotropic_function.h>
 #include <numsim_cas/tensor_to_scalar/tensor_to_scalar_expression.h>
 
+#include <array>
 #include <format>
 #include <functional>
+#include <optional>
 #include <ranges>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <utility>
 
 namespace numsim::codegen {
 
@@ -57,10 +61,11 @@ public:
     if (auto *name = m_ctx.find_named(ptr)) {
       return *name;
     }
-    if (auto *name = m_ctx.find(ptr)) {
+    if (auto *name = m_ctx.find_value(expr)) {
       return *name;
     }
     expr.template get<cas::tensor_visitable_t>().accept(*this);
+    m_ctx.remember_value(expr, m_result);
     return m_result;
   }
 
@@ -77,21 +82,21 @@ public:
   void operator()(cas::tensor_zero const &v) override {
     std::ostringstream os;
     os << "tmech::tensor<double, " << v.dim() << ", " << v.rank() << ">{}";
-    m_result = register_temp(&v, os.str());
+    m_result = register_temp(os.str());
   }
 
   void operator()(cas::identity_tensor const &v) override {
     if (v.rank() == 2) {
       std::ostringstream os;
       os << "tmech::eye<double, " << v.dim() << ", 2>()";
-      m_result = register_temp(&v, os.str());
+      m_result = register_temp(os.str());
       return;
     }
     if (v.rank() == 4) {
       std::ostringstream os;
       os << "tmech::otimesu(tmech::eye<double, " << v.dim()
          << ", 2>(), tmech::eye<double, " << v.dim() << ", 2>())";
-      m_result = register_temp(&v, os.str());
+      m_result = register_temp(os.str());
       return;
     }
     throw std::runtime_error(std::format("TensorCodeEmit: identity_tensor of "
@@ -104,7 +109,7 @@ public:
     // dim ∈ {2, 3, 4}, matching numsim-cas's construction-time validation.
     std::ostringstream os;
     os << "tmech::levi_civita<double, " << v.dim() << ">{}";
-    m_result = register_temp(&v, os.str());
+    m_result = register_temp(os.str());
   }
 
   // ─── Algebraic nodes ─────────────────────────────────────────────
@@ -116,7 +121,7 @@ public:
     if (is_single_token(inner) && !inner.starts_with('-')) {
       m_result = "-" + inner;
     } else {
-      m_result = register_temp(&v, "-(" + inner + ")");
+      m_result = register_temp("-(" + inner + ")");
     }
   }
 
@@ -142,17 +147,17 @@ public:
       // produces an empty add.
       std::ostringstream zero;
       zero << "tmech::tensor<double, " << v.dim() << ", " << v.rank() << ">{}";
-      m_result = register_temp(&v, zero.str());
+      m_result = register_temp(zero.str());
     } else {
-      m_result = register_temp(&v, os.str());
+      m_result = register_temp(os.str());
     }
   }
 
   void operator()(cas::tensor_scalar_mul const &v) override {
     auto lhs = m_scalar.apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
-    m_result = register_temp(&v, wrap_if_compound(lhs) + " * " +
-                                     wrap_if_compound(rhs));
+    m_result =
+        register_temp(wrap_if_compound(lhs) + " * " + wrap_if_compound(rhs));
   }
 
   // Piecewise tensor selection with a SCALAR condition. The two branches are
@@ -169,16 +174,14 @@ public:
   // fix needs branch bodies lowered into a C++ if/else, not a ternary.
   void operator()(cas::tensor_if_then_else_scalar const &v) override {
     auto cond = m_scalar.apply(v.expr_cond());
-    emit_if_then_else(&v, cond, v.expr_then(), v.expr_else(), v.dim(),
-                      v.rank());
+    emit_if_then_else(cond, v.expr_then(), v.expr_else(), v.dim(), v.rank());
   }
 
   // Same ternary lowering as the scalar-condition sibling, but the condition
   // is a tensor_to_scalar expression (#241) — emitted via the t2s callback.
   void operator()(cas::tensor_if_then_else_t2s const &v) override {
     auto cond = m_t2s_apply(v.expr_cond());
-    emit_if_then_else(&v, cond, v.expr_then(), v.expr_else(), v.dim(),
-                      v.rank());
+    emit_if_then_else(cond, v.expr_then(), v.expr_else(), v.dim(), v.rank());
   }
 
   // ─── Phase A stubs — node types not yet implemented ─────────────
@@ -262,17 +265,17 @@ public:
 
     switch (classify_projector(v.space())) {
     case ProjectorKind::Sym:
-      m_result = register_temp(&v, "0.5 * (" + ou + " + " + ol + ")");
+      m_result = register_temp("0.5 * (" + ou + " + " + ol + ")");
       return;
     case ProjectorKind::Skew:
-      m_result = register_temp(&v, "0.5 * (" + ou + " - " + ol + ")");
+      m_result = register_temp("0.5 * (" + ou + " - " + ol + ")");
       return;
     case ProjectorKind::Vol:
-      m_result = register_temp(&v, inv_d + " * " + oo);
+      m_result = register_temp(inv_d + " * " + oo);
       return;
     case ProjectorKind::Dev:
-      m_result = register_temp(&v, "0.5 * (" + ou + " + " + ol + ") - " +
-                                       inv_d + " * " + oo);
+      m_result = register_temp("0.5 * (" + ou + " + " + ol + ") - " + inv_d +
+                               " * " + oo);
       return;
     case ProjectorKind::Unknown:
       break;
@@ -290,13 +293,17 @@ public:
   // numsim-cas stores contraction/placement sequences 0-based; tmech's
   // template sequence is 1-based, hence the +1 in `tmech_sequence_str`.
   void operator()(cas::outer_product_wrapper const &v) override {
+    if (auto o = rank2_outer(v)) {
+      m_result = register_temp(emit_rank2_outer(*o));
+      return;
+    }
     auto lhs = apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
     std::ostringstream os;
     os << "tmech::outer_product<" << tmech_sequence_str(v.indices_lhs()) << ", "
        << tmech_sequence_str(v.indices_rhs()) << ">(" << lhs << ", " << rhs
        << ")";
-    m_result = register_temp(&v, os.str());
+    m_result = register_temp(os.str());
   }
 
   // simple_outer_product → chained tmech::outer_product calls.
@@ -312,11 +319,15 @@ public:
       // Defensive fallback — simplifier normally collapses an empty product.
       std::ostringstream zero;
       zero << "tmech::tensor<double, " << v.dim() << ", " << v.rank() << ">{}";
-      m_result = register_temp(&v, zero.str());
+      m_result = register_temp(zero.str());
       return;
     }
     if (children.size() == 1) {
       m_result = apply(children.front());
+      return;
+    }
+    if (auto o = rank2_outer(v)) {
+      m_result = register_temp(emit_rank2_outer(*o));
       return;
     }
     std::string acc = apply(children.front());
@@ -331,7 +342,7 @@ public:
       acc = os.str();
       acc_rank += rhs_rank;
     }
-    m_result = register_temp(&v, std::move(acc));
+    m_result = register_temp(std::move(acc));
   }
 
   // inner_product_wrapper → tmech::inner_product<sequence<...>, sequence<...>>.
@@ -344,8 +355,7 @@ public:
   void operator()(cas::inner_product_wrapper const &v) override {
     if (auto fn = projector_short_circuit_fn(v)) {
       auto rhs = apply(v.expr_rhs());
-      m_result =
-          register_temp(&v, std::string{"tmech::"} + fn + "(" + rhs + ")");
+      m_result = register_temp(std::string{"tmech::"} + fn + "(" + rhs + ")");
       return;
     }
     auto lhs = apply(v.expr_lhs());
@@ -354,7 +364,7 @@ public:
     os << "tmech::inner_product<" << tmech_sequence_str(v.indices_lhs()) << ", "
        << tmech_sequence_str(v.indices_rhs()) << ">(" << lhs << ", " << rhs
        << ")";
-    m_result = register_temp(&v, os.str());
+    m_result = register_temp(os.str());
   }
 
   // tensor_mul → chained single-contraction (matrix-product-style).
@@ -380,7 +390,7 @@ public:
     if (children.empty()) {
       std::ostringstream zero;
       zero << "tmech::tensor<double, " << v.dim() << ", " << v.rank() << ">{}";
-      m_result = register_temp(&v, zero.str());
+      m_result = register_temp(zero.str());
       return;
     }
     if (children.size() == 1) {
@@ -398,7 +408,7 @@ public:
       acc = os.str();
       acc_rank = acc_rank + rhs_rank - 2;
     }
-    m_result = register_temp(&v, std::move(acc));
+    m_result = register_temp(std::move(acc));
   }
 
   // tensor_pow → tmech::pow for rank-2 bases. tmech's pow is documented
@@ -417,7 +427,7 @@ public:
     }
     auto base = apply(v.expr_lhs());
     auto exp = m_scalar.apply(v.expr_rhs());
-    m_result = register_temp(&v, "tmech::pow(" + base + ", " + exp + ")");
+    m_result = register_temp("tmech::pow(" + base + ", " + exp + ")");
   }
 
   // permute_indices_wrapper → tmech::basis_change<sequence<...>>(A).
@@ -426,10 +436,14 @@ public:
   // but arbitrary permutations of any rank are supported by both sides.
   // cas stores indices 0-based; tmech::basis_change expects 1-based.
   void operator()(cas::permute_indices_wrapper const &v) override {
+    if (auto o = permuted_rank2_outer(v)) {
+      m_result = register_temp(emit_rank2_outer(*o));
+      return;
+    }
     auto inner = apply(v.expr());
-    m_result = register_temp(&v, "tmech::basis_change<" +
-                                     tmech_sequence_str(v.indices()) + ">(" +
-                                     inner + ")");
+    m_result =
+        register_temp("tmech::basis_change<" + tmech_sequence_str(v.indices()) +
+                      ">(" + inner + ")");
   }
 
   // tensor_to_scalar_with_tensor_mul → scalar · tensor.
@@ -445,8 +459,8 @@ public:
   void operator()(cas::tensor_to_scalar_with_tensor_mul const &v) override {
     auto lhs = apply(v.expr_lhs());
     auto rhs = m_t2s_apply(v.expr_rhs());
-    m_result = register_temp(&v, wrap_if_compound(rhs) + " * " +
-                                     wrap_if_compound(lhs));
+    m_result =
+        register_temp(wrap_if_compound(rhs) + " * " + wrap_if_compound(lhs));
   }
 
   // tensor_inv → tmech::inv(...). Rank-2 only in this phase.
@@ -474,7 +488,7 @@ public:
     // or temp from a prior register_temp), so this is a no-op. The wrap
     // future-proofs against any node that starts returning a compound
     // `m_result` (cf. the same pattern in tensor_scalar_mul).
-    m_result = register_temp(&v, "tmech::inv(" + wrap_if_compound(inner) + ")");
+    m_result = register_temp("tmech::inv(" + wrap_if_compound(inner) + ")");
   }
 
   // ─── Spectral nodes (#325/#326) ──────────────────────────────────
@@ -494,13 +508,13 @@ public:
   // sums are well defined at coalescence.
   void operator()(cas::tensor_eigenprojection const &v) override {
     auto const vec = eigenvector_ref(v.expr(), v.index());
-    m_result = register_temp(&v, "tmech::otimes(" + vec + ", " + vec + ")");
+    m_result = register_temp("tmech::otimes(" + vec + ", " + vec + ")");
   }
 
   // n_i(A), the i-th eigenvector (rank-1). Same degeneracy caveat as
   // eigenprojection above.
   void operator()(cas::tensor_eigenvector const &v) override {
-    m_result = register_temp(&v, eigenvector_ref(v.expr(), v.index()));
+    m_result = register_temp(eigenvector_ref(v.expr(), v.index()));
   }
 
   // f(A) = Σ_i f(λ_i) E_i, the primal isotropic tensor function value, with
@@ -519,10 +533,110 @@ public:
       acc += fn + "(" + decomp + ".eigenvalues[" + idx + "]) * tmech::otimes(" +
              vi + ", " + vi + ")";
     }
-    m_result = register_temp(&v, acc);
+    m_result = register_temp(acc);
+  }
+
+  // A rank-2 ⊗ rank-2 outer product as one of tmech's named products:
+  //   otimes(X, Y) = X_ij Y_kl,  otimesu(X, Y) = X_ik Y_jl,  otimesl(X, Y) = X_il Y_jk.
+  // `pos` holds the 0-based result position of lhs_i, lhs_j, rhs_k, rhs_l.
+  struct Rank2OuterForm {
+    std::string_view fn;        // "otimes", "otimesu" or "otimesl"
+    bool swap = false;          // X is the rhs operand
+    bool trans_x = false;       // X enters transposed
+    bool trans_y = false;       // Y enters transposed
+  };
+
+  // Every placement maps: X holds result position 0, its other position
+  // picks the product, and an operand whose indices land in descending
+  // positions enters transposed.
+  static auto rank2_outer_form(std::array<std::size_t, 4> pos)
+      -> Rank2OuterForm {
+    Rank2OuterForm f;
+    if (pos[2] == 0 || pos[3] == 0) {
+      f.swap = true;
+      std::swap(pos[0], pos[2]);
+      std::swap(pos[1], pos[3]);
+    }
+    f.trans_x = pos[0] > pos[1];
+    f.trans_y = pos[2] > pos[3];
+    static constexpr std::array<std::string_view, 3> fns{"otimes", "otimesu",
+                                                         "otimesl"};
+    f.fn = fns[std::max(pos[0], pos[1]) - 1];
+    return f;
+  }
+
+  // Positions after `basis_change<perm>`: result(i) = T(i[perm...]), so the
+  // operand index at position p moves to perm[p].
+  static auto permute_positions(std::array<std::size_t, 4> pos,
+                                std::vector<std::size_t> const &perm)
+      -> std::array<std::size_t, 4> {
+    for (auto &p : pos) p = perm[p];
+    return pos;
   }
 
 private:
+  struct Rank2Outer {
+    cas::expression_holder<cas::tensor_expression> lhs, rhs;
+    std::array<std::size_t, 4> pos;
+  };
+
+  static auto rank2_outer(cas::outer_product_wrapper const &v)
+      -> std::optional<Rank2Outer> {
+    auto const &il = v.indices_lhs().indices();
+    auto const &ir = v.indices_rhs().indices();
+    if (il.size() != 2 || ir.size() != 2 || v.expr_lhs().get().rank() != 2 ||
+        v.expr_rhs().get().rank() != 2) {
+      return std::nullopt;
+    }
+    return Rank2Outer{v.expr_lhs(), v.expr_rhs(), {il[0], il[1], ir[0], ir[1]}};
+  }
+
+  static auto rank2_outer(cas::simple_outer_product const &v)
+      -> std::optional<Rank2Outer> {
+    auto const &c = v.data();
+    if (c.size() != 2 || c[0].get().rank() != 2 || c[1].get().rank() != 2) {
+      return std::nullopt;
+    }
+    return Rank2Outer{c[0], c[1], {0, 1, 2, 3}};
+  }
+
+  // A rank-4 basis_change of a rank-2 ⊗ rank-2 outer product, folded into it.
+  // The rank-4 identity counts as one: it is emitted as otimesu(I, I).
+  static auto permuted_rank2_outer(cas::permute_indices_wrapper const &v)
+      -> std::optional<Rank2Outer> {
+    if (v.indices().indices().size() != 4) {
+      return std::nullopt;
+    }
+    std::optional<Rank2Outer> inner;
+    if (cas::is_same<cas::outer_product_wrapper>(v.expr())) {
+      inner = rank2_outer(v.expr().template get<cas::outer_product_wrapper>());
+    } else if (cas::is_same<cas::simple_outer_product>(v.expr())) {
+      inner = rank2_outer(v.expr().template get<cas::simple_outer_product>());
+    } else if (cas::is_same<cas::identity_tensor>(v.expr())) {
+      auto const I = cas::make_expression<cas::identity_tensor>(
+          v.expr().get().dim(), std::size_t{2});
+      inner = Rank2Outer{I, I, {0, 2, 1, 3}};
+    }
+    if (inner) {
+      inner->pos = permute_positions(inner->pos, v.indices().indices());
+    }
+    return inner;
+  }
+
+  auto emit_rank2_outer(Rank2Outer const &o) -> std::string {
+    auto const f = rank2_outer_form(o.pos);
+    auto lhs = apply(o.lhs);
+    auto rhs = apply(o.rhs);
+    if (f.swap) {
+      std::swap(lhs, rhs);
+    }
+    auto operand = [](std::string const &s, bool trans) {
+      return trans ? "tmech::trans(" + s + ")" : s;
+    };
+    return "tmech::" + std::string(f.fn) + "(" + operand(lhs, f.trans_x) +
+           ", " + operand(rhs, f.trans_y) + ")";
+  }
+
   // Emit (once per argument) the shared decomposition of `arg` and return the
   // temporary's name. All spectral quantities over `arg` reuse it.
   auto
@@ -542,7 +656,7 @@ private:
 
   // Ternary lowering shared by the scalar- and t2s-condition if_then_else.
   void emit_if_then_else(
-      void const *ptr, std::string const &cond,
+      std::string const &cond,
       cas::expression_holder<cas::tensor_expression> const &then_expr,
       cas::expression_holder<cas::tensor_expression> const &else_expr,
       std::size_t dim, std::size_t rank) {
@@ -550,16 +664,13 @@ private:
     auto else_branch = apply(else_expr);
     std::string const tt = "tmech::tensor<double, " + std::to_string(dim) +
                            ", " + std::to_string(rank) + ">";
-    m_result = register_temp(ptr, "(" + wrap_if_compound(cond) + " != 0.0 ? " +
-                                      tt + "(" + then_branch + ") : " + tt +
-                                      "(" + else_branch + "))");
+    m_result =
+        register_temp("(" + wrap_if_compound(cond) + " != 0.0 ? " + tt + "(" +
+                      then_branch + ") : " + tt + "(" + else_branch + "))");
   }
 
-  auto register_temp(void const *ptr, std::string rhs) -> std::string {
-    if (auto *existing = m_ctx.find(ptr)) {
-      return *existing;
-    }
-    return m_ctx.emit_temporary(ptr, std::move(rhs));
+  auto register_temp(std::string rhs) -> std::string {
+    return m_ctx.emit_temporary(std::move(rhs));
   }
 
   static auto is_single_token(std::string const &s) -> bool {

@@ -3,6 +3,8 @@
 add_executable(numsim_codegen_tests
     main.cpp
     CodegenContextTest.cpp
+    ValueCseTest.cpp
+    Rank2OuterProductTest.cpp
     ScalarCodeEmitTest.cpp
     TensorCodeEmitTest.cpp
     DotProductEmitTest.cpp
@@ -622,6 +624,11 @@ add_custom_command(
     DEPENDS generate_calculix_check
     COMMENT "Generating CalculiX external material + standalone header"
     VERBATIM)
+# One target owns the rule: Visual Studio would otherwise run it once per
+# consuming project, in parallel, and one run fails to write a file in use.
+add_custom_target(calculix_generated
+    DEPENDS ${GENERATED_ELASTIC_HEADER} ${GENERATED_ELASTIC_EXT}
+            ${GENERATED_ELASTIC_THROW_EXT} ${GENERATED_SHADOW_EXT})
 
 add_executable(calculix_check_driver
     generated/calculix_check_driver.cpp
@@ -633,6 +640,7 @@ target_include_directories(calculix_check_driver
 target_link_libraries(calculix_check_driver
     PRIVATE numsim::codegen numsim_codegen_warnings_light
             GTest::gtest GTest::gtest_main)
+add_dependencies(calculix_check_driver calculix_generated)
 gtest_discover_tests(calculix_check_driver)
 
 # The extern "C" entry must not let an exception reach ccx: a plugin whose
@@ -643,6 +651,7 @@ add_executable(calculix_throw_driver
 target_link_libraries(calculix_throw_driver
     PRIVATE numsim::codegen numsim_codegen_warnings_light
             GTest::gtest GTest::gtest_main)
+add_dependencies(calculix_throw_driver calculix_generated)
 gtest_discover_tests(calculix_throw_driver)
 
 # Compile-only: recipe parameters named like the plugin's own locals must not
@@ -650,6 +659,7 @@ gtest_discover_tests(calculix_throw_driver)
 add_library(calculix_shadow_names OBJECT ${GENERATED_SHADOW_EXT})
 target_link_libraries(calculix_shadow_names
     PRIVATE numsim::codegen numsim_codegen_warnings_light)
+add_dependencies(calculix_shadow_names calculix_generated)
 
 # ─── Header-purity guard ───────────────────────────────────────────────────
 #

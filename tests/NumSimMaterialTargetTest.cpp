@@ -21,6 +21,7 @@
 
 #include <format>
 #include <limits>
+#include <set>
 #include <string>
 
 namespace numsim::codegen {
@@ -434,12 +435,10 @@ TEST(NumSimMaterialTarget, EmitsModeBResidualMaterial) {
       << h;
 }
 
-// Review (cpp-pro): two outputs share the single compute() body. Each is
-// rendered in its own CSE context (temps restart at t0), so without a nested
-// scope the second output redeclares `t0` — an uncompilable header the single-
-// output recipe never exercised. Each output must be brace-scoped, and EVERY
-// output must drive the solve (one callback fills them all), not just the first.
-TEST(NumSimMaterialTarget, MultiOutputResidualScopesCseAndDrivesAll) {
+// Two outputs share the single compute() body and one block of temporaries:
+// no temporary may be declared twice, and EVERY output must drive the solve
+// (one callback fills them all), not just the first.
+TEST(NumSimMaterialTarget, MultiOutputResidualSharesCseAndDrivesAll) {
   ConstitutiveModel m("MultiOut");
   auto c = m.add_parameter("c", 2.0);
   auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
@@ -455,15 +454,17 @@ TEST(NumSimMaterialTarget, MultiOutputResidualScopesCseAndDrivesAll) {
                    "                       m_out_stress2,\n"),
             std::string::npos)
       << h;
-  // The two CSE blocks are brace-scoped (each output writes inside a `{ }`),
-  // so `t0` is private per block — count the opening braces of output blocks.
-  std::size_t braces = 0;
-  for (std::size_t pos = 0;
-       (pos = h.find("\n    {\n", pos)) != std::string::npos; ++pos)
-    ++braces;
-  EXPECT_GE(braces, 2u)
-      << "each output must be brace-scoped to avoid CSE temp collision:\n"
-      << h;
+  // Each temporary of compute() is declared exactly once in its scope.
+  auto const post = h.substr(h.find("const value_type z = m_z.new_value();"));
+  std::set<std::string> declared;
+  std::size_t temps = 0;
+  for (auto pos = post.find("auto t"); pos != std::string::npos;
+       pos = post.find("auto t", pos + 1)) {
+    auto const name = post.substr(pos + 5, post.find(' ', pos + 5) - pos - 5);
+    EXPECT_TRUE(declared.insert(name).second) << name << " redeclared:\n" << h;
+    ++temps;
+  }
+  EXPECT_GE(temps, 2u) << h;
 }
 
 // Review (cpp-pro): a residual must not reference the previous-step state
@@ -683,8 +684,7 @@ TEST(NumSimMaterialTarget, EmitsConsistentTangentForResidualMaterial) {
   // The implicit correction ∂σ/∂z ⊗ dz/dε: ∂σ/∂z = ε (the strain), assembled as
   // an outer product. Pinning this is the whole point — a dropped coupling term
   // would still leave a plausible-but-wrong ∂σ/∂ε.
-  EXPECT_NE(h.find("tmech::outer_product<tmech::sequence<1, 2>, "
-                   "tmech::sequence<3, 4>>(strain,"),
+  EXPECT_NE(h.find("tmech::otimes(strain,"),
             std::string::npos)
       << h;
   // dz/dε = −∂R/∂ε/∂R/∂z carries a negation — pin the sign (a dropped/flipped

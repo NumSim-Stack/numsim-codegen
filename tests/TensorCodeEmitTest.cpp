@@ -317,7 +317,7 @@ TEST(TensorCodeEmit, ProjectorActsOnRank1ThrowsClearly) {
 // ─── outer_product_wrapper / simple_outer_product / inner_product_wrapper ──
 // (Phase 1.1, the index-bearing product family.)
 
-TEST(TensorCodeEmit, OuterProductWrapperEmitsTemplateForm) {
+TEST(TensorCodeEmit, OuterProductWrapperEmitsOtimes) {
   // a ⊗ b with placement (1,2) and (3,4) — i.e. the standard `otimes`.
   CodeGenContext ctx;
   ScalarCodeEmit scalar_emit(ctx);
@@ -331,10 +331,7 @@ TEST(TensorCodeEmit, OuterProductWrapperEmitsTemplateForm) {
   emit.apply(cas::make_expression<cas::outer_product_wrapper>(
       A, cas::sequence{1, 2}, B, cas::sequence{3, 4}));
   auto rendered = ctx.render_statements();
-  EXPECT_NE(rendered.find(
-                "tmech::outer_product<tmech::sequence<1, 2>, "
-                "tmech::sequence<3, 4>>(A, B)"),
-            std::string::npos)
+  EXPECT_NE(rendered.find("tmech::otimes(A, B)"), std::string::npos)
       << "got: " << rendered;
 }
 
@@ -345,18 +342,18 @@ TEST(TensorCodeEmit, OuterProductWrapperPreservesNon1234Indices) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
-  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
+  // A rank-1 ⊗ rank-3 product has no named tmech form.
+  auto A = cas::make_expression<cas::tensor>("A", 3, 1);
+  auto B = cas::make_expression<cas::tensor>("B", 3, 3);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
 
-  // a_{ik} b_{jl} — the `otimesu` placement pattern.
   emit.apply(cas::make_expression<cas::outer_product_wrapper>(
-      A, cas::sequence{1, 3}, B, cas::sequence{2, 4}));
+      A, cas::sequence{3}, B, cas::sequence{1, 2, 4}));
   auto rendered = ctx.render_statements();
-  EXPECT_NE(rendered.find("tmech::sequence<1, 3>"), std::string::npos)
-      << "got: " << rendered;
-  EXPECT_NE(rendered.find("tmech::sequence<2, 4>"), std::string::npos)
+  EXPECT_NE(rendered.find("tmech::outer_product<tmech::sequence<3>, "
+                          "tmech::sequence<1, 2, 4>>(A, B)"),
+            std::string::npos)
       << "got: " << rendered;
 }
 
@@ -375,9 +372,7 @@ TEST(TensorCodeEmit, SimpleOuterProductTwoChildrenChains) {
   sop.push_back(B);
   emit.apply(cas::make_expression<cas::simple_outer_product>(std::move(sop)));
   auto rendered = ctx.render_statements();
-  EXPECT_NE(rendered.find("tmech::outer_product<tmech::sequence<1, 2>, "
-                          "tmech::sequence<3, 4>>(A, B)"),
-            std::string::npos)
+  EXPECT_NE(rendered.find("tmech::otimes(A, B)"), std::string::npos)
       << "got: " << rendered;
 }
 

@@ -20,8 +20,8 @@ namespace numsim::codegen {
 // Codegen visitor for the scalar domain. Walks an expression tree and
 // returns a C++ expression string (variable name or literal) for the
 // visited node. Side-effect: registers new `auto tN = ...;` statements in
-// the shared CodeGenContext for non-trivial subexpressions, with pointer-
-// based CSE.
+// the shared CodeGenContext for non-trivial subexpressions, with value-
+// based CSE (structurally equal subtrees share one temporary).
 //
 // Uses the void-returning visitor pattern (write to m_result, read after
 // accept) because numsim-cas's visitor_return template is fixed to return
@@ -31,8 +31,8 @@ public:
   explicit ScalarCodeEmit(CodeGenContext &ctx) : m_ctx(ctx) {}
 
   // Entry point. Returns the C++ expression that evaluates to the value of
-  // the input expression. Reuses temporaries from the CSE table when the
-  // same DAG node has been emitted already.
+  // the input expression. Reuses temporaries from the CSE table when an
+  // equal subtree has been emitted already.
   auto apply(cas::expression_holder<cas::scalar_expression> const &expr)
       -> std::string {
     if (!expr.is_valid()) {
@@ -42,10 +42,11 @@ public:
     if (auto *name = m_ctx.find_named(ptr)) {
       return *name;
     }
-    if (auto *name = m_ctx.find(ptr)) {
+    if (auto *name = m_ctx.find_value(expr)) {
       return *name;
     }
     expr.template get<cas::scalar_visitable_t>().accept(*this);
+    m_ctx.remember_value(expr, m_result);
     return m_result;
   }
 
@@ -113,7 +114,7 @@ public:
     // benefit from a temporary: if the same constant appears twice, we
     // emit the literal once and reference the temp.
     if (is_compound) {
-      m_result = register_temp(&v, literal);
+      m_result = register_temp(literal);
     } else {
       m_result = literal;
     }
@@ -131,52 +132,52 @@ public:
     if (is_single_token(inner) && !inner.starts_with('-')) {
       m_result = "-" + inner;
     } else {
-      m_result = register_temp(&v, "-(" + inner + ")");
+      m_result = register_temp("-(" + inner + ")");
     }
   }
 
   void operator()(cas::scalar_sign const &v) override {
-    m_result = register_temp(&v, "std::copysign(1.0, " + apply(v.expr()) + ")");
+    m_result = register_temp("std::copysign(1.0, " + apply(v.expr()) + ")");
   }
 
   void operator()(cas::scalar_abs const &v) override {
-    m_result = register_temp(&v, "std::abs(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::abs(" + apply(v.expr()) + ")");
   }
 
   void operator()(cas::scalar_sqrt const &v) override {
-    m_result = register_temp(&v, "std::sqrt(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::sqrt(" + apply(v.expr()) + ")");
   }
 
   void operator()(cas::scalar_log const &v) override {
-    m_result = register_temp(&v, "std::log(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::log(" + apply(v.expr()) + ")");
   }
 
   void operator()(cas::scalar_exp const &v) override {
-    m_result = register_temp(&v, "std::exp(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::exp(" + apply(v.expr()) + ")");
   }
 
   void operator()(cas::scalar_sin const &v) override {
-    m_result = register_temp(&v, "std::sin(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::sin(" + apply(v.expr()) + ")");
   }
 
   void operator()(cas::scalar_cos const &v) override {
-    m_result = register_temp(&v, "std::cos(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::cos(" + apply(v.expr()) + ")");
   }
 
   void operator()(cas::scalar_tan const &v) override {
-    m_result = register_temp(&v, "std::tan(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::tan(" + apply(v.expr()) + ")");
   }
 
   void operator()(cas::scalar_asin const &v) override {
-    m_result = register_temp(&v, "std::asin(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::asin(" + apply(v.expr()) + ")");
   }
 
   void operator()(cas::scalar_acos const &v) override {
-    m_result = register_temp(&v, "std::acos(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::acos(" + apply(v.expr()) + ")");
   }
 
   void operator()(cas::scalar_atan const &v) override {
-    m_result = register_temp(&v, "std::atan(" + apply(v.expr()) + ")");
+    m_result = register_temp("std::atan(" + apply(v.expr()) + ")");
   }
 
   // ─── Binary nodes ────────────────────────────────────────────────
@@ -184,7 +185,7 @@ public:
   void operator()(cas::scalar_pow const &v) override {
     auto lhs = apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
-    m_result = register_temp(&v, "std::pow(" + lhs + ", " + rhs + ")");
+    m_result = register_temp("std::pow(" + lhs + ", " + rhs + ")");
   }
 
   // ─── N-ary nodes ─────────────────────────────────────────────────
@@ -207,7 +208,7 @@ public:
     if (first) {
       m_result = "0.0";
     } else {
-      m_result = register_temp(&v, os.str());
+      m_result = register_temp(os.str());
     }
   }
 
@@ -229,7 +230,7 @@ public:
     if (first) {
       m_result = "1.0";
     } else {
-      m_result = register_temp(&v, os.str());
+      m_result = register_temp(os.str());
     }
   }
 
@@ -247,9 +248,8 @@ public:
   void operator()(cas::T const &v) override {                                  \
     auto lhs = apply(v.expr_lhs());                                            \
     auto rhs = apply(v.expr_rhs());                                            \
-    m_result = register_temp(&v, "static_cast<double>(" +                      \
-                                     wrap_if_compound(lhs) + " " #OP " " +     \
-                                     wrap_if_compound(rhs) + ")");             \
+    m_result = register_temp("static_cast<double>(" + wrap_if_compound(lhs) +  \
+                             " " #OP " " + wrap_if_compound(rhs) + ")");       \
   }
 
   NUMSIM_CODEGEN_SCALAR_CMP(scalar_lt, <)
@@ -266,31 +266,27 @@ public:
   void operator()(cas::scalar_max const &v) override {
     auto lhs = apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
-    m_result = register_temp(&v, "std::max(" + lhs + ", " + rhs + ")");
+    m_result = register_temp("std::max(" + lhs + ", " + rhs + ")");
   }
 
   void operator()(cas::scalar_min const &v) override {
     auto lhs = apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
-    m_result = register_temp(&v, "std::min(" + lhs + ", " + rhs + ")");
+    m_result = register_temp("std::min(" + lhs + ", " + rhs + ")");
   }
 
   void operator()(cas::scalar_if_then_else const &v) override {
     auto cond = apply(v.expr_cond());
     auto then_branch = apply(v.expr_then());
     auto else_branch = apply(v.expr_else());
-    m_result = register_temp(
-        &v, "(" + wrap_if_compound(cond) + " != 0.0 ? " +
-                wrap_if_compound(then_branch) + " : " +
-                wrap_if_compound(else_branch) + ")");
+    m_result = register_temp("(" + wrap_if_compound(cond) + " != 0.0 ? " +
+                             wrap_if_compound(then_branch) + " : " +
+                             wrap_if_compound(else_branch) + ")");
   }
 
 private:
-  auto register_temp(void const *ptr, std::string rhs) -> std::string {
-    if (auto *existing = m_ctx.find(ptr)) {
-      return *existing;
-    }
-    return m_ctx.emit_temporary(ptr, std::move(rhs));
+  auto register_temp(std::string rhs) -> std::string {
+    return m_ctx.emit_temporary(std::move(rhs));
   }
 
   // A "single token" is a named leaf (no spaces, no parens) — safe to use
