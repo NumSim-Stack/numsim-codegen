@@ -311,15 +311,24 @@ stress and tangent have more than 100000 distinct operations (some 6 MB of
 code) is refused with `law-too-costly` after they are derived, by the library
 as by the tool.
 
-`numsim_matlaw` adds a limit of its own run:
+`numsim_matlaw` adds limits of its own run, each with an option:
 
 | Limit | Default | Option | When reached |
 |---|---|---|---|
 | size of one generated file | 262144 bytes | `--max-output-bytes N` | `law-too-costly`, exit 2, nothing written |
+| time of the run | 60 seconds | `--time-limit SECONDS` | `time-limit`, exit 3, nothing written |
+| memory of the run | 2048 MB | `--memory-limit MEGABYTES` | `memory-limit`, exit 3, nothing written |
 
-A value of 0 lifts the limit. The size is checked before any file is written,
-by `--check` as by `--out`. It is there because the compile time of generated
-code grows faster than its size.
+A value of 0 lifts a limit; `--time-limit` takes a finite number. The size is
+checked before any file is written, by `--check` as by `--out`. It is there
+because the compile time of generated code grows faster than its size. The
+time limit is a watchdog inside the tool: it ends the process, and it stops
+counting when writing begins, also while the run waits for another one on the
+same directory, so a run never ends with part of its output. The memory limit
+is the address space of the process (`setrlimit`) on Linux; on macOS and
+Windows, and in a build with the address sanitizer, it is not enforced and
+`--describe` reports it as `null`. The library has no such limits: a program
+that calls it on documents it did not write sets its own.
 
 ## Diagnostics
 
@@ -338,6 +347,7 @@ generation.
 | Code | Reported when |
 |---|---|
 | `input-too-large` | the document is larger than 262144 bytes |
+| `time-limit`, `memory-limit` | the run of `numsim_matlaw` reached its limit |
 | `output-failed` | an output file could not be written, or its path is not a plain path below `--out` |
 | `invalid-character` | a byte outside printable ASCII outside a comment; a character an expression cannot hold (`{`, `<`, `"`, ...) |
 | `dangling-continuation` | the last line ends in `\` |
@@ -391,7 +401,8 @@ numsim_matlaw LAW.matlaw --print-canonical [common options]
 numsim_matlaw --describe
 numsim_matlaw --help | --version
 
-common options: [--diagnostics-json FILE]
+common options: [--diagnostics-json FILE] [--time-limit SECONDS]
+                [--memory-limit MEGABYTES]
 ```
 
 `LAW.matlaw` may be `-` for standard input.
@@ -402,7 +413,7 @@ common options: [--diagnostics-json FILE]
 | `--target T` | the target; `numsim_material` is the only one and the default |
 | `--force` | replace output files that exist; without it they are an error and nothing is written |
 | `--check` | check the law, derive stress and tangent and generate the material in memory, with the limits of `--out`; writes nothing |
-| `--max-output-bytes N` | see [Limits](#limits) |
+| `--max-output-bytes N`, `--time-limit SECONDS`, `--memory-limit MEGABYTES` | see [Limits](#limits) |
 | `--print-canonical` | print the canonical form on standard output |
 | `--diagnostics-json FILE` | also write the diagnostics as JSON to `FILE` |
 | `--describe` | print as JSON: tool and format versions, targets, output names, kinematics, functions, limits, defaults, exit codes |
@@ -412,7 +423,7 @@ common options: [--diagnostics-json FILE]
 | 0 | done |
 | 1 | usage: bad arguments, unreadable input, output exists without `--force` |
 | 2 | the law is invalid or too costly; diagnostics on standard error |
-| 3 | internal or generation error: the target failed, a file could not be written |
+| 3 | internal or generation error: the target failed, a file could not be written, the time or memory limit was reached (also with `--check`) |
 
 Diagnostics go to standard error, one per line. On success standard output
 holds one line of JSON:
@@ -428,8 +439,9 @@ and for `--check`
 ```
 
 The diagnostics file holds every diagnostic of the run, whatever its exit
-code: those of the law, and a failure of the generation or of the output
-(`generation-failed`, `output-failed`):
+code: those of the law, and a failure of the generation, of the output or of
+a limit (`generation-failed`, `output-failed`, `law-too-costly`, `time-limit`,
+`memory-limit`):
 
 ```
 {"ok": false, "diagnostics": [{"severity": "error", "code": "undefined-name", "file": "law.matlaw", "line": 4, "column": 10, "message": "..."}]}
