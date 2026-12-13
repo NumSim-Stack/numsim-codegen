@@ -6,8 +6,8 @@
 // that hit its time or memory limit).
 
 #include "detail.h"
-#include "limits.h"
 #include "output.h"
+#include "run_limits.h"
 
 #include <numsim_codegen/matlaw/build_model.h>
 #include <numsim_codegen/matlaw/matlaw.h>
@@ -446,7 +446,7 @@ int run(int argc, char **argv) {
   std::optional<numsim_matlaw::watchdog> timer;
   if (o.time_limit > 0.0)
     timer.emplace(o.time_limit, exit_internal, &report_expiry, &on_expiry);
-  numsim_matlaw::limit_memory(o.memory_limit_mb);
+  numsim_matlaw::memory_cap cap(o.memory_limit_mb);
 
   session run(o);
   run.watch(timer ? &*timer : nullptr);
@@ -476,10 +476,13 @@ int run(int argc, char **argv) {
     }
     return write(law, o, run, files, timer ? &*timer : nullptr);
   } catch (std::bad_alloc const &) {
-    numsim_matlaw::lift_memory_limit(); // reporting needs memory as well
-    run.error("memory-limit", "the run needs more memory than its limit of " +
-                                  std::to_string(o.memory_limit_mb) +
-                                  " MB (--memory-limit); nothing was written");
+    bool const capped = cap.applied();
+    cap.lift(); // reporting needs memory as well
+    run.error("memory-limit",
+              capped ? "the run needs more memory than its limit of " +
+                           std::to_string(o.memory_limit_mb) +
+                           " MB (--memory-limit); nothing was written"
+                     : "the run ran out of memory; nothing was written");
   } catch (std::exception const &e) {
     run.error("internal-error", std::string("unexpected failure: ") + e.what());
   }

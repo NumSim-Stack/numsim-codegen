@@ -489,16 +489,26 @@ elseif(CASE STREQUAL "limits")
         expect_match("${err}" "\\[memory-limit\\]\n$")
         file(READ "${dir}/diag.json" diag)
         expect_json("${diag}" "memory-limit" diagnostics 0 code)
-        # Wherever the memory runs out, it is reported as such.
-        foreach(megabytes RANGE 40 120 8)
+        # Wherever the memory runs out, it is reported as such: p28 needs some
+        # 23 MB, so the small caps run out of memory and the largest does not.
+        set(starved 0)
+        foreach(megabytes RANGE 8 40 4)
             execute_process(COMMAND "${TOOL}" p28.matlaw --check
                 --max-output-bytes 0 --memory-limit ${megabytes}
                 WORKING_DIRECTORY "${dir}" RESULT_VARIABLE code
                 OUTPUT_QUIET ERROR_VARIABLE stderr)
-            if(NOT code EQUAL 0 AND NOT stderr MATCHES "\\[memory-limit\\]\n$")
+            if(code EQUAL 0)
+                set(last_exit 0)
+            elseif(stderr MATCHES "\\[memory-limit\\]\n$")
+                math(EXPR starved "${starved} + 1")
+                set(last_exit ${code})
+            else()
                 message(FATAL_ERROR "--memory-limit ${megabytes}: exit ${code}\n${stderr}")
             endif()
         endforeach()
+        if(starved EQUAL 0 OR NOT last_exit EQUAL 0)
+            message(FATAL_ERROR "memory caps of 8 to 40 MB: ${starved} ran out of memory, the last exit ${last_exit}")
+        endif()
     endif()
 
 elseif(CASE STREQUAL "concurrent")

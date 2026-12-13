@@ -1,5 +1,5 @@
-#ifndef NUMSIM_CODEGEN_TOOLS_LIMITS_H
-#define NUMSIM_CODEGEN_TOOLS_LIMITS_H
+#ifndef NUMSIM_CODEGEN_TOOLS_RUN_LIMITS_H
+#define NUMSIM_CODEGEN_TOOLS_RUN_LIMITS_H
 
 // Limits numsim_matlaw puts on its own run: wall-clock time and memory.
 
@@ -110,45 +110,64 @@ private:
   std::thread m_thread; // last: it uses the members above
 };
 
-// True when the platform and the build let the tool cap its own memory.
+// True when the platform and the build let the tool cap its own memory:
+// sanitizers reserve address space of their own and break an address cap.
 [[nodiscard]] inline bool memory_limit_supported() {
-#if defined(NUMSIM_MATLAW_HAS_AS_LIMIT) && !defined(__SANITIZE_ADDRESS__)
+#if !defined(NUMSIM_MATLAW_HAS_AS_LIMIT)
+  return false;
+#elif defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+  return false;
+#else
 #if defined(__has_feature)
-#if __has_feature(address_sanitizer)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || \
+    __has_feature(memory_sanitizer) || __has_feature(hwaddress_sanitizer)
   return false;
 #endif
 #endif
   return true;
-#else
-  return false;
 #endif
 }
 
 // Caps the address space of the process; an allocation beyond it fails.
-inline void limit_memory(unsigned long megabytes) {
+class memory_cap {
+public:
+  // Applies nothing for 0, where the platform has no cap, and for a request
+  // above the hard limit of the process.
+  explicit memory_cap(unsigned long megabytes) {
 #if defined(NUMSIM_MATLAW_HAS_AS_LIMIT)
-  if (!memory_limit_supported() || megabytes == 0) return;
-  rlimit limit{};
-  if (getrlimit(RLIMIT_AS, &limit) != 0) return;
-  rlim_t const wanted = static_cast<rlim_t>(megabytes) * 1024U * 1024U;
-  if (limit.rlim_max != RLIM_INFINITY && wanted > limit.rlim_max) return;
-  limit.rlim_cur = wanted;
-  (void)setrlimit(RLIMIT_AS, &limit);
+    if (!memory_limit_supported() || megabytes == 0) return;
+    rlimit limit{};
+    if (getrlimit(RLIMIT_AS, &limit) != 0) return;
+    rlim_t const wanted = static_cast<rlim_t>(megabytes) * 1024U * 1024U;
+    if (limit.rlim_max != RLIM_INFINITY && wanted > limit.rlim_max) return;
+    m_before = limit.rlim_cur;
+    limit.rlim_cur = wanted;
+    m_applied = setrlimit(RLIMIT_AS, &limit) == 0;
 #else
-  (void)megabytes;
+    (void)megabytes;
 #endif
-}
+  }
 
-// Takes the cap back, as far as the process may.
-inline void lift_memory_limit() {
+  [[nodiscard]] bool applied() const { return m_applied; }
+
+  // Gives back the soft limit the process had before.
+  void lift() {
 #if defined(NUMSIM_MATLAW_HAS_AS_LIMIT)
-  rlimit limit{};
-  if (getrlimit(RLIMIT_AS, &limit) != 0) return;
-  limit.rlim_cur = limit.rlim_max;
-  (void)setrlimit(RLIMIT_AS, &limit);
+    if (!m_applied) return;
+    rlimit limit{};
+    if (getrlimit(RLIMIT_AS, &limit) != 0) return;
+    limit.rlim_cur = m_before;
+    if (setrlimit(RLIMIT_AS, &limit) == 0) m_applied = false;
 #endif
-}
+  }
+
+private:
+#if defined(NUMSIM_MATLAW_HAS_AS_LIMIT)
+  rlim_t m_before = 0;
+#endif
+  bool m_applied = false;
+};
 
 } // namespace numsim_matlaw
 
-#endif // NUMSIM_CODEGEN_TOOLS_LIMITS_H
+#endif // NUMSIM_CODEGEN_TOOLS_RUN_LIMITS_H

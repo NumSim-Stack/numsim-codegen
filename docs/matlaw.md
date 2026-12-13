@@ -347,7 +347,7 @@ generation.
 | Code | Reported when |
 |---|---|
 | `input-too-large` | the document is larger than 262144 bytes |
-| `time-limit`, `memory-limit` | the run of `numsim_matlaw` reached its limit |
+| `time-limit`, `memory-limit` | the run of `numsim_matlaw` reached its time limit, or its memory limit or the memory of the system |
 | `output-failed` | an output file could not be written, or its path is not a plain path below `--out` |
 | `invalid-character` | a byte outside printable ASCII outside a comment; a character an expression cannot hold (`{`, `<`, `"`, ...) |
 | `dangling-continuation` | the last line ends in `\` |
