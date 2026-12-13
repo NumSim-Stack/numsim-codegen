@@ -475,6 +475,7 @@ elseif(CASE STREQUAL "limits")
     run(0 p12.matlaw --out small)
 
     # The time limit ends a run with exit code 3 and nothing written.
+    product_law("${dir}/p28.matlaw" 28)
     run(3 p28.matlaw --out late --max-output-bytes 0 --time-limit 0.02
         --diagnostics-json diag.json)
     expect_match("${err}" "the time limit of 0.02 seconds was reached; nothing was written")

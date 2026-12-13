@@ -488,11 +488,11 @@ one; after that it ends with exit 3 (`output-failed`) and writes nothing. A
 directory that cannot be read, or a file system without locks, is used without
 the lock. While they write they also hold back `SIGINT`, `SIGTERM`, `SIGHUP`
 and `SIGQUIT`: such a signal ends the run once its files are all in place;
-while it waits for the lock, a signal ends it at once. On
-Windows the files are created and moved without replacing as well, but there is
-neither a lock nor held signals: two runs with `--force` at the same time can
-mix their files, and a run ended with Ctrl+C can leave some. The output has no
-time stamp, host name or path, so the same law gives the same bytes.
+while it waits for the lock, a signal ends it at once. On Windows the files are
+created and moved without replacing as well, but there is neither a lock nor
+held signals: two runs with `--force` at the same time can mix their files, and
+a run ended with Ctrl+C can leave some. The output has no time stamp, host name
+or path, so the same law gives the same bytes.
 
 ## The library
 
