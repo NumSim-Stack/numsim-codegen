@@ -116,8 +116,8 @@ each parameter).
 parameter with its default value. `min` and `max` are optional inclusive
 bounds: the default must lie inside them, and they are recorded for the caller
 (`<Name>.law.json`); the generated material does not enforce them. `doc` is an
-optional description of at most 256 characters. A number is a double: one outside its range, `nan` and
-`inf` are not numbers.
+optional description of at most 256 characters. A number is a double: one
+outside its range, `nan` and `inf` are not numbers.
 
 ### Canonical form
 
@@ -307,9 +307,10 @@ would have been small (a product of 37 factors is refused, one of 36 is not).
 Laws in use are far below it: the examples have an estimate of 140 to 700.
 
 The derived stress and tangent themselves are bounded as well: a law whose
-stress and tangent have more than 100000 distinct operations (some 6 MB of
-code) is refused with `law-too-costly` after they are derived, by the library
-as by the tool.
+stress and tangent have more than 100000 distinct operations is refused with
+`law-too-costly` after they are derived, by the library as by the tool. It is
+a backstop: no law that passes the estimate reaches it (the largest product
+that passes, 36 factors, gives a header of about 90 KB).
 
 `numsim_matlaw` adds a limit of its own run:
 
@@ -317,9 +318,12 @@ as by the tool.
 |---|---|---|---|
 | size of one generated file | 262144 bytes | `--max-output-bytes N` | `law-too-costly`, exit 2, nothing written |
 
-A value of 0 lifts the limit. The size is checked before any file is written,
-by `--check` as by `--out`. It is there because the compile time of generated
-code grows faster than its size.
+A value of 0 lifts the limit. No law that passes the cost estimate comes near
+the default. The size is checked before any file is written, by `--check` as
+by `--out`. The limit covers the files the target emits (the header and the
+configuration); `matlaw_<Name>.law.json` is not counted, its size follows the
+number of parameters. It is there because the compile time of generated code
+grows faster than its size.
 
 ## Diagnostics
 
