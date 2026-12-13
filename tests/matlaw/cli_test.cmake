@@ -98,6 +98,7 @@ if(CASE STREQUAL "describe")
     expect_json("${out}" "50000" limits derivative_cost)
     expect_json("${out}" "100000" limits derived_nodes)
     expect_json("${out}" "262144" defaults max_output_bytes)
+    expect_json("${out}" "60" defaults time_limit)
     expect_json("${out}" "invalid law" exit_codes 2)
     run(0 --version)
     expect_match("${out}" "^numsim_matlaw [0-9.]+ \\(format 1\\)")
@@ -462,12 +463,68 @@ elseif(CASE STREQUAL "limits")
     expect_match("${err}" "matlaw_Product.h would have ${size} bytes; the limit is ${below} .*\\[law-too-costly\\]")
     run(1 p12.matlaw --out gen --max-output-bytes many)
     run(1 p12.matlaw --out gen --max-output-bytes -1)
+    run(1 p12.matlaw --out gen --time-limit -1)
+    run(1 p12.matlaw --out gen --time-limit nan)
+    run(1 p12.matlaw --out gen --time-limit inf)
+    run(1 p12.matlaw --out gen --memory-limit x)
     if(EXISTS "${dir}/gen")
         message(FATAL_ERROR "a refused law left output behind")
     endif()
     # A limit equal to the size lets it pass; 0 lifts the limit.
     run(0 p12.matlaw --out exact --max-output-bytes ${size})
     run(0 p12.matlaw --out small)
+
+    # The time limit ends a run with exit code 3 and nothing written.
+    product_law("${dir}/p28.matlaw" 28)
+    run(3 p28.matlaw --out late --max-output-bytes 0 --time-limit 0.02
+        --diagnostics-json diag.json)
+    expect_match("${err}" "the time limit of 0.02 seconds was reached; nothing was written")
+    if(EXISTS "${dir}/late")
+        message(FATAL_ERROR "a run that was stopped left output behind")
+    endif()
+    file(READ "${dir}/diag.json" diag)
+    expect_json("${diag}" "OFF" ok)
+    expect_json("${diag}" "time-limit" diagnostics 0 code)
+    run(3 p28.matlaw --check --time-limit 0.0001)
+
+    # The memory limit, where the platform has one.
+    run(0 --describe)
+    string(JSON memory GET "${out}" defaults memory_limit_mb)
+    if(memory)
+        expect_json("${out}" "2048" defaults memory_limit_mb)
+        run(3 p28.matlaw --out starved --max-output-bytes 0 --memory-limit 8
+            --diagnostics-json diag.json)
+        if(EXISTS "${dir}/starved")
+            message(FATAL_ERROR "a run out of memory left output behind")
+        endif()
+        # Out of memory is not a mistake in the law, wherever it happens.
+        file(READ "${dir}/diag.json" diag)
+        expect_json("${diag}" "memory-limit" diagnostics 0 code)
+        run(3 p28.matlaw --check --memory-limit 1 --diagnostics-json diag.json)
+        expect_match("${err}" "\\[memory-limit\\]\n$")
+        file(READ "${dir}/diag.json" diag)
+        expect_json("${diag}" "memory-limit" diagnostics 0 code)
+        # Wherever the memory runs out, it is reported as such: p28 needs some
+        # 23 MB, so the small caps run out of memory and the largest does not.
+        set(starved 0)
+        foreach(megabytes RANGE 8 40 4)
+            execute_process(COMMAND "${TOOL}" p28.matlaw --check
+                --max-output-bytes 0 --memory-limit ${megabytes}
+                WORKING_DIRECTORY "${dir}" RESULT_VARIABLE code
+                OUTPUT_QUIET ERROR_VARIABLE stderr)
+            if(code EQUAL 0)
+                set(last_exit 0)
+            elseif(stderr MATCHES "\\[memory-limit\\]\n$")
+                math(EXPR starved "${starved} + 1")
+                set(last_exit ${code})
+            else()
+                message(FATAL_ERROR "--memory-limit ${megabytes}: exit ${code}\n${stderr}")
+            endif()
+        endforeach()
+        if(starved EQUAL 0 OR NOT last_exit EQUAL 0)
+            message(FATAL_ERROR "memory caps of 8 to 40 MB: ${starved} ran out of memory, the last exit ${last_exit}")
+        endif()
+    endif()
 
 elseif(CASE STREQUAL "concurrent")
     # Runs on one directory at the same time do not mix their files: without
@@ -535,6 +592,33 @@ elseif(CASE STREQUAL "concurrent")
     files_below("${dir}/writeonly" written)
     if(NOT written STREQUAL "include;include/numsim_matlaw;${outputs}")
         message(FATAL_ERROR "write-only directory: ${written}")
+    endif()
+
+    # The time limit stops counting when writing begins: a run that waits
+    # for another one on the same directory is not ended by it.
+    find_program(FLOCK flock)
+    if(UNIX AND FLOCK)
+        file(MAKE_DIRECTORY "${dir}/held" "${dir}/held2")
+        execute_process(
+            COMMAND "${FLOCK}" "${dir}/held" sleep 3
+            COMMAND "${TOOL}" "${neo}" --out held --time-limit 1
+            WORKING_DIRECTORY "${dir}" RESULTS_VARIABLE codes
+            OUTPUT_QUIET ERROR_VARIABLE stderr)
+        if(NOT codes STREQUAL "0;0")
+            message(FATAL_ERROR "a run that waited for the lock: ${codes}\n${stderr}")
+        endif()
+        # A signal while the run waits for the lock ends it at once, with
+        # nothing written.
+        execute_process(
+            COMMAND sh -c "\"$0\" \"$1\" sleep 3 & sleep 0.2; \"$2\" \"$3\" --out held2 & tool=$!; sleep 1; kill -TERM $tool; wait $tool; echo $?"
+                "${FLOCK}" "${dir}/held2" "${TOOL}" "${neo}"
+            WORKING_DIRECTORY "${dir}" OUTPUT_VARIABLE status
+            ERROR_VARIABLE stderr)
+        string(STRIP "${status}" status)
+        files_below("${dir}/held2" written)
+        if(NOT status EQUAL 143 OR written)
+            message(FATAL_ERROR "a run ended by a signal while waiting: ${written} (${status})\n${stderr}")
+        endif()
     endif()
 
 else()

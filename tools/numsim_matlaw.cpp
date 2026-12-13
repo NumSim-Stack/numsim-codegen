@@ -2,10 +2,12 @@
 // material code. See docs/matlaw.md.
 //
 // Exit codes: 0 ok, 1 usage (arguments, unreadable input, existing output
-// without --force), 2 invalid law, 3 internal or generation error.
+// without --force), 2 invalid law, 3 internal or generation error (also a run
+// that hit its time or memory limit).
 
 #include "detail.h"
 #include "output.h"
+#include "run_limits.h"
 
 #include <numsim_codegen/matlaw/build_model.h>
 #include <numsim_codegen/matlaw/matlaw.h>
@@ -14,6 +16,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -47,6 +50,8 @@ constexpr std::array<std::string_view, 1> supported_targets{"numsim_material"};
 constexpr std::string_view header_directory = "include/numsim_matlaw";
 
 constexpr std::size_t default_max_output_bytes = 262144;
+constexpr double default_time_limit = 60.0;
+constexpr unsigned long default_memory_limit_mb = 2048;
 
 constexpr char const *usage_text =
     "usage:\n"
@@ -57,9 +62,10 @@ constexpr char const *usage_text =
     "  numsim_matlaw --describe\n"
     "  numsim_matlaw --help | --version\n"
     "\n"
-    "common options: [--diagnostics-json FILE]\n"
+    "common options: [--diagnostics-json FILE] [--time-limit SECONDS]\n"
+    "                [--memory-limit MEGABYTES]\n"
     "LAW.matlaw may be `-` for standard input. A limit of 0 is no limit;\n"
-    "the default is 262144 bytes for one generated file.\n"
+    "defaults: 262144 bytes for one generated file, 60 seconds, 2048 MB.\n"
     "exit codes: 0 ok, 1 usage, 2 invalid law, 3 internal or generation "
     "error\n";
 
@@ -69,6 +75,8 @@ struct options {
   std::string out_dir;
   std::string diagnostics_json;
   std::size_t max_output_bytes = default_max_output_bytes;
+  double time_limit = default_time_limit;
+  unsigned long memory_limit_mb = default_memory_limit_mb;
   bool has_law = false;
   bool has_out = false;
   bool force = false;
@@ -123,6 +131,13 @@ std::optional<std::string> parse_arguments(int argc, char **argv, options &o) {
     } else if (arg == "--max-output-bytes") {
       if (!number(o.max_output_bytes))
         return "--max-output-bytes needs a number of bytes";
+    } else if (arg == "--time-limit") {
+      if (!number(o.time_limit) || !std::isfinite(o.time_limit) ||
+          o.time_limit > 1e6)
+        return "--time-limit needs a number of seconds";
+    } else if (arg == "--memory-limit") {
+      if (!number(o.memory_limit_mb) || o.memory_limit_mb > 1000000UL)
+        return "--memory-limit needs a number of megabytes";
     } else if (arg.size() > 1 && arg.starts_with("-")) {
       return "unknown option '" + std::string(arg) + "'";
     } else if (o.has_law) {
@@ -181,7 +196,12 @@ std::string describe_json() {
          ", \"derived_nodes\": " + std::to_string(lim::derived_nodes) +
          "},\n";
   out += "  \"defaults\": {\"max_output_bytes\": " +
-         std::to_string(default_max_output_bytes) + "},\n";
+         std::to_string(default_max_output_bytes) + ", \"time_limit\": " +
+         matlaw::format_number(default_time_limit) + ", \"memory_limit_mb\": " +
+         (numsim_matlaw::memory_limit_supported()
+              ? std::to_string(default_memory_limit_mb)
+              : std::string("null")) +
+         "},\n";
   out += "  \"exit_codes\": {\"0\": \"ok\", \"1\": \"usage\", \"2\": \"invalid "
          "law\", \"3\": \"internal or generation error\"}\n";
   out += "}\n";
@@ -238,6 +258,10 @@ class session {
 public:
   explicit session(options const &o) : m_o(o) {}
 
+  // The watchdog to stop before the diagnostics file is written, so that the
+  // two never write it at the same time.
+  void watch(numsim_matlaw::watchdog *timer) { m_timer = timer; }
+
   void add(matlaw::diagnostic d) {
     std::cerr << matlaw::format_diagnostic(d) << "\n";
     if (d.level == matlaw::severity::warning) ++m_warnings;
@@ -251,6 +275,7 @@ public:
 
   // Writes the diagnostics file and gives the exit code.
   [[nodiscard]] int finish(int code) const {
+    if (m_timer != nullptr) m_timer->disarm();
     if (m_o.diagnostics_json.empty()) return code;
     std::ofstream os(m_o.diagnostics_json, std::ios::binary | std::ios::trunc);
     os << matlaw::diagnostics_to_json(m_diagnostics);
@@ -262,9 +287,39 @@ public:
 
 private:
   options const &m_o;
+  numsim_matlaw::watchdog *m_timer = nullptr;
   std::vector<matlaw::diagnostic> m_diagnostics;
   std::size_t m_warnings = 0;
 };
+
+// What the watchdog leaves behind when the time is up. Everything is prepared
+// before the memory limit is set: the watchdog thread must not allocate.
+struct expiry {
+  std::string message; // for standard error, with its line break
+  std::string json;    // the diagnostics file, empty without one
+  std::string path;
+};
+
+expiry prepare_expiry(options const &o) {
+  expiry e;
+  std::string const message = "the time limit of " +
+                              matlaw::format_number(o.time_limit) +
+                              " seconds was reached; nothing was written";
+  e.message = "numsim_matlaw: " + message + "\n";
+  if (!o.diagnostics_json.empty()) {
+    matlaw::diagnostic const d{matlaw::severity::error, "time-limit",
+                               o.law_path, 0, 0, message};
+    e.json = matlaw::diagnostics_to_json({&d, 1});
+    e.path = o.diagnostics_json;
+  }
+  return e;
+}
+
+void report_expiry(void *context) {
+  auto const &e = *static_cast<expiry const *>(context);
+  numsim_matlaw::write_all(numsim_matlaw::standard_error, e.message);
+  if (!e.path.empty()) (void)numsim_matlaw::replace_file(e.path, e.json);
+}
 
 // Codes of a failure that is not a mistake in the law.
 bool is_internal(matlaw::diagnostic const &d) {
@@ -324,7 +379,10 @@ std::optional<int> generate(matlaw::law const &law, options const &o,
 }
 
 int write(matlaw::law const &law, options const &o, session &run,
-          std::vector<output_file> const &files) {
+          std::vector<output_file> const &files,
+          numsim_matlaw::watchdog *timer) {
+  // From here on files appear; the time limit covers what came before.
+  if (timer != nullptr) timer->disarm();
   auto const written = numsim_matlaw::write_outputs(o.out_dir, files, o.force);
   if (written.status == numsim_matlaw::write_status::exists) {
     std::cerr << "numsim_matlaw: " << written.message << "\n";
@@ -383,7 +441,15 @@ int run(int argc, char **argv) {
   if (!read_input(o.law_path, text))
     return usage_error("cannot read '" + o.law_path + "'");
 
+  // The watchdog first: its thread needs memory of its own.
+  expiry on_expiry = prepare_expiry(o);
+  std::optional<numsim_matlaw::watchdog> timer;
+  if (o.time_limit > 0.0)
+    timer.emplace(o.time_limit, exit_internal, &report_expiry, &on_expiry);
+  numsim_matlaw::memory_cap cap(o.memory_limit_mb);
+
   session run(o);
+  run.watch(timer ? &*timer : nullptr);
   try {
     auto const parsed = matlaw::parse_matlaw(text, o.law_path);
     for (auto const &d : parsed.diagnostics) run.add(d);
@@ -408,7 +474,15 @@ int run(int argc, char **argv) {
                   << ", \"warnings\": " << run.warnings() << "}\n";
       return code;
     }
-    return write(law, o, run, files);
+    return write(law, o, run, files, timer ? &*timer : nullptr);
+  } catch (std::bad_alloc const &) {
+    bool const capped = cap.applied();
+    cap.lift(); // reporting needs memory as well
+    run.error("memory-limit",
+              capped ? "the run needs more memory than its limit of " +
+                           std::to_string(o.memory_limit_mb) +
+                           " MB (--memory-limit); nothing was written"
+                     : "the run ran out of memory; nothing was written");
   } catch (std::exception const &e) {
     run.error("internal-error", std::string("unexpected failure: ") + e.what());
   }
