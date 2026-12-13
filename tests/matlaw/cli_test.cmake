@@ -46,6 +46,14 @@ function(expect_json json expected)
     endif()
 endfunction()
 
+# expect_json_null(<json text> <path...>): the value is a JSON null.
+function(expect_json_null json)
+    string(JSON type ERROR_VARIABLE error TYPE "${json}" ${ARGN})
+    if(error OR NOT type STREQUAL "NULL")
+        message(FATAL_ERROR "JSON ${ARGN}: type '${type}' ${error}, expected null")
+    endif()
+endfunction()
+
 # The files below a directory, sorted, hidden ones included.
 function(files_below directory result)
     file(GLOB_RECURSE found LIST_DIRECTORIES true RELATIVE "${directory}"
@@ -230,9 +238,9 @@ elseif(CASE STREQUAL "generate")
     expect_json("${law}" "p_mu" parameters 0 key)
     expect_json("${law}" "4" parameters 0 default)
     expect_json("${law}" "0" parameters 0 min)
-    expect_json("${law}" "null" parameters 0 max)
-    expect_json("${law}" "null" parameters 1 min)
-    expect_json("${law}" "null" parameters 1 max)
+    expect_json_null("${law}" parameters 0 max)
+    expect_json_null("${law}" parameters 1 min)
+    expect_json_null("${law}" parameters 1 max)
     expect_json("${law}" "shear modulus" parameters 0 doc)
     file(READ "${dir}/a/${header}" text)
     expect_match("${text}" "class matlaw_NeoHooke final")
