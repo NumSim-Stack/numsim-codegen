@@ -46,6 +46,14 @@ function(expect_json json expected)
     endif()
 endfunction()
 
+# expect_json_null(<json text> <path...>): the value is a JSON null.
+function(expect_json_null json)
+    string(JSON type ERROR_VARIABLE error TYPE "${json}" ${ARGN})
+    if(error OR NOT type STREQUAL "NULL")
+        message(FATAL_ERROR "JSON ${ARGN}: type '${type}' ${error}, expected null")
+    endif()
+endfunction()
+
 # The files below a directory, sorted, hidden ones included.
 function(files_below directory result)
     file(GLOB_RECURSE found LIST_DIRECTORIES true RELATIVE "${directory}"
@@ -87,6 +95,7 @@ if(CASE STREQUAL "describe")
     expect_json("${out}" "262144" limits input_bytes)
     expect_json("${out}" "500" limits expression_tokens)
     expect_json("${out}" "5000" limits document_tokens)
+    expect_json("${out}" "50000" limits derivative_cost)
     expect_json("${out}" "100000" limits derived_nodes)
     expect_json("${out}" "262144" defaults max_output_bytes)
     expect_json("${out}" "60" defaults time_limit)
@@ -222,11 +231,18 @@ elseif(CASE STREQUAL "generate")
     expect_json("${law}" "1" format)
     expect_json("${law}" "NeoHooke" name)
     expect_json("${law}" "matlaw_NeoHooke" class)
+    expect_json("${law}" "finite_strain" kinematics)
+    expect_json("${law}" "numsim_material" target)
     expect_json("${law}" "deformation_gradient" input)
+    expect_json("${law}" "stress" stress)
+    expect_json("${law}" "tangent" tangent)
     expect_json("${law}" "mu" parameters 0 name)
     expect_json("${law}" "p_mu" parameters 0 key)
     expect_json("${law}" "4" parameters 0 default)
     expect_json("${law}" "0" parameters 0 min)
+    expect_json_null("${law}" parameters 0 max)
+    expect_json_null("${law}" parameters 1 min)
+    expect_json_null("${law}" parameters 1 max)
     expect_json("${law}" "shear modulus" parameters 0 doc)
     file(READ "${dir}/a/${header}" text)
     expect_match("${text}" "class matlaw_NeoHooke final")
@@ -431,16 +447,20 @@ elseif(CASE STREQUAL "limits")
         message(FATAL_ERROR "a refused law left output behind")
     endif()
 
-    # What the estimate lets through is held by the size of the output.
+    # What the estimate lets through is held by the size of the output. The
+    # limit is measured on what is generated, not assumed.
     product_law("${dir}/p12.matlaw" 12)
-    run(2 p12.matlaw --out gen --max-output-bytes 20000 --diagnostics-json diag.json)
-    expect_match("${err}" "matlaw_Product.h would have [0-9]+ bytes; the limit is 20000 .*\\[law-too-costly\\]")
+    run(0 p12.matlaw --out measure --max-output-bytes 0)
+    file(SIZE "${dir}/measure/include/numsim_matlaw/matlaw_Product.h" size)
+    math(EXPR below "${size} - 1")
+    run(2 p12.matlaw --out gen --max-output-bytes ${below} --diagnostics-json diag.json)
+    expect_match("${err}" "matlaw_Product.h would have ${size} bytes; the limit is ${below} .*\\[law-too-costly\\]")
     file(READ "${dir}/diag.json" diag)
     expect_json("${diag}" "OFF" ok)
     expect_json("${diag}" "law-too-costly" diagnostics 0 code)
     # --check generates as well and finds the same.
-    run(2 p12.matlaw --check --max-output-bytes 20000)
-    expect_match("${err}" "matlaw_Product.h would have [0-9]+ bytes; the limit is 20000 .*\\[law-too-costly\\]")
+    run(2 p12.matlaw --check --max-output-bytes ${below})
+    expect_match("${err}" "matlaw_Product.h would have ${size} bytes; the limit is ${below} .*\\[law-too-costly\\]")
     run(1 p12.matlaw --out gen --max-output-bytes many)
     run(1 p12.matlaw --out gen --max-output-bytes -1)
     run(1 p12.matlaw --out gen --time-limit -1)
@@ -450,14 +470,8 @@ elseif(CASE STREQUAL "limits")
     if(EXISTS "${dir}/gen")
         message(FATAL_ERROR "a refused law left output behind")
     endif()
-    # The default is 256 KiB; 0 lifts the limit.
-    product_law("${dir}/p28.matlaw" 28)
-    run(2 p28.matlaw --out gen)
-    expect_match("${err}" "the limit is 262144 ")
-    if(EXISTS "${dir}/gen")
-        message(FATAL_ERROR "a refused law left output behind")
-    endif()
-    run(0 p28.matlaw --out big --max-output-bytes 0)
+    # A limit equal to the size lets it pass; 0 lifts the limit.
+    run(0 p12.matlaw --out exact --max-output-bytes ${size})
     run(0 p12.matlaw --out small)
 
     # The time limit ends a run with exit code 3 and nothing written.
@@ -563,6 +577,22 @@ elseif(CASE STREQUAL "concurrent")
         endforeach()
     endforeach()
 
+    # A directory that may be written but not read cannot be locked: the run
+    # goes on without the lock. (Root reads everything, so nothing to see.)
+    file(MAKE_DIRECTORY "${dir}/writeonly")
+    execute_process(COMMAND chmod 0300 "${dir}/writeonly")
+    execute_process(COMMAND "${TOOL}" "${neo}" --out writeonly
+        WORKING_DIRECTORY "${dir}" RESULT_VARIABLE code
+        OUTPUT_QUIET ERROR_VARIABLE stderr)
+    execute_process(COMMAND chmod 0700 "${dir}/writeonly")
+    if(NOT code EQUAL 0)
+        message(FATAL_ERROR "a directory without read permission: exit ${code}\n${stderr}")
+    endif()
+    files_below("${dir}/writeonly" written)
+    if(NOT written STREQUAL "include;include/numsim_matlaw;${outputs}")
+        message(FATAL_ERROR "write-only directory: ${written}")
+    endif()
+
     # The time limit stops counting when writing begins: a run that waits
     # for another one on the same directory is not ended by it.
     find_program(FLOCK flock)
@@ -576,16 +606,17 @@ elseif(CASE STREQUAL "concurrent")
         if(NOT codes STREQUAL "0;0")
             message(FATAL_ERROR "a run that waited for the lock: ${codes}\n${stderr}")
         endif()
-        # A signal while the run waits ends it only after its files are
-        # all in place.
+        # A signal while the run waits for the lock ends it at once, with
+        # nothing written.
         execute_process(
             COMMAND sh -c "\"$0\" \"$1\" sleep 3 & sleep 0.2; \"$2\" \"$3\" --out held2 & tool=$!; sleep 1; kill -TERM $tool; wait $tool; echo $?"
                 "${FLOCK}" "${dir}/held2" "${TOOL}" "${neo}"
             WORKING_DIRECTORY "${dir}" OUTPUT_VARIABLE status
             ERROR_VARIABLE stderr)
+        string(STRIP "${status}" status)
         files_below("${dir}/held2" written)
-        if(NOT written STREQUAL "include;include/numsim_matlaw;${outputs}")
-            message(FATAL_ERROR "a run ended by a signal: ${written} (${status})\n${stderr}")
+        if(NOT status EQUAL 143 OR written)
+            message(FATAL_ERROR "a run ended by a signal while waiting: ${written} (${status})\n${stderr}")
         endif()
     endif()
 

@@ -116,8 +116,8 @@ each parameter).
 parameter with its default value. `min` and `max` are optional inclusive
 bounds: the default must lie inside them, and they are recorded for the caller
 (`<Name>.law.json`); the generated material does not enforce them. `doc` is an
-optional description of at most 256 characters. A number is a double: one outside its range, `nan` and
-`inf` are not numbers.
+optional description of at most 256 characters. A number is a double: one
+outside its range, `nan` and `inf` are not numbers.
 
 ### Canonical form
 
@@ -307,9 +307,10 @@ would have been small (a product of 37 factors is refused, one of 36 is not).
 Laws in use are far below it: the examples have an estimate of 140 to 700.
 
 The derived stress and tangent themselves are bounded as well: a law whose
-stress and tangent have more than 100000 distinct operations (some 6 MB of
-code) is refused with `law-too-costly` after they are derived, by the library
-as by the tool.
+stress and tangent have more than 100000 distinct operations is refused with
+`law-too-costly` after they are derived, by the library as by the tool. It is
+a backstop: no law that passes the estimate reaches it (the largest product
+that passes, 36 factors, gives a header of about 90 KB).
 
 `numsim_matlaw` adds limits of its own run, each with an option:
 
@@ -319,16 +320,20 @@ as by the tool.
 | time of the run | 60 seconds | `--time-limit SECONDS` | `time-limit`, exit 3, nothing written |
 | memory of the run | 2048 MB | `--memory-limit MEGABYTES` | `memory-limit`, exit 3, nothing written |
 
-A value of 0 lifts a limit; `--time-limit` takes a finite number. The size is
-checked before any file is written, by `--check` as by `--out`. It is there
-because the compile time of generated code grows faster than its size. The
-time limit is a watchdog inside the tool: it ends the process, and it stops
-counting when writing begins, also while the run waits for another one on the
-same directory, so a run never ends with part of its output. The memory limit
-is the address space of the process (`setrlimit`) on Linux; on macOS and
-Windows, and in a build with the address sanitizer, it is not enforced and
-`--describe` reports it as `null`. The library has no such limits: a program
-that calls it on documents it did not write sets its own.
+A value of 0 lifts a limit; `--time-limit` takes a finite number. No law that
+passes the cost estimate comes near the default size. The size is checked
+before any file is written, by `--check` as by `--out`. The limit covers the
+files the target emits (the header and the configuration);
+`matlaw_<Name>.law.json` is not counted, its size follows the number of
+parameters. It is there because the compile time of generated code grows faster
+than its size. The time limit is a watchdog inside the tool: it ends the
+process, and it stops counting when writing begins, also while the run waits
+for another one on the same directory, so a run never ends with part of its
+output. The memory limit is the address space of the process (`setrlimit`) on
+Linux; on macOS and Windows, and in a build with a sanitizer, it is not
+enforced and `--describe` reports it as `null`. A run that runs out of memory
+without a cap is reported as `memory-limit` as well. The library has no such
+limits: a program that calls it on documents it did not write sets its own.
 
 ## Diagnostics
 
@@ -421,7 +426,7 @@ common options: [--diagnostics-json FILE] [--time-limit SECONDS]
 | Exit code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | usage: bad arguments, unreadable input, output exists without `--force` |
+| 1 | usage: bad arguments, unreadable input, output exists without `--force`, or differs from an output file only in case (also with `--force`) |
 | 2 | the law is invalid or too costly; diagnostics on standard error |
 | 3 | internal or generation error: the target failed, a file could not be written, the time or memory limit was reached (also with `--check`) |
 
@@ -471,16 +476,23 @@ ends with exit 1. With `--force` the files that were there are kept aside until
 all are in place. A run that fails, also for lack of memory, takes back what it
 did: the files it put in place, those it replaced, the temporaries and the
 directories it created. An existing symbolic link in the place of an output
-file is replaced with `--force`, never written through.
+file is replaced with `--force`, never written through. A run killed while it
+writes (`SIGKILL`, the out-of-memory killer) can leave temporaries (`.tmp`) and,
+with `--force`, kept-aside files (`.old`) behind, and with `--force` a set of
+files that is partly replaced; temporaries and kept-aside files are never taken
+for output and can be removed.
 
 Runs on the same `--out` take turns: on Linux and macOS each holds a lock on
 the directory (`flock`) while it writes, and waits up to 30 seconds for another
-one. They also hold back `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGQUIT` while they
-write: such a signal ends the run once its files are all in place. On Windows
-the files are created and moved without replacing as well, but there is neither
-a lock nor held signals: two runs with `--force` at the same time can mix their
-files, and a run ended with Ctrl+C can leave some. The output has no time
-stamp, host name or path, so the same law gives the same bytes.
+one; after that it ends with exit 3 (`output-failed`) and writes nothing. A
+directory that cannot be read, or a file system without locks, is used without
+the lock. While they write they also hold back `SIGINT`, `SIGTERM`, `SIGHUP`
+and `SIGQUIT`: such a signal ends the run once its files are all in place;
+while it waits for the lock, a signal ends it at once. On
+Windows the files are created and moved without replacing as well, but there is
+neither a lock nor held signals: two runs with `--force` at the same time can
+mix their files, and a run ended with Ctrl+C can leave some. The output has no
+time stamp, host name or path, so the same law gives the same bytes.
 
 ## The library
 
