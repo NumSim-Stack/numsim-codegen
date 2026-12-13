@@ -116,8 +116,8 @@ each parameter).
 parameter with its default value. `min` and `max` are optional inclusive
 bounds: the default must lie inside them, and they are recorded for the caller
 (`<Name>.law.json`); the generated material does not enforce them. `doc` is an
-optional description of at most 256 characters. A number is a double: one outside its range, `nan` and
-`inf` are not numbers.
+optional description of at most 256 characters. A number is a double: one
+outside its range, `nan` and `inf` are not numbers.
 
 ### Canonical form
 
