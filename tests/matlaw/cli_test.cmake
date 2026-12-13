@@ -507,6 +507,22 @@ elseif(CASE STREQUAL "concurrent")
         endforeach()
     endforeach()
 
+    # A directory that may be written but not read cannot be locked: the run
+    # goes on without the lock. (Root reads everything, so nothing to see.)
+    file(MAKE_DIRECTORY "${dir}/writeonly")
+    execute_process(COMMAND chmod 0300 "${dir}/writeonly")
+    execute_process(COMMAND "${TOOL}" "${neo}" --out writeonly
+        WORKING_DIRECTORY "${dir}" RESULT_VARIABLE code
+        OUTPUT_QUIET ERROR_VARIABLE stderr)
+    execute_process(COMMAND chmod 0700 "${dir}/writeonly")
+    if(NOT code EQUAL 0)
+        message(FATAL_ERROR "a directory without read permission: exit ${code}\n${stderr}")
+    endif()
+    files_below("${dir}/writeonly" written)
+    if(NOT written STREQUAL "include;include/numsim_matlaw;${outputs}")
+        message(FATAL_ERROR "write-only directory: ${written}")
+    endif()
+
 else()
     message(FATAL_ERROR "cli_test.cmake: unknown case '${CASE}'")
 endif()

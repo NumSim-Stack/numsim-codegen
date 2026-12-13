@@ -410,7 +410,7 @@ common options: [--diagnostics-json FILE]
 | Exit code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | usage: bad arguments, unreadable input, output exists without `--force` |
+| 1 | usage: bad arguments, unreadable input, output exists without `--force`, or differs from an output file only in case (also with `--force`) |
 | 2 | the law is invalid or too costly; diagnostics on standard error |
 | 3 | internal or generation error: the target failed, a file could not be written |
 
@@ -459,16 +459,22 @@ ends with exit 1. With `--force` the files that were there are kept aside until
 all are in place. A run that fails, also for lack of memory, takes back what it
 did: the files it put in place, those it replaced, the temporaries and the
 directories it created. An existing symbolic link in the place of an output
-file is replaced with `--force`, never written through.
+file is replaced with `--force`, never written through. A run killed while it
+writes (`SIGKILL`, the out-of-memory killer) can leave temporaries (`.tmp`) and,
+with `--force`, kept-aside files (`.old`) behind, and with `--force` a set of
+files that is partly replaced; temporaries and kept-aside files are never taken
+for output and can be removed.
 
 Runs on the same `--out` take turns: on Linux and macOS each holds a lock on
 the directory (`flock`) while it writes, and waits up to 30 seconds for another
-one. They also hold back `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGQUIT` while they
-write: such a signal ends the run once its files are all in place. On Windows
-the files are created and moved without replacing as well, but there is neither
-a lock nor held signals: two runs with `--force` at the same time can mix their
-files, and a run ended with Ctrl+C can leave some. The output has no time
-stamp, host name or path, so the same law gives the same bytes.
+one; after that it ends with exit 3 (`output-failed`) and writes nothing. A
+directory that cannot be read, or a file system without locks, is used without
+the lock. While they write they also hold back `SIGINT`, `SIGTERM`, `SIGHUP`
+and `SIGQUIT`: such a signal ends the run once its files are all in place. On
+Windows the files are created and moved without replacing as well, but there is
+neither a lock nor held signals: two runs with `--force` at the same time can
+mix their files, and a run ended with Ctrl+C can leave some. The output has no
+time stamp, host name or path, so the same law gives the same bytes.
 
 ## The library
 

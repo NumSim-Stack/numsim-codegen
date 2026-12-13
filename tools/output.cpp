@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -193,19 +194,46 @@ public:
     if (m_fd >= 0) ::close(m_fd); // releases the lock
   }
 
+  // False when the lock cannot be had in time. A directory that cannot be
+  // opened for reading, or a file system without locks, is run without one:
+  // the moves that never replace a file still keep runs without --force apart.
   bool acquire(fs::path const &directory) {
-    m_fd = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (m_fd < 0) return false;
     auto const deadline = std::chrono::steady_clock::now() + lock_patience;
-    while (::flock(m_fd, LOCK_EX | LOCK_NB) != 0) {
-      if (errno != EWOULDBLOCK && errno != EINTR) return false;
-      if (std::chrono::steady_clock::now() > deadline) return false;
-      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    for (int attempt = 0; attempt < 5; ++attempt) {
+      m_fd = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+      if (m_fd < 0) return errno == EACCES;
+      while (::flock(m_fd, LOCK_EX | LOCK_NB) != 0) {
+        if (errno == ENOLCK || errno == EOPNOTSUPP || errno == ENOSYS ||
+            errno == EINVAL) {
+          release();
+          return true;
+        }
+        if ((errno != EWOULDBLOCK && errno != EINTR) ||
+            std::chrono::steady_clock::now() > deadline) {
+          release();
+          return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      }
+      // Another run may have removed the directory and made a new one.
+      if (names_same_directory(directory)) return true;
+      release();
     }
-    return true;
+    return false;
   }
 
 private:
+  void release() {
+    ::close(m_fd);
+    m_fd = -1;
+  }
+
+  bool names_same_directory(fs::path const &directory) const {
+    struct stat held{}, named{};
+    return ::fstat(m_fd, &held) == 0 && ::stat(directory.c_str(), &named) == 0 &&
+           held.st_dev == named.st_dev && held.st_ino == named.st_ino;
+  }
+
   int m_fd = -1;
 };
 
@@ -404,7 +432,8 @@ write_result write_outputs(fs::path const &root,
   std::vector<fs::path> missing;
   if (auto problem = inspect(root, files, force, missing)) return *problem;
 
-  signal_hold const held;
+  // Held while files are changed, not while waiting for the lock.
+  std::optional<signal_hold> held{std::in_place};
   journal done;
   directory_lock lock;
   try {
@@ -428,7 +457,10 @@ write_result write_outputs(fs::path const &root,
         }
       }
     }
-    if (!lock.acquire(root)) {
+    held.reset();
+    bool const locked = lock.acquire(root);
+    held.emplace();
+    if (!locked) {
       done.take_back();
       return {write_status::failed,
               "cannot lock " + root.string() + " against other runs"};
