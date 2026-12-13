@@ -320,8 +320,10 @@ that passes, 36 factors, gives a header of about 90 KB).
 
 A value of 0 lifts the limit. No law that passes the cost estimate comes near
 the default. The size is checked before any file is written, by `--check` as
-by `--out`. It is there because the compile time of generated
-code grows faster than its size.
+by `--out`. The limit covers the files the target emits (the header and the
+configuration); `matlaw_<Name>.law.json` is not counted, its size follows the
+number of parameters. It is there because the compile time of generated code
+grows faster than its size.
 
 ## Diagnostics
 
