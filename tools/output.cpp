@@ -1,8 +1,11 @@
 #include "output.h"
 
 #include <algorithm>
+#include <cctype>
+#include <chrono>
 #include <optional>
 #include <system_error>
+#include <thread>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -11,8 +14,12 @@
 #include <windows.h>
 #else
 #include <cerrno>
+#include <csignal>
 #include <cstdio>
+#include <dirent.h>
 #include <fcntl.h>
+#include <pthread.h>
+#include <sys/file.h>
 #include <unistd.h>
 #endif
 
@@ -22,8 +29,52 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// How long a run waits for another run on the same directory.
+constexpr auto lock_patience = std::chrono::seconds(30);
+
 // Attempts at a free temporary name before giving up.
 constexpr int name_attempts = 100;
+
+std::string lower(std::string text) {
+  std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
+    return static_cast<char>(std::tolower(c));
+  });
+  return text;
+}
+
+// An entry of `directory` that is `name` but for the case of its letters.
+std::string case_twin(fs::path const &directory, std::string const &name) {
+  std::string const wanted = lower(name);
+#if defined(_WIN32)
+  std::error_code ec;
+  for (fs::directory_iterator it(directory, ec), end; !ec && it != end;
+       it.increment(ec)) {
+    std::string const entry = it->path().filename().string();
+    if (entry != name && lower(entry) == wanted) return entry;
+  }
+#else
+  // Not fs::directory_iterator: libstdc++ ends the program when it runs out
+  // of memory there.
+  DIR *const d = ::opendir(directory.c_str());
+  if (!d) return {};
+  std::string found;
+  try {
+    while (dirent const *e = ::readdir(d)) {
+      std::string const entry = e->d_name;
+      if (entry != name && lower(entry) == wanted) {
+        found = entry;
+        break;
+      }
+    }
+  } catch (...) {
+    ::closedir(d);
+    throw;
+  }
+  ::closedir(d);
+  return found;
+#endif
+  return {};
+}
 
 bool occupied(fs::path const &p) {
   std::error_code ec;
@@ -34,7 +85,7 @@ bool occupied(fs::path const &p) {
 // directories below `root` to create, outermost first.
 std::optional<write_result> inspect(fs::path const &root,
                                     std::vector<output_file> const &files,
-                                    std::vector<fs::path> &missing) {
+                                    bool force, std::vector<fs::path> &missing) {
   std::error_code ec;
   missing.clear();
   if (occupied(root) && !fs::is_directory(root, ec))
@@ -56,8 +107,15 @@ std::optional<write_result> inspect(fs::path const &root,
       }
     }
     fs::path const path = root / f.relative;
-    if (occupied(path))
-      return write_result{write_status::exists, path.string() + " exists"};
+    std::string const name = path.filename().string();
+    if (auto const twin = case_twin(path.parent_path(), name); !twin.empty())
+      return write_result{write_status::exists,
+                          (path.parent_path() / twin).string() +
+                              " exists and differs from " + name +
+                              " only in case"};
+    if (occupied(path) && !force)
+      return write_result{write_status::exists,
+                          path.string() + " exists; pass --force to replace it"};
     if (fs::is_directory(fs::symlink_status(path, ec)))
       return write_result{write_status::failed,
                           path.string() + " is a directory"};
@@ -68,6 +126,18 @@ std::optional<write_result> inspect(fs::path const &root,
 #if defined(_WIN32)
 
 unsigned long process_id() { return GetCurrentProcessId(); }
+
+// Without an advisory lock: runs on one directory are kept apart by the
+// moves that never replace a file (without --force).
+class directory_lock {
+public:
+  bool acquire(fs::path const &) { return true; }
+};
+
+class signal_hold {
+public:
+  signal_hold() {} // console signals are not held on Windows
+};
 
 enum class create_status { created, taken, failed };
 
@@ -104,9 +174,60 @@ move_status move_new(fs::path const &from, fs::path const &to) {
              : move_status::failed;
 }
 
+// Keeps the entry at `path` under `backup`; false if that name is taken.
+bool keep_aside(fs::path const &path, fs::path const &backup) {
+  return MoveFileExW(path.c_str(), backup.c_str(), 0) != 0;
+}
+
 #else
 
 unsigned long process_id() { return static_cast<unsigned long>(getpid()); }
+
+// An advisory lock on the output directory, held until destruction.
+class directory_lock {
+public:
+  directory_lock() = default;
+  directory_lock(directory_lock const &) = delete;
+  directory_lock &operator=(directory_lock const &) = delete;
+  ~directory_lock() {
+    if (m_fd >= 0) ::close(m_fd); // releases the lock
+  }
+
+  bool acquire(fs::path const &directory) {
+    m_fd = ::open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (m_fd < 0) return false;
+    auto const deadline = std::chrono::steady_clock::now() + lock_patience;
+    while (::flock(m_fd, LOCK_EX | LOCK_NB) != 0) {
+      if (errno != EWOULDBLOCK && errno != EINTR) return false;
+      if (std::chrono::steady_clock::now() > deadline) return false;
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+    return true;
+  }
+
+private:
+  int m_fd = -1;
+};
+
+// Holds back the signals that end a run while files are put in place.
+class signal_hold {
+public:
+  signal_hold() {
+    sigset_t held;
+    sigemptyset(&held);
+    for (int const s : {SIGINT, SIGTERM, SIGHUP, SIGQUIT}) sigaddset(&held, s);
+    m_active = pthread_sigmask(SIG_BLOCK, &held, &m_before) == 0;
+  }
+  signal_hold(signal_hold const &) = delete;
+  signal_hold &operator=(signal_hold const &) = delete;
+  ~signal_hold() {
+    if (m_active) pthread_sigmask(SIG_SETMASK, &m_before, nullptr);
+  }
+
+private:
+  sigset_t m_before{};
+  bool m_active = false;
+};
 
 enum class create_status { created, taken, failed };
 
@@ -148,6 +269,15 @@ move_status move_new(fs::path const &from, fs::path const &to) {
   return move_status::moved;
 }
 
+// Keeps the entry at `path` under `backup`; false if that name is taken. A
+// second name keeps `path` in place until it is replaced.
+bool keep_aside(fs::path const &path, fs::path const &backup) {
+  if (::linkat(AT_FDCWD, path.c_str(), AT_FDCWD, backup.c_str(), 0) == 0)
+    return true;
+  if (errno == EEXIST) return false;
+  return ::rename(path.c_str(), backup.c_str()) == 0; // no hard links here
+}
+
 #endif
 
 // `.<file>.<process>-<n>.<suffix>` beside `path`.
@@ -163,6 +293,7 @@ fs::path beside(fs::path const &path, int n, char const *suffix) {
 struct journal {
   struct entry {
     fs::path path;
+    fs::path backup; // what was at `path` before, if anything
     bool done = false;
   };
   std::vector<entry> directories; // created, outermost first
@@ -172,8 +303,13 @@ struct journal {
   // Never allocates: it may run because memory ran out.
   void take_back() noexcept {
     std::error_code ec;
-    for (auto it = files.rbegin(); it != files.rend(); ++it)
-      if (it->done) fs::remove(it->path, ec);
+    for (auto it = files.rbegin(); it != files.rend(); ++it) {
+      if (!it->done) continue;
+      if (it->backup.empty())
+        fs::remove(it->path, ec);
+      else
+        fs::rename(it->backup, it->path, ec);
+    }
     for (auto const &t : temporaries)
       if (t.done) fs::remove(t.path, ec);
     for (auto it = directories.rbegin(); it != directories.rend(); ++it)
@@ -182,16 +318,23 @@ struct journal {
     temporaries.clear();
     directories.clear();
   }
+
+  void forget_backups() noexcept {
+    std::error_code ec;
+    for (auto const &f : files)
+      if (f.done && !f.backup.empty()) fs::remove(f.backup, ec);
+  }
 };
 
-write_result write_all(fs::path const &root,
-                       std::vector<output_file> const &files, journal &done) {
+write_result write_locked(fs::path const &root,
+                          std::vector<output_file> const &files, bool force,
+                          journal &done) {
   std::error_code ec;
-  // Another run may have written since the first look.
+  // Another run may have written while this one waited for the lock.
   std::vector<fs::path> missing;
-  if (auto problem = inspect(root, files, missing)) return *problem;
+  if (auto problem = inspect(root, files, force, missing)) return *problem;
   for (auto const &directory : missing) {
-    auto &d = done.directories.emplace_back(journal::entry{directory, false});
+    auto &d = done.directories.emplace_back(journal::entry{directory, {}, false});
     d.done = fs::create_directory(directory, ec) && !ec;
     if (!d.done)
       return {write_status::failed, "cannot create " + directory.string()};
@@ -217,14 +360,36 @@ write_result write_all(fs::path const &root,
   done.files.reserve(files.size());
   for (std::size_t i = 0; i < files.size(); ++i) {
     auto &f = done.files.emplace_back(
-        journal::entry{root / files[i].relative, false});
+        journal::entry{root / files[i].relative, {}, false});
     auto &temporary = done.temporaries[i];
-    auto const status = move_new(temporary.path, f.path);
-    if (status == move_status::taken)
-      return {write_status::exists,
-              f.path.string() + " was written by another run"};
-    if (status != move_status::moved)
+    if (!force || !occupied(f.path)) {
+      auto const status = move_new(temporary.path, f.path);
+      if (status == move_status::taken)
+        return {write_status::exists,
+                f.path.string() + " was written by another run; pass --force "
+                                  "to replace it"};
+      if (status != move_status::moved)
+        return {write_status::failed, "cannot write " + f.path.string()};
+      f.done = true;
+      temporary.done = false;
+      continue;
+    }
+    for (int n = 0; n < name_attempts && f.backup.empty(); ++n) {
+      fs::path candidate = beside(f.path, n, ".old");
+      if (!occupied(candidate) && keep_aside(f.path, candidate))
+        f.backup = std::move(candidate);
+    }
+    if (f.backup.empty())
+      return {write_status::failed, "cannot replace " + f.path.string()};
+    fs::rename(temporary.path, f.path, ec);
+    if (ec) {
+      // The backup may have taken the place of the file: put it back.
+      if (!occupied(f.path))
+        fs::rename(f.backup, f.path, ec);
+      else
+        fs::remove(f.backup, ec);
       return {write_status::failed, "cannot write " + f.path.string()};
+    }
     f.done = true;
     temporary.done = false;
   }
@@ -234,12 +399,14 @@ write_result write_all(fs::path const &root,
 } // namespace
 
 write_result write_outputs(fs::path const &root,
-                           std::vector<output_file> const &files) {
+                           std::vector<output_file> const &files, bool force) {
   // Look first: nothing is created before every path is known to be good.
   std::vector<fs::path> missing;
-  if (auto problem = inspect(root, files, missing)) return *problem;
+  if (auto problem = inspect(root, files, force, missing)) return *problem;
 
+  signal_hold const held;
   journal done;
+  directory_lock lock;
   try {
     std::error_code ec;
     if (!occupied(root)) {
@@ -251,7 +418,7 @@ write_result write_outputs(fs::path const &root,
       }
       done.directories.reserve(chain.size());
       for (auto it = chain.rbegin(); it != chain.rend(); ++it)
-        done.directories.push_back({*it, false});
+        done.directories.push_back({*it, {}, false});
       for (auto &d : done.directories) {
         // Another run may create it at the same time: then it is not ours.
         d.done = fs::create_directory(d.path, ec);
@@ -261,8 +428,17 @@ write_result write_outputs(fs::path const &root,
         }
       }
     }
-    auto result = write_all(root, files, done);
-    if (result.status != write_status::ok) done.take_back();
+    if (!lock.acquire(root)) {
+      done.take_back();
+      return {write_status::failed,
+              "cannot lock " + root.string() + " against other runs"};
+    }
+    auto result = write_locked(root, files, force, done);
+    if (result.status != write_status::ok) {
+      done.take_back();
+      return result;
+    }
+    done.forget_backups();
     return result;
   } catch (...) {
     done.take_back();

@@ -384,7 +384,7 @@ generation.
 ## The tool
 
 ```
-numsim_matlaw LAW.matlaw --out DIR [--target numsim_material]
+numsim_matlaw LAW.matlaw --out DIR [--target numsim_material] [--force]
               [--max-output-bytes N] [common options]
 numsim_matlaw LAW.matlaw --check [--max-output-bytes N] [common options]
 numsim_matlaw LAW.matlaw --print-canonical [common options]
@@ -400,6 +400,7 @@ common options: [--diagnostics-json FILE]
 |---|---|
 | `--out DIR` | generate into `DIR` (created when missing) |
 | `--target T` | the target; `numsim_material` is the only one and the default |
+| `--force` | replace output files that exist; without it they are an error and nothing is written |
 | `--check` | check the law, derive stress and tangent and generate the material in memory, with the limits of `--out`; writes nothing |
 | `--max-output-bytes N` | see [Limits](#limits) |
 | `--print-canonical` | print the canonical form on standard output |
@@ -409,7 +410,7 @@ common options: [--diagnostics-json FILE]
 | Exit code | Meaning |
 |---|---|
 | 0 | done |
-| 1 | usage: bad arguments, unreadable input, output exists |
+| 1 | usage: bad arguments, unreadable input, output exists without `--force` |
 | 2 | the law is invalid or too costly; diagnostics on standard error |
 | 3 | internal or generation error: the target failed, a file could not be written |
 
@@ -448,17 +449,26 @@ device name.
 
 The tool writes nowhere else, and all or nothing. Before anything is created
 every path is checked: a directory below `--out` that is a symbolic link or
-not a directory is an error (exit 3), as is an existing output file, also a
-symbolic link (exit 1). The files are written under new temporary names beside
-their places (`.<file>.<process>-<n>.tmp`, never an existing name, never
-through a link) and moved into place when all are complete. A move never
-replaces a file, so a file that another run wrote in the meantime is kept and
-the run ends with exit 1. A run that fails, also for lack of memory, takes back
-what it did: the files it put in place, the temporaries and the directories it
-created. A run ended by a signal can leave its temporaries behind, and the
-files it has put in place; the temporaries are never taken for output and can
-be removed. The output has no time stamp, host name or path, so the same law
-gives the same bytes.
+not a directory is an error (exit 3), as is an existing file that differs from
+an output file only in the case of its letters (exit 1, also with `--force`).
+The files are written under new temporary names beside their places
+(`.<file>.<process>-<n>.tmp`, never an existing name, never through a link) and
+moved into place when all are complete. Without `--force` a move never replaces
+a file, so a file that another run wrote in the meantime is kept and the run
+ends with exit 1. With `--force` the files that were there are kept aside until
+all are in place. A run that fails, also for lack of memory, takes back what it
+did: the files it put in place, those it replaced, the temporaries and the
+directories it created. An existing symbolic link in the place of an output
+file is replaced with `--force`, never written through.
+
+Runs on the same `--out` take turns: on Linux and macOS each holds a lock on
+the directory (`flock`) while it writes, and waits up to 30 seconds for another
+one. They also hold back `SIGINT`, `SIGTERM`, `SIGHUP` and `SIGQUIT` while they
+write: such a signal ends the run once its files are all in place. On Windows
+the files are created and moved without replacing as well, but there is neither
+a lock nor held signals: two runs with `--force` at the same time can mix their
+files, and a run ended with Ctrl+C can leave some. The output has no time
+stamp, host name or path, so the same law gives the same bytes.
 
 ## The library
 

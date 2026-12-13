@@ -1,8 +1,8 @@
 // numsim_matlaw: turns a material-law document (.matlaw) into generated
 // material code. See docs/matlaw.md.
 //
-// Exit codes: 0 ok, 1 usage (arguments, unreadable input, existing output),
-// 2 invalid law, 3 internal or generation error.
+// Exit codes: 0 ok, 1 usage (arguments, unreadable input, existing output
+// without --force), 2 invalid law, 3 internal or generation error.
 
 #include "detail.h"
 #include "output.h"
@@ -50,7 +50,7 @@ constexpr std::size_t default_max_output_bytes = 262144;
 
 constexpr char const *usage_text =
     "usage:\n"
-    "  numsim_matlaw LAW.matlaw --out DIR [--target numsim_material]\n"
+    "  numsim_matlaw LAW.matlaw --out DIR [--target numsim_material] [--force]\n"
     "                [--max-output-bytes N] [common options]\n"
     "  numsim_matlaw LAW.matlaw --check [--max-output-bytes N] [common options]\n"
     "  numsim_matlaw LAW.matlaw --print-canonical [common options]\n"
@@ -71,6 +71,7 @@ struct options {
   std::size_t max_output_bytes = default_max_output_bytes;
   bool has_law = false;
   bool has_out = false;
+  bool force = false;
   bool check = false;
   bool describe = false;
   bool print_canonical = false;
@@ -110,6 +111,8 @@ std::optional<std::string> parse_arguments(int argc, char **argv, options &o) {
       o.check = true;
     } else if (arg == "--print-canonical") {
       o.print_canonical = true;
+    } else if (arg == "--force") {
+      o.force = true;
     } else if (arg == "--target") {
       if (!value(o.target)) return "--target needs a value";
     } else if (arg == "--out") {
@@ -322,7 +325,7 @@ std::optional<int> generate(matlaw::law const &law, options const &o,
 
 int write(matlaw::law const &law, options const &o, session &run,
           std::vector<output_file> const &files) {
-  auto const written = numsim_matlaw::write_outputs(o.out_dir, files);
+  auto const written = numsim_matlaw::write_outputs(o.out_dir, files, o.force);
   if (written.status == numsim_matlaw::write_status::exists) {
     std::cerr << "numsim_matlaw: " << written.message << "\n";
     return run.finish(exit_usage);
@@ -370,6 +373,7 @@ int run(int argc, char **argv) {
   if (modes > 1)
     return usage_error("--out, --check and --print-canonical exclude each "
                        "other");
+  if (o.force && !o.has_out) return usage_error("--force needs --out");
   if (std::find(supported_targets.begin(), supported_targets.end(), o.target) ==
       supported_targets.end())
     return usage_error("unknown target '" + o.target + "'");
