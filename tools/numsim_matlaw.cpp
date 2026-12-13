@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <exception>
 #include <filesystem>
 #include <fstream>
@@ -45,17 +46,20 @@ constexpr std::array<std::string_view, 1> supported_targets{"numsim_material"};
 // "numsim_matlaw/matlaw_<Name>.h" with <out>/include on the include path.
 constexpr std::string_view header_directory = "include/numsim_matlaw";
 
+constexpr std::size_t default_max_output_bytes = 262144;
+
 constexpr char const *usage_text =
     "usage:\n"
     "  numsim_matlaw LAW.matlaw --out DIR [--target numsim_material]\n"
-    "                [common options]\n"
-    "  numsim_matlaw LAW.matlaw --check [common options]\n"
+    "                [--max-output-bytes N] [common options]\n"
+    "  numsim_matlaw LAW.matlaw --check [--max-output-bytes N] [common options]\n"
     "  numsim_matlaw LAW.matlaw --print-canonical [common options]\n"
     "  numsim_matlaw --describe\n"
     "  numsim_matlaw --help | --version\n"
     "\n"
     "common options: [--diagnostics-json FILE]\n"
-    "LAW.matlaw may be `-` for standard input.\n"
+    "LAW.matlaw may be `-` for standard input. A limit of 0 is no limit;\n"
+    "the default is 262144 bytes for one generated file.\n"
     "exit codes: 0 ok, 1 usage, 2 invalid law, 3 internal or generation "
     "error\n";
 
@@ -64,6 +68,7 @@ struct options {
   std::string target = "numsim_material";
   std::string out_dir;
   std::string diagnostics_json;
+  std::size_t max_output_bytes = default_max_output_bytes;
   bool has_law = false;
   bool has_out = false;
   bool check = false;
@@ -87,6 +92,14 @@ std::optional<std::string> parse_arguments(int argc, char **argv, options &o) {
       into = argv[++i];
       return true;
     };
+    // A plain non-negative number in full.
+    auto const number = [&](auto &into) -> bool {
+      std::string text;
+      if (!value(text) || text.empty() || text.front() == '-') return false;
+      auto const r =
+          std::from_chars(text.data(), text.data() + text.size(), into);
+      return r.ec == std::errc{} && r.ptr == text.data() + text.size();
+    };
     if (arg == "--help" || arg == "-h") {
       o.help = true;
     } else if (arg == "--version") {
@@ -104,6 +117,9 @@ std::optional<std::string> parse_arguments(int argc, char **argv, options &o) {
       o.has_out = true;
     } else if (arg == "--diagnostics-json") {
       if (!value(o.diagnostics_json)) return "--diagnostics-json needs a value";
+    } else if (arg == "--max-output-bytes") {
+      if (!number(o.max_output_bytes))
+        return "--max-output-bytes needs a number of bytes";
     } else if (arg.size() > 1 && arg.starts_with("-")) {
       return "unknown option '" + std::string(arg) + "'";
     } else if (o.has_law) {
@@ -161,6 +177,8 @@ std::string describe_json() {
          ", \"derivative_cost\": " + std::to_string(lim::derivative_cost) +
          ", \"derived_nodes\": " + std::to_string(lim::derived_nodes) +
          "},\n";
+  out += "  \"defaults\": {\"max_output_bytes\": " +
+         std::to_string(default_max_output_bytes) + "},\n";
   out += "  \"exit_codes\": {\"0\": \"ok\", \"1\": \"usage\", \"2\": \"invalid "
          "law\", \"3\": \"internal or generation error\"}\n";
   out += "}\n";
@@ -247,6 +265,15 @@ std::optional<int> generate(matlaw::law const &law, options const &o,
         run.error("generation-failed",
                   "the target produced an unexpected file name");
         return exit_internal;
+      }
+      if (o.max_output_bytes != 0 && f.contents.size() > o.max_output_bytes) {
+        run.error("law-too-costly",
+                  "the generated " + f.filename + " would have " +
+                      std::to_string(f.contents.size()) +
+                      " bytes; the limit is " +
+                      std::to_string(o.max_output_bytes) +
+                      " (--max-output-bytes)");
+        return exit_invalid_law;
       }
       bool const header =
           f.kind == numsim::codegen::EmittedFile::Kind::Header;

@@ -306,6 +306,16 @@ stress and tangent have more than 100000 distinct operations (some 6 MB of
 code) is refused with `law-too-costly` after they are derived, by the library
 as by the tool.
 
+`numsim_matlaw` adds a limit of its own run:
+
+| Limit | Default | Option | When reached |
+|---|---|---|---|
+| size of one generated file | 262144 bytes | `--max-output-bytes N` | `law-too-costly`, exit 2, nothing written |
+
+A value of 0 lifts the limit. The size is checked before any file is written,
+by `--check` as by `--out`. It is there because the compile time of generated
+code grows faster than its size.
+
 ## Diagnostics
 
 A diagnostic has a severity (`error` or `warning`), a code, the file, a
@@ -348,7 +358,7 @@ generation.
 | `expression-too-long` | an expression exceeds its limit of bytes or tokens |
 | `nesting-too-deep` | an expression exceeds its nesting limit |
 | `law-too-large` | the expressions together, or the law with its definitions written out, exceed their limits |
-| `law-too-costly` | the estimated cost of stress and tangent, or their size once derived, exceeds its limit |
+| `law-too-costly` | the estimated cost of stress and tangent, their size once derived, or the size of a generated file exceeds its limit |
 | `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression; the inverse of a tensor that is singular whatever `F` is; also in the derived stress and tangent |
 | `non-finite-constant` | a constant sub-expression that is not a finite number, as written or as numsim-cas computes it, also in the derived stress and tangent; the logarithm of an expression that is zero |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |
@@ -370,8 +380,8 @@ generation.
 
 ```
 numsim_matlaw LAW.matlaw --out DIR [--target numsim_material]
-              [common options]
-numsim_matlaw LAW.matlaw --check [common options]
+              [--max-output-bytes N] [common options]
+numsim_matlaw LAW.matlaw --check [--max-output-bytes N] [common options]
 numsim_matlaw LAW.matlaw --print-canonical [common options]
 numsim_matlaw --describe
 numsim_matlaw --help | --version
@@ -385,16 +395,17 @@ common options: [--diagnostics-json FILE]
 |---|---|
 | `--out DIR` | generate into `DIR` (created when missing) |
 | `--target T` | the target; `numsim_material` is the only one and the default |
-| `--check` | check the law, derive stress and tangent and generate the material in memory; writes nothing |
+| `--check` | check the law, derive stress and tangent and generate the material in memory, with the limits of `--out`; writes nothing |
+| `--max-output-bytes N` | see [Limits](#limits) |
 | `--print-canonical` | print the canonical form on standard output |
 | `--diagnostics-json FILE` | also write the diagnostics as JSON to `FILE` |
-| `--describe` | print as JSON: tool and format versions, targets, output names, kinematics, functions, limits, exit codes |
+| `--describe` | print as JSON: tool and format versions, targets, output names, kinematics, functions, limits, defaults, exit codes |
 
 | Exit code | Meaning |
 |---|---|
 | 0 | done |
 | 1 | usage: bad arguments, unreadable input, output exists |
-| 2 | the law is invalid; diagnostics on standard error |
+| 2 | the law is invalid or too costly; diagnostics on standard error |
 | 3 | internal or generation error: the target failed, a file could not be written |
 
 Diagnostics go to standard error, one per line. On success standard output
