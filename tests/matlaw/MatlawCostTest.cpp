@@ -143,8 +143,8 @@ TEST(MatlawCost, ExplosiveLawsAreRefused) {
 }
 
 // The largest product that passes is generated within the bound of the
-// library on stress and tangent. It is above the default size limit of
-// numsim_matlaw, which --check and --out apply to the generated files.
+// library on stress and tangent, and within the default size limit of
+// numsim_matlaw.
 TEST(MatlawCost, WhatPassesIsGenerated) {
   std::size_t factors = 20;
   while (parse_matlaw(with_body("energy = " + product(factors + 1) + "\n")).ok())
@@ -157,7 +157,7 @@ TEST(MatlawCost, WhatPassesIsGenerated) {
   std::size_t bytes = 0;
   for (auto const &file : NumSimMaterialTarget{}.emit(*built.model))
     bytes += file.contents.size();
-  EXPECT_LT(bytes, 2u * 1024u * 1024u);
+  EXPECT_LT(bytes, 256u * 1024u);
   std::cout << "  " << factors << " factors pass: " << bytes << " bytes\n";
 }
 
