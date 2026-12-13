@@ -453,4 +453,6 @@ std::optional<std::string> const &value_check::default_problem() const {
   return m_walker->m_default_problem;
 }
 
+std::size_t value_check::nodes() const { return m_walker->m_seen.size(); }
+
 } // namespace numsim::codegen::matlaw::detail

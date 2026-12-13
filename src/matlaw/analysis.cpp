@@ -1,5 +1,6 @@
 // Names, limits and expressions of a material law.
 #include "analysis.h"
+#include "cost.h"
 #include "expression.h"
 #include "values.h"
 
@@ -91,6 +92,7 @@ public:
     f.resolved = true;
     f.varies = true;
     f.expr = m_leaves.input();
+    f.effort = cost{1.0, 1.0, 0.0, true};
     m_symbols.emplace(std::string(deformation_gradient_symbol), std::move(f));
     declare_parameters();
     start_value_check();
@@ -115,6 +117,7 @@ private:
     std::size_t depth = 0;  // nesting with every definition expanded
     std::size_t tokens = 1; // tokens with every definition expanded
     std::optional<double> constant; // a definition that is a number
+    cost effort;            // of generating what it stands for
     std::set<std::string, std::less<>> references;
   };
 
@@ -125,6 +128,7 @@ private:
     std::size_t tokens = 0;
     std::optional<double> constant;
     bool varies = false;
+    cost effort;
     std::set<std::string, std::less<>> references;
   };
 
@@ -377,6 +381,7 @@ private:
           s.tokens = r->tokens;
           s.constant = r->constant;
           s.varies = r->varies;
+          s.effort = r->effort;
         }
         s.references = std::move(r->references);
       }
@@ -521,6 +526,19 @@ private:
                          std::to_string(limits::expanded_nesting) +
                          " nesting levels"});
     if (poisoned) return std::nullopt;
+    result.effort = estimate_cost(text, tokens, tree, [&](std::string_view name) {
+      return m_symbols.find(name)->second.effort;
+    });
+    if (result.effort.second > static_cast<double>(limits::derivative_cost))
+      return refuse({0, "law-too-costly",
+                     "stress and tangent of this would be too large to "
+                     "generate: its estimated cost of " +
+                         std::to_string(static_cast<unsigned long long>(
+                             std::min(result.effort.second, 1e18))) +
+                         " exceeds " +
+                         std::to_string(limits::derivative_cost) +
+                         "; products and quotients of many factors that "
+                         "depend on F are what grows"});
     std::vector<bound_name> names;
     for (auto const &name : result.references) {
       auto const &s = m_symbols.find(name)->second;

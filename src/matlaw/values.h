@@ -46,6 +46,9 @@ public:
   // parameters, as a message; set by the last check().
   [[nodiscard]] std::optional<std::string> const &default_problem() const;
 
+  // Distinct nodes walked so far.
+  [[nodiscard]] std::size_t nodes() const;
+
 private:
   struct walker;
   std::unique_ptr<walker> m_walker;

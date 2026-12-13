@@ -42,8 +42,8 @@ private:
 };
 
 // Stress and tangent as the target will generate them: every constant a
-// finite number. Reports the first problem, and the first that the defaults
-// of the parameters have as a warning.
+// finite number, and their size within the limit. Reports the first problem,
+// and the first that the defaults of the parameters have as a warning.
 bool check_derivatives(ConstitutiveModel const &model, model_leaves const &leaves,
                        detail::sink &out) {
   detail::tensor_h stress;
@@ -64,6 +64,13 @@ bool check_derivatives(ConstitutiveModel const &model, model_leaves const &leave
                   "in the derived stress or tangent: " + *problem);
       warned = true;
     }
+  }
+  if (values.nodes() > limits::derived_nodes) {
+    out.error("law-too-costly", {},
+              "stress and tangent have " + std::to_string(values.nodes()) +
+                  " distinct operations; the limit is " +
+                  std::to_string(limits::derived_nodes));
+    return false;
   }
   return true;
 }
