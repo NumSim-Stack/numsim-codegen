@@ -6,6 +6,7 @@ add_executable(numsim_matlaw_tests
     MatlawAnalysisTest.cpp
     MatlawTypingTest.cpp
     MatlawBuildTest.cpp
+    MatlawCostTest.cpp
     MatlawValuesTest.cpp
     )
 # The tests reach the layers below the public headers as well.
@@ -78,7 +79,7 @@ gtest_discover_tests(numsim_matlaw_memory_tests)
 
 # numsim_matlaw as a separate process: exit codes, JSON, files.
 foreach(_ncg_case IN ITEMS
-        describe check invalid_law usage generate generation_error)
+        describe check invalid_law usage generate generation_error limits)
     add_test(NAME numsim_matlaw_cli_${_ncg_case}
         COMMAND ${CMAKE_COMMAND}
             -DTOOL=$<TARGET_FILE:numsim_matlaw>

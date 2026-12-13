@@ -273,6 +273,8 @@ Of a law:
 | nesting of one expression | 64 levels |
 | nesting with the definitions written out | 128 levels |
 | size with the definitions written out | 20000 tokens |
+| estimated cost of stress and tangent | 50000 |
+| distinct operations of the derived stress and tangent | 100000 |
 
 A token is a number, a name, an operator, a bracket or a comma. A nesting
 level is a bracket, a run of unary minus signs or a chain of `^`.
@@ -281,6 +283,28 @@ The token limits bound the time of reading and checking: the work of the
 parser grows with the square of the length of a sum, so a document at the
 limits is checked in a fraction of a second, and one beyond them is refused
 without being parsed (`expression-too-long`, `law-too-large`).
+
+The cost limit bounds generation. Differentiating a product of `n` factors
+that depend on `F` twice gives code that grows with `n^2`; a chain of
+definitions that each multiply the one before with itself doubles it at every
+step. Before anything is differentiated the reader estimates the size of the
+second derivative from the expression as written: the product rule for `*`
+and `/`, the chain rule for functions and powers, sums for `+` and `-`, a
+contraction for each projection (`dev`, `sym`, `skew`, `vol`, `trans`, `tr`)
+of a tensor that depends on `F`, with every definition counted where it is
+used. Repeated factors are a power: `x*x*x` costs what `x^3` costs. A law over
+the limit is refused (`law-too-costly`). The weights are fitted to what
+numsim-cas derives for products, quotients, powers, chains of inverses inside
+projections and sums of determinants: the estimate is between one and six
+times the number of distinct operations of the derived stress and tangent. It
+knows nothing of what simplification removes, so it can refuse a law that
+would have been small (a product of 37 factors is refused, one of 36 is not).
+Laws in use are far below it: the examples have an estimate of 140 to 700.
+
+The derived stress and tangent themselves are bounded as well: a law whose
+stress and tangent have more than 100000 distinct operations (some 6 MB of
+code) is refused with `law-too-costly` after they are derived, by the library
+as by the tool.
 
 ## Diagnostics
 
@@ -324,6 +348,7 @@ generation.
 | `expression-too-long` | an expression exceeds its limit of bytes or tokens |
 | `nesting-too-deep` | an expression exceeds its nesting limit |
 | `law-too-large` | the expressions together, or the law with its definitions written out, exceed their limits |
+| `law-too-costly` | the estimated cost of stress and tangent, or their size once derived, exceeds its limit |
 | `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression; the inverse of a tensor that is singular whatever `F` is; also in the derived stress and tangent |
 | `non-finite-constant` | a constant sub-expression that is not a finite number, as written or as numsim-cas computes it, also in the derived stress and tangent; the logarithm of an expression that is zero |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |

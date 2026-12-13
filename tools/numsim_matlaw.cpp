@@ -158,6 +158,8 @@ std::string describe_json() {
          ", \"nesting\": " + std::to_string(lim::nesting) +
          ", \"expanded_nesting\": " + std::to_string(lim::expanded_nesting) +
          ", \"expanded_tokens\": " + std::to_string(lim::expanded_tokens) +
+         ", \"derivative_cost\": " + std::to_string(lim::derivative_cost) +
+         ", \"derived_nodes\": " + std::to_string(lim::derived_nodes) +
          "},\n";
   out += "  \"exit_codes\": {\"0\": \"ok\", \"1\": \"usage\", \"2\": \"invalid "
          "law\", \"3\": \"internal or generation error\"}\n";
