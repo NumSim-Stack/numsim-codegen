@@ -41,9 +41,10 @@ energy = mu/2*(I1 - 3) - mu*log(J) + lambda/2*pow(log(J), 2)
 numsim_matlaw neo_hooke.matlaw --target numsim_material --out generated
 ```
 
-writes `generated/include/numsim_matlaw/matlaw_NeoHooke.h` and
-`generated/matlaw_NeoHooke.config.json`. With `generated/include` on the
-include path the material is
+writes `generated/include/numsim_matlaw/matlaw_NeoHooke.h`,
+`generated/matlaw_NeoHooke.config.json` and
+`generated/matlaw_NeoHooke.law.json`. With `generated/include` on the include
+path the material is
 
 ```cpp
 #include "numsim_matlaw/matlaw_NeoHooke.h"
@@ -106,13 +107,17 @@ in the generated code or in a file name. The generated names carry a prefix:
 | `parameter mu` | parameter key `p_mu` (in the material and its configuration) |
 | a definition | no name of its own: it is written out where it is used |
 
+A caller finds both names in `matlaw_<Name>.law.json` (`class`, and `key` of
+each parameter).
+
 ### Parameters
 
 `parameter mu = 4 min 0 max 100 doc "shear modulus"` declares a scalar material
 parameter with its default value. `min` and `max` are optional inclusive
-bounds: the default must lie inside them. `doc` is an optional description of
-at most 256 characters. A number is a double: one outside its range, `nan` and
-`inf` are not numbers.
+bounds: the default must lie inside them, and they are recorded for the caller
+(`<Name>.law.json`); the generated material does not enforce them. `doc` is an
+optional description of at most 256 characters. A number is a double: one
+outside its range, `nan` and `inf` are not numbers.
 
 ### Canonical form
 
@@ -315,8 +320,10 @@ that passes, 36 factors, gives a header of about 90 KB).
 
 A value of 0 lifts the limit. No law that passes the cost estimate comes near
 the default. The size is checked before any file is written, by `--check` as
-by `--out`. It is there because the compile time of generated
-code grows faster than its size.
+by `--out`. The limit covers the files the target emits (the header and the
+configuration); `matlaw_<Name>.law.json` is not counted, its size follows the
+number of parameters. It is there because the compile time of generated code
+grows faster than its size.
 
 ## Diagnostics
 
@@ -414,7 +421,7 @@ Diagnostics go to standard error, one per line. On success standard output
 holds one line of JSON:
 
 ```
-{"ok": true, "law": "NeoHooke", "target": "numsim_material", "class": "matlaw_NeoHooke", "files": ["include/numsim_matlaw/matlaw_NeoHooke.h", "matlaw_NeoHooke.config.json"], "warnings": 1}
+{"ok": true, "law": "NeoHooke", "target": "numsim_material", "class": "matlaw_NeoHooke", "files": ["include/numsim_matlaw/matlaw_NeoHooke.h", "matlaw_NeoHooke.config.json", "matlaw_NeoHooke.law.json"], "warnings": 1}
 ```
 
 and for `--check`
@@ -437,6 +444,7 @@ Output files, all below `--out`:
 |---|---|
 | `include/numsim_matlaw/matlaw_<Name>.h` | the material, `numsim::materials::generated::matlaw_<Name>`; include it as `"numsim_matlaw/matlaw_<Name>.h"` with `<out>/include` on the include path |
 | `matlaw_<Name>.config.json` | an input-file entry for the material with the default parameters, keyed `p_<parameter>` |
+| `matlaw_<Name>.law.json` | format version, name, class, kinematics, target, property names, and the parameters with key, default, bounds and description |
 
 No file is named by the law alone, and the header sits in a directory of its
 own, so a law named `stdio` or `con` meets neither a standard header nor a

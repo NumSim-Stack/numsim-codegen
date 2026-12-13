@@ -202,6 +202,34 @@ bool read_input(std::string const &path, std::string &text) {
   return is && slurp(is);
 }
 
+// Parameters and fixed names of the generated material, for a caller that
+// wires or identifies it.
+std::string law_json(matlaw::law const &law, std::string_view target) {
+  std::string out = "{\n";
+  out += "  \"format\": " + std::to_string(law.version) + ",\n";
+  out += "  \"name\": " + json_string(law.name) + ",\n";
+  out += "  \"class\": " + json_string(matlaw::model_name(law.name)) + ",\n";
+  out += "  \"kinematics\": " + json_string(law.kinematics) + ",\n";
+  out += "  \"target\": " + json_string(target) + ",\n";
+  out += "  \"input\": " + json_string(matlaw::input_name) + ",\n";
+  out += "  \"stress\": " + json_string(matlaw::stress_name) + ",\n";
+  out += "  \"tangent\": " + json_string(matlaw::tangent_name) + ",\n";
+  out += "  \"parameters\": [";
+  bool first = true;
+  for (auto const &p : law.parameters) {
+    out += first ? "\n" : ",\n";
+    first = false;
+    out += "    {\"name\": " + json_string(p.name) + ", \"key\": " +
+           json_string(matlaw::parameter_key(p.name)) +
+           ", \"default\": " + matlaw::format_number(p.default_value) +
+           ", \"min\": " + (p.min ? matlaw::format_number(*p.min) : "null") +
+           ", \"max\": " + (p.max ? matlaw::format_number(*p.max) : "null") +
+           ", \"doc\": " + json_string(p.doc) + "}";
+  }
+  out += first ? "]\n}\n" : "\n  ]\n}\n";
+  return out;
+}
+
 // One run on one law: its diagnostics, and how it ends.
 class session {
 public:
@@ -288,6 +316,7 @@ std::optional<int> generate(matlaw::law const &law, options const &o,
               std::string("generation failed: ") + e.what());
     return exit_internal;
   }
+  files.push_back({fs::path(stem + ".law.json"), law_json(law, o.target)});
   return std::nullopt;
 }
 
