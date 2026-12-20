@@ -12,6 +12,7 @@
 // This is the proof the string-asserting NumSimMaterialTargetTest cannot give:
 // that the emitted code actually compiles and runs against the solver contract.
 #include <cmath>
+#include <limits>
 #include <string>
 #include <functional>
 #include <tuple>
@@ -198,6 +199,11 @@ TEST(NumSimMaterialEndToEnd, LinearEmittedScalarOutputIsCorrect) {
 }
 
 // ── Nonlinear: dα/dt = K·α² (non-constant derivative 2·K·α) ───────────────────
+
+TEST(NumSimMaterialEndToEnd, NonFiniteRateRequestsCutback) {
+  EXPECT_THROW(emitted_values<Nonlinear>("NonlinearDecay", std::numeric_limits<T>::max()),
+               numsim::materials::cutback_error);
+}
 
 TEST(NumSimMaterialEndToEnd, NonlinearRK4ConvergesToClosedForm) {
   // dα/dt = -α², α(0)=1 ⇒ α(t) = 1/(1+t), α(1) = 0.5.

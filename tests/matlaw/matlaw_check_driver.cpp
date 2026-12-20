@@ -19,6 +19,7 @@
 #include <random>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 #include <tmech/tmech.h>
@@ -82,8 +83,7 @@ struct graph {
   }
 
   // Parameters are left at the defaults written in the law.
-  template <template <typename> class Material> void add_generated() {
-    param_type p;
+  template <template <typename> class Material> void add_generated(param_type p = param_type{}) {
     p.insert<std::string>("name", "law");
     p.insert<std::string>("deformation_gradient_source", "src");
     ctx.create<Material<policy>>(p);
@@ -273,6 +273,25 @@ TEST(MatlawEndToEnd, NeoHookeFromTextMatchesTheHandWrittenMaterial) {
             << ", tangent " << worst_tangent << "\n";
   EXPECT_LT(worst_stress, 1e-10);
   EXPECT_LT(worst_tangent, 1e-10);
+}
+
+TEST(MatlawEndToEnd, InvertedAndSingularDeformationsRequestCutback) {
+  graph g;
+  g.add_generated<nm::generated::matlaw_NeoHooke>();
+  for (const T diagonal : {-1.0, 0.0}) {
+    tensor2 F = tmech::eye<T, 3, 2>();
+    F(0, 0) = diagonal;
+    EXPECT_THROW(g.evaluate(F), nm::cutback_error);
+  }
+  EXPECT_NO_THROW(g.evaluate(tensor2{tmech::eye<T, 3, 2>()}));
+}
+
+TEST(MatlawEndToEnd, NonFiniteOutputAtPositiveDeterminantRequestsCutback) {
+  graph g;
+  param_type p;
+  p.insert<T>("p_b", 0.5); // outside the domain of acosh(b)
+  g.add_generated<nm::generated::matlaw_AllFunctions>(std::move(p));
+  EXPECT_THROW(g.evaluate(tensor2{tmech::eye<T, 3, 2>()}), nm::cutback_error);
 }
 
 TEST(MatlawEndToEnd, NeoHookeMatchesFiniteDifferences) {

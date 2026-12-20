@@ -294,12 +294,34 @@ void emit_input_member(std::ostream &h, SymbolDecl const &ti) {
   h << "      numsim::materials::property_traits>& m_" << ti.name << ";\n";
 }
 
+// Keep domain failures from entering the material graph or its time integrator.
+void emit_finiteness_check(std::ostream &h, std::string const &value,
+                           std::string const &name, bool tensor) {
+  h << "    if (!";
+  if (tensor) {
+    h << "std::all_of(" << value << ".raw_data(), " << value
+      << ".raw_data() + " << value << ".size(), "
+         "[](auto component) { return std::isfinite(component); })";
+  } else {
+    h << "std::isfinite(" << value << ")";
+  }
+  h << ")\n"
+    << "      throw numsim::materials::cutback_error(\"" << name
+    << " is non-finite; check the material domain\");\n";
+}
+
 // compute()-local bindings of the tensor inputs, named like the recipe symbol.
 void emit_input_bindings(std::ostream &h,
                          std::vector<SymbolDecl> const &tensor_inputs) {
   for (auto const &ti : tensor_inputs) {
     h << "    [[maybe_unused]] const auto& " << ti.name << " = m_" << ti.name
       << ".get();\n";
+    if (ti.role == roles::DeformationGradient && ti.dim >= 2 && ti.dim <= 6) {
+      h << "    if (![](auto J) { return std::isfinite(J) && J > 0; }"
+           "(tmech::det(" << ti.name << ")))\n"
+        << "      throw numsim::materials::cutback_error(\"" << ti.name
+        << ": det F must be positive and finite\");\n";
+    }
   }
 }
 
@@ -1069,9 +1091,9 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   h << "#include \"" << contract::local_newton_include << "\"\n";
   h << "#include \"" << contract::material_ref_include << "\"\n";
   h << "#include <tmech/tmech.h>\n";
-  h << "#include <algorithm>\n";
   h << "#include <stdexcept>\n";
-  h << "#include <utility>\n\n";
+  h << "#include \"numsim-materials/core/errors.h\"\n";
+  h << "#include <algorithm>\n#include <cmath>\n#include <utility>\n\n";
   constants.emit_prologue(h);
   h << "namespace numsim::materials::generated {\n\n";
   emit_class_preamble(h, cls);
@@ -1170,7 +1192,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   // the consistent tangent) is evaluated at this state, so a non-converged root
   // would silently feed a wrong stress / wrong stiffness into the graph.
   h << "    if (!ncg_solution.converged)\n";
-  h << "      throw std::runtime_error(\"" << cls
+  h << "      throw numsim::materials::cutback_error(\"" << cls
     << "::compute: local_newton did not converge solving R(" << cur_name
     << ", inputs)=0; stress/tangent would be evaluated at a non-root state.\");\n";
   h << "    const value_type d" << cur_name
@@ -1189,6 +1211,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     << ".old_value() + d" << cur_name << ";\n";
   h << "    [[maybe_unused]] const value_type " << cur_name << " = m_"
     << cur_name << ".new_value();\n";
+  emit_finiteness_check(h, cur_name, cur_name, false);
   // #92: internal-variable updates (post-solve), after the shared temporaries
   // of every output. NOTE: outputs/residual/tangent can reference ONLY an
   // internal variable's `_old` value (bound above), never its post-update value
@@ -1200,7 +1223,9 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   // the bound_scalar/bound_tensor sets to include internal-variable currents.
   h << post_solve_decls;
   for (auto const &u : internal_updates) {
-    h << "    m_" << u.name << ".new_value() = " << u.rhs << ";\n";
+    auto const value = "m_" + u.name + ".new_value()";
+    h << "    " << value << " = " << u.rhs << ";\n";
+    emit_finiteness_check(h, value, u.name, u.is_tensor);
   }
   for (auto const &o : outputs) {
     if (o.coupling_rhs.empty()) {
@@ -1213,6 +1238,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
       h << "      m_out_" << o.name << " = " << o.rhs << ";\n";
       h << "    }\n";
     }
+    emit_finiteness_check(h, "m_out_" + o.name, o.name, o.is_tensor);
   }
   h << "  }\n\n";
 
@@ -1398,7 +1424,8 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   h << "#pragma once\n";
   h << "#include \"" << contract::material_base_include << "\"\n";
   h << "#include <tmech/tmech.h>\n";
-  h << "#include <utility>\n\n";
+  h << "#include \"numsim-materials/core/errors.h\"\n";
+  h << "#include <algorithm>\n#include <cmath>\n#include <utility>\n\n";
   constants.emit_prologue(h);
   h << "namespace numsim::materials::generated {\n\n";
   emit_class_preamble(h, cls);
@@ -1437,8 +1464,11 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   h << "  void compute() {\n";
   emit_input_bindings(h, tensor_inputs);
   if (!decls.empty()) h << decls;
-  for (std::size_t i = 0; i < outputs.size(); ++i)
-    h << "    m_out_" << outputs[i].name << " = " << rhs[i] << ";\n";
+  for (std::size_t i = 0; i < outputs.size(); ++i) {
+    auto const name = "m_out_" + outputs[i].name;
+    h << "    " << name << " = " << rhs[i] << ";\n";
+    emit_finiteness_check(h, name, outputs[i].name, true);
+  }
   if (!partial_values.empty()) {
     h << "    if (base::want_partials()) {\n";
     for (auto const &[tangent, index] : partial_values)
@@ -1752,7 +1782,8 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   h << "#pragma once\n";
   h << "#include \"" << contract::material_base_include << "\"\n";
   if (has_tensor) h << "#include <tmech/tmech.h>\n";
-  h << "#include <utility>\n\n";
+  h << "#include \"numsim-materials/core/errors.h\"\n";
+  h << "#include <algorithm>\n#include <cmath>\n#include <utility>\n\n";
   constants.emit_prologue(h);
   h << "namespace numsim::materials::generated {\n\n";
   emit_class_preamble(h, cls);
@@ -1832,6 +1863,8 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   if (!decls.empty()) h << decls;
   h << "    m_rate = " << rate_rhs << ";\n";
   h << "    m_rate_derivative = " << drate_rhs << ";\n";
+  emit_finiteness_check(h, "m_rate", "rate", false);
+  emit_finiteness_check(h, "m_rate_derivative", "rate_derivative", false);
   h << "  }\n\n";
 
   // One update callback per output (pulled independently by consumers). A tensor
@@ -1845,6 +1878,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     if (o.is_tensor) emit_input_bindings(h, tensor_inputs);
     if (!o.decls.empty()) h << o.decls;
     h << "    m_out_" << o.name << " = " << o.rhs << ";\n";
+    emit_finiteness_check(h, "m_out_" + o.name, o.name, o.is_tensor);
     h << "  }\n\n";
   }
 
