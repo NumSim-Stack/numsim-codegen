@@ -1006,9 +1006,10 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     auto const explicit_rhs = rp.tensor().apply(dsig_deps);
     auto const coupling_rhs = rp.tensor().apply(coupling);
     // dim from the operands (checked equal); rank = rank(σ) + rank(ε).
-    outputs.push_back({t.name, explicit_rhs, true, src->dim,
-                       src->rank + arg->rank, coupling_rhs,
-                       !src->role.is_symmetric || !arg->role.is_symmetric});
+    auto const rank = src->rank + arg->rank;
+    outputs.push_back({t.name, explicit_rhs, true, src->dim, rank, coupling_rhs,
+                       (rank == 2 || rank == 4) &&
+                           (!src->role.is_symmetric || !arg->role.is_symmetric)});
     has_coupled_tangent = true;
   }
   {
