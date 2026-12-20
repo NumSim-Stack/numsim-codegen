@@ -822,6 +822,7 @@ TEST(NumSimMaterialTarget, EmitsStatelessMaterial) {
   auto const files = NumSimMaterialTarget{}.emit(m);
   ASSERT_EQ(files.size(), 2u);
   auto const h = header_of(files);
+  EXPECT_EQ(h.find("unsymmetric_output"), std::string::npos);
   // One callback fills both outputs and reads the strain.
   EXPECT_NE(h.find("add_callback(&StatelessElastic::compute,\n"
                    "                       m_out_stress,\n"

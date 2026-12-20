@@ -474,11 +474,12 @@ elseif(CASE STREQUAL "limits")
     run(0 p12.matlaw --out exact --max-output-bytes ${size})
     run(0 p12.matlaw --out small)
 
-    # The time limit ends a run with exit code 3 and nothing written.
+    # Give the watchdog a budget well below the time even a fast runner takes
+    # to parse and generate this admitted product. The output must stay absent.
     product_law("${dir}/p28.matlaw" 28)
-    run(3 p28.matlaw --out late --max-output-bytes 0 --time-limit 0.02
+    run(3 p28.matlaw --out late --max-output-bytes 0 --time-limit 0.0001
         --diagnostics-json diag.json)
-    expect_match("${err}" "the time limit of 0.02 seconds was reached; nothing was written")
+    expect_match("${err}" "the time limit of (0[.]0001|1e-0?4) seconds was reached; nothing was written")
     if(EXISTS "${dir}/late")
         message(FATAL_ERROR "a run that was stopped left output behind")
     endif()
