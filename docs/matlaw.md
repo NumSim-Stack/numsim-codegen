@@ -235,9 +235,10 @@ a warning; an unused parameter is still a parameter of the material.
 
 `log`, `log10`, `sqrt`, `asin`, `acos`, `acosh`, `atanh`, a power with an
 exponent that is not an integer number, and a division by an expression of the
-parameters are generated without a domain check: outside the domain the
-material returns NaN or an infinity, it does not report an error. The reader
-says so once per such function (`unguarded-domain`). `x^-2` and
+parameters can produce NaN or infinity outside their domains. The reader
+warns once per such function (`unguarded-domain`). The numsim-materials
+target requests a cutback if a generated value is non-finite or if the
+deformation gradient has a nonpositive determinant. `x^-2` and
 `pow(x, 2.0)` have integer exponents. A divisor that depends on `F` is not
 reported, unless it is zero whatever `F` is (below).
 

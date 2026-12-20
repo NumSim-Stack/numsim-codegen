@@ -682,13 +682,13 @@ private:
           function == "pow"
               ? std::string("a power with a non-integer exponent is generated "
                             "without a domain check: a negative base gives "
-                            "NaN, not an error")
+                            "NaN")
           : function == "division"
               ? std::string("a division by an expression of the parameters is "
                             "generated without a check: a divisor of zero "
-                            "gives an infinite or NaN result, not an error")
+                            "gives an infinite or NaN result")
               : function + " is generated without a domain check: an argument "
-                           "outside its domain gives NaN, not an error");
+                           "outside its domain gives NaN");
     }
   }
 
