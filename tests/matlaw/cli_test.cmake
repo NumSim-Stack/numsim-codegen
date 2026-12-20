@@ -479,7 +479,7 @@ elseif(CASE STREQUAL "limits")
     product_law("${dir}/p28.matlaw" 28)
     run(3 p28.matlaw --out late --max-output-bytes 0 --time-limit 0.0001
         --diagnostics-json diag.json)
-    expect_match("${err}" "the time limit of 0.0001 seconds was reached; nothing was written")
+    expect_match("${err}" "the time limit of (0[.]0001|1e-0?4) seconds was reached; nothing was written")
     if(EXISTS "${dir}/late")
         message(FATAL_ERROR "a run that was stopped left output behind")
     endif()
