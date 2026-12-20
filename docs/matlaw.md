@@ -523,6 +523,13 @@ the `ConstitutiveModel` with stress and tangent derived
 throws for a mistake in a law; running out of memory is passed on as
 `std::bad_alloc`.
 
+Generated finite-strain materials require numsim-materials with unsymmetric
+output support (commit `5dc9ef0` or later). Stress is the first Piola tensor
+and the tangent retains all components of `dP_ij/dF_kl`. A graph source
+publishing `F` declares it as an unsymmetric output so derivatives may seed
+all nine entries. Rebuild material plugins against the consuming kit, which
+uses plugin interface version 2 for this contract.
+
 ## Examples
 
 `examples/matlaw/` holds the three laws below. When numsim-materials is at

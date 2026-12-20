@@ -371,7 +371,7 @@ option(NUMSIM_CODEGEN_FETCH_MATERIALS
     "CPM-fetch numsim-materials/numsim-core for the Phase B e2e gate when no \
 local checkout is present (headers only)" OFF)
 # Single source of truth.
-set(_ncg_materials_pin "37aa50bc7eddc29fff2cbb4a82f766dd4ffe6cac") # main, 2026-11-26
+set(_ncg_materials_pin "5dc9ef05d7e06c3946872280497ef06683ceb5fc") # unsymmetric graph outputs and plugin ABI 2
 set(_ncg_core_pin      "055fce46fb54dcf39288d3e855546b08b021afea") # v1.5.0; tensor history needs the numsim-core#17 fix (#92)
 
 set(_ncg_materials_inc "")

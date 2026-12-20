@@ -366,18 +366,32 @@ void check_leaves(std::string const &what, LeafCollector const &lc,
   }
 }
 
+// The graph only packs tensors of the ranks for which it has derivative layouts.
+bool unsymmetric_output(OutputDecl const &output) {
+  return output.kind == OutputDecl::Kind::Tensor &&
+         (output.rank == 2 || output.rank == 4) && !output.role.is_symmetric;
+}
+
+void emit_unsymmetric_output(std::ostream &h, std::string const &name) {
+  h << "    base::unsymmetric_output(m_out_" << name << ");\n";
+}
+
 // Constructor-body binding of one callback to the members it fills and the input
 // members it reads (numsim-materials' add_callback(...).reads(...)).
 void emit_callback_binding(std::ostream &h, std::string const &cls,
                            std::string const &callback,
                            std::vector<std::string> const &filled,
-                           std::vector<std::string> const &reads) {
+                           std::vector<std::string> const &reads,
+                           std::set<std::pair<std::string, std::string>> const &partials = {}) {
   h << "    base::add_callback(&" << cls << "::" << callback;
   for (auto const &m : filled) h << ",\n                       " << m;
   h << ")\n        .reads(";
   for (std::size_t i = 0; i < reads.size(); ++i)
     h << (i == 0 ? "" : ", ") << reads[i];
-  h << ");\n";
+  h << ")";
+  for (auto const &[output, input] : partials)
+    h << "\n        .partials(m_out_" << output << ", m_" << input << ")";
+  h << ";\n";
 }
 
 // Emitted-member uniqueness guard: every generated `m_<base>` member basename
@@ -408,6 +422,8 @@ private:
 struct TangentOperands {
   cas::expression_holder<cas::tensor_expression> stress, strain;
   std::size_t dim = 0, rank = 0;
+  bool unsymmetric = false;
+  bool second_order_pair = false;
 };
 
 TangentOperands resolve_tangent_operands(ConstitutiveModel const &model,
@@ -418,10 +434,16 @@ TangentOperands resolve_tangent_operands(ConstitutiveModel const &model,
       r.stress = std::get<cas::expression_holder<cas::tensor_expression>>(o.expr);
       r.dim = o.dim;
       r.rank = o.rank;
+      r.unsymmetric = !o.role.is_symmetric;
+      r.second_order_pair = o.rank == 2;
     }
   }
   for (auto const &in : model.inputs()) {
-    if (in.name == t.wrt_input) r.rank += in.rank;
+    if (in.name == t.wrt_input) {
+      r.rank += in.rank;
+      r.unsymmetric |= !in.role.is_symmetric;
+      r.second_order_pair &= in.rank == 2;
+    }
   }
   for (auto const &[name, h] : model.tensor_symbol_map()) {
     if (name == t.wrt_input) r.strain = h;
@@ -793,6 +815,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     // ∂σ/∂z ⊗ dz/dε, applied ONLY when the accepted increment is a root of R
     // (see `ncg_at_root` in compute()). Empty = no gating.
     std::string coupling_rhs;
+    bool unsymmetric = false;
   };
   bool has_coupled_tangent = false;
   std::vector<EmittedOutput> outputs;
@@ -845,7 +868,8 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
                     "or an internal variable's previous value."},
                    residual_tensor_rule);
       outputs.push_back(
-          {o.name, rp.tensor().apply(oexpr), true, o.dim, o.rank});
+          {o.name, rp.tensor().apply(oexpr), true, o.dim, o.rank, {},
+           unsymmetric_output(o)});
     }
   }
 
@@ -983,7 +1007,8 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     auto const coupling_rhs = rp.tensor().apply(coupling);
     // dim from the operands (checked equal); rank = rank(σ) + rank(ε).
     outputs.push_back({t.name, explicit_rhs, true, src->dim,
-                       src->rank + arg->rank, coupling_rhs});
+                       src->rank + arg->rank, coupling_rhs,
+                       !src->role.is_symmetric || !arg->role.is_symmetric});
     has_coupled_tangent = true;
   }
   {
@@ -1102,6 +1127,8 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     for (auto const &iv : internals) filled.push_back("m_" + iv.name);
     for (auto const &ti : tensor_inputs) reads.push_back("m_" + ti.name);
     emit_callback_binding(h, cls, "compute", filled, reads);
+    for (auto const &o : outputs)
+      if (o.unsymmetric) emit_unsymmetric_output(h, o.name);
   }
   h << "  }\n\n";
 
@@ -1280,7 +1307,7 @@ stateless_scope_rejection(ConstitutiveModel const &model) {
   }
   // A stress without a tangent is not a complete material for the graph.
   for (auto const &o : model.outputs()) {
-    if (!(o.role == roles::Stress)) continue;
+    if (o.role != roles::Stress && o.role != roles::FirstPiolaStress) continue;
     bool has_tangent = false;
     for (auto const &t : model.tangents())
       if (t.of_output == o.name) has_tangent = true;
@@ -1312,6 +1339,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
     std::string name;
     cas::expression_holder<cas::tensor_expression> expr;
     std::size_t dim = 0, rank = 0;
+    bool unsymmetric = false;
   };
   std::vector<StatelessOutput> outputs;
   for (auto const &o : model.outputs()) {
@@ -1320,12 +1348,19 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
     LeafCollector lc;
     lc.collect_tensor(e);
     check_leaves("output '" + o.name + "'", lc, scalar_rule, tensor_rule);
-    outputs.push_back({o.name, e, o.dim, o.rank});
+    outputs.push_back({o.name, e, o.dim, o.rank, unsymmetric_output(o)});
   }
+  std::set<std::pair<std::string, std::string>> partials;
+  std::vector<std::pair<TangentSpec const *, std::size_t>> partial_values;
   for (auto const &t : model.tangents()) {
     auto const op = resolve_tangent_operands(model, t);
+    // Graph partials for the finite-strain law share its emitted full tangent.
+    if (op.second_order_pair && op.unsymmetric &&
+        partials.emplace(t.of_output, t.wrt_input).second)
+      partial_values.emplace_back(&t, outputs.size());
     outputs.push_back(
-        {t.name, cas::diff(op.stress, op.strain), op.dim, op.rank});
+        {t.name, cas::diff(op.stress, op.strain), op.dim, op.rank,
+         (op.rank == 2 || op.rank == 4) && op.unsymmetric});
   }
 
   {
@@ -1391,7 +1426,9 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   std::vector<std::string> filled, reads;
   for (auto const &o : outputs) filled.push_back("m_out_" + o.name);
   for (auto const &ti : tensor_inputs) reads.push_back("m_" + ti.name);
-  emit_callback_binding(h, cls, "compute", filled, reads);
+  emit_callback_binding(h, cls, "compute", filled, reads, partials);
+  for (auto const &o : outputs)
+    if (o.unsymmetric) emit_unsymmetric_output(h, o.name);
   h << "  }\n\n";
 
   emit_parameters_schema(h, params, tensor_inputs, std::nullopt);
@@ -1401,6 +1438,13 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   if (!decls.empty()) h << decls;
   for (std::size_t i = 0; i < outputs.size(); ++i)
     h << "    m_out_" << outputs[i].name << " = " << rhs[i] << ";\n";
+  if (!partial_values.empty()) {
+    h << "    if (base::want_partials()) {\n";
+    for (auto const &[tangent, index] : partial_values)
+      h << "      base::partial(m_out_" << tangent->of_output << ", m_"
+        << tangent->wrt_input << ") = m_out_" << outputs[index].name << ";\n";
+    h << "    }\n";
+  }
   h << "  }\n\n";
 
   h << "private:\n";
@@ -1568,6 +1612,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     std::string name, decls, rhs;
     bool is_tensor = false;
     std::size_t dim = 0, rank = 0;
+    bool unsymmetric = false;
   };
   std::vector<EmittedOutput> outputs;
   for (auto const &o : model.outputs()) {
@@ -1638,7 +1683,8 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
       oc.reset();
       auto const orhs = hoisted(oc, op.tensor().apply(oexpr));
       outputs.push_back(
-          {o.name, oc.render_statements("    "), orhs, true, o.dim, o.rank});
+          {o.name, oc.render_statements("    "), orhs, true, o.dim, o.rank,
+           unsymmetric_output(o)});
     }
   }
 
@@ -1649,8 +1695,8 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   // identity (P_sym), so the tangent is minor-symmetric as a stress-strain
   // tangent must be.
   for (auto const &t : model.tangents()) {
-    auto const [sigma, eps, tdim, trank] = resolve_tangent_operands(model, t);
-    auto const tangent_expr = cas::diff(sigma, eps); // ∂σ/∂ε
+    auto const op = resolve_tangent_operands(model, t);
+    auto const tangent_expr = cas::diff(op.stress, op.strain); // ∂σ/∂ε
 
     CodeGenContext tc;
     CodeEmitPipeline tp(tc);
@@ -1659,7 +1705,8 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     tc.reset();
     auto const trhs = hoisted(tc, tp.tensor().apply(tangent_expr));
     outputs.push_back(
-        {t.name, tc.render_statements("    "), trhs, true, tdim, trank});
+        {t.name, tc.render_statements("    "), trhs, true, op.dim, op.rank,
+         (op.rank == 2 || op.rank == 4) && op.unsymmetric});
   }
 
   bool has_tensor = !tensor_inputs.empty();
@@ -1763,6 +1810,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     if (o.is_tensor)
       for (auto const &ti : tensor_inputs) reads.push_back("m_" + ti.name);
     emit_callback_binding(h, cls, "update_" + o.name, {"m_out_" + o.name}, reads);
+    if (o.unsymmetric) emit_unsymmetric_output(h, o.name);
   }
   h << "  }\n\n";
 

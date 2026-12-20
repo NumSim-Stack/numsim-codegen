@@ -163,6 +163,9 @@ TEST(MatlawBuild, TextAndRecipeEmitTheSameMaterial) {
       mu * (trace(C) - 3) - mu * log(J) + lambda * pow(log(J), 2);
   recipe.add_hyperelastic_potential("stress", psi, F, "tangent");
 
+  ASSERT_EQ(built.model->outputs().size(), 1u);
+  EXPECT_EQ(built.model->outputs().front().role, roles::FirstPiolaStress);
+
   auto const from_text = NumSimMaterialTarget{}.emit(*built.model);
   auto const from_recipe = NumSimMaterialTarget{}.emit(recipe);
   ASSERT_EQ(from_text.size(), from_recipe.size());

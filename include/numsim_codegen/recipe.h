@@ -95,6 +95,7 @@ namespace roles {
   inline const Role StrainIncrement     {"strain_increment",     false, true,  true,  2};
   inline const Role DeformationGradient {"deformation_gradient", false, true,  false, 2};
   inline const Role Stress              {"stress",               false, false, true,  2};
+  inline const Role FirstPiolaStress    {"first_piola_stress",   false, false, false, 2};
   inline const Role ConsistentTangent   {"consistent_tangent",   false, false, false, 4};
   inline const Role Temperature         {"temperature",          false, true,  false, 0};
   // SUPERSEDED in Phase 2.1 by ConstitutiveModel::add_*_state_variable().
@@ -968,7 +969,8 @@ public:
   // stress output (∂ψ/∂ε) and the consistent tangent (∂²ψ/∂ε² = ∂stress/∂ε),
   // both via cas::diff — the AceGen "differentiate the potential" paradigm.
   //
-  //   `stress_name`  — name of the emitted stress output (roles::Stress).
+  //   `stress_name`  — name of the emitted stress (roles::Stress for a symmetric
+  //                    input, roles::FirstPiolaStress otherwise).
   //   `energy`       — the scalar strain-energy density ψ (a tensor-to-scalar
   //                    expression built from `strain` + parameters).
   //   `strain`       — the strain input to differentiate against. MUST be a
@@ -996,7 +998,7 @@ public:
     // from the handle (rather than taking a second string) makes the stress diff
     // and the tangent diff use the same leaf by construction.
     std::string strain_name;
-    bool is_input = false;
+    SymbolDecl const *input = nullptr;
     for (auto const &sym : m_tensor_symbols) {
       if (sym.second.data().get() == strain.data().get()) {
         strain_name = sym.first;
@@ -1004,13 +1006,13 @@ public:
         // are NOT valid strains; require Category::Input specifically.
         for (auto const &in : m_inputs_cache)
           if (in.name == strain_name) {
-            is_input = true;
+            input = &in;
             break;
           }
         break;
       }
     }
-    if (!is_input) {
+    if (!input) {
       throw std::runtime_error(std::format(
           "ConstitutiveModel '{}': add_hyperelastic_potential's `strain` must be "
           "a registered tensor INPUT (the handle returned by add_tensor_input) — "
@@ -1038,7 +1040,8 @@ public:
           m_name, strain_name, strain_name));
     }
     auto stress = cas::diff(energy, strain); // σ = ∂ψ/∂ε
-    add_output(stress_name, std::move(stress), roles::Stress);
+    add_output(stress_name, std::move(stress),
+               input->role.is_symmetric ? roles::Stress : roles::FirstPiolaStress);
     // add_algorithmic_tangent validates AFTER add_output has committed; roll the
     // stress output back on throw so a bad tangent_name leaves the model unchanged
     // (strong exception guarantee) instead of half-registered.
@@ -1414,6 +1417,7 @@ private:
     check(roles::StrainIncrement,     "roles::StrainIncrement");
     check(roles::DeformationGradient, "roles::DeformationGradient");
     check(roles::Stress,              "roles::Stress");
+    check(roles::FirstPiolaStress,    "roles::FirstPiolaStress");
     check(roles::ConsistentTangent,   "roles::ConsistentTangent");
     check(roles::Temperature,         "roles::Temperature");
     check(roles::History,             "roles::History");

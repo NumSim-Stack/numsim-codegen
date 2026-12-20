@@ -25,6 +25,7 @@
 
 #include "numsim-materials/core/material_base.h"
 #include "numsim-materials/core/material_context.h"
+#include "numsim-materials/core/partial_check.h"
 #include "numsim-materials/materials/deformation_gradient_kinematics.h"
 #include "numsim-materials/materials/neo_hooke.h"
 
@@ -58,7 +59,9 @@ public:
   template <typename... Args>
   explicit source(Args &&...args)
       : base(std::forward<Args>(args)...),
-        m_value(base::template add_output<tensor>("deformation_gradient")) {}
+        m_value(base::template add_output<tensor>("deformation_gradient")) {
+    base::unsymmetric_output(m_value);
+  }
 
   static input_parameter_controller parameters() {
     return input_parameter_controller{base::parameters()};
@@ -121,6 +124,15 @@ std::vector<tensor2> admissible_gradients(std::size_t count) {
     if (tmech::det(F) > 0.3) out.push_back(F);
   }
   return out;
+}
+
+void check_graph_derivative(graph &g) {
+  const auto &derivative =
+      g.ctx.derivative<tensor4>("law", "stress", "src", "deformation_gradient");
+  g.ctx.update();
+  EXPECT_LT(relative_error(derivative, g.tangent()), 1e-12);
+  for (const auto &mismatch : nm::check_partials(g.ctx, "law"))
+    ADD_FAILURE() << mismatch;
 }
 
 tensor4 numerical_tangent(graph &g, const tensor2 &F, T h) {
@@ -198,6 +210,7 @@ void check_against_finite_differences(
     g.evaluate(F);
     const tensor2 P = g.stress();
     const tensor4 A = g.tangent();
+    check_graph_derivative(g);
     worst_tangent =
         std::max(worst_tangent, relative_error(A, numerical_tangent(g, F, 1e-6)));
     worst_stress =
@@ -281,6 +294,7 @@ TEST(MatlawEndToEnd, AllFunctionsTangentMatchesFiniteDifferences) {
   for (const tensor2 &F : admissible_gradients(5)) {
     g.evaluate(F);
     const tensor4 A = g.tangent();
+    check_graph_derivative(g);
     worst = std::max(worst, relative_error(A, numerical_tangent(g, F, 1e-6)));
   }
   std::cout << "  max relative deviation: tangent vs FD of stress " << worst
@@ -296,6 +310,7 @@ TEST(MatlawEndToEnd, AwkwardNamesCompileAndMatchFiniteDifferences) {
   for (const tensor2 &F : admissible_gradients(5)) {
     g.evaluate(F);
     const tensor4 A = g.tangent();
+    check_graph_derivative(g);
     worst = std::max(worst, relative_error(A, numerical_tangent(g, F, 1e-6)));
   }
   std::cout << "  max relative deviation: tangent vs FD of stress " << worst
