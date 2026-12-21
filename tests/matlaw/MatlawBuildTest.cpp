@@ -133,8 +133,10 @@ TEST(MatlawBuild, ModelOfTheNeoHookeExample) {
   EXPECT_EQ(model.inputs()[0].name, "deformation_gradient");
   EXPECT_EQ(model.inputs()[0].rank, 2u);
   EXPECT_EQ(model.inputs()[0].dim, 3u);
-  ASSERT_EQ(model.outputs().size(), 1u);
-  EXPECT_EQ(model.outputs()[0].name, "stress");
+  ASSERT_EQ(model.outputs().size(), 2u);
+  EXPECT_EQ(model.outputs()[0].name, "strain_energy"
+  );
+  EXPECT_EQ(model.outputs()[1].name, "stress");
   ASSERT_EQ(model.tangents().size(), 1u);
   EXPECT_EQ(model.tangents()[0].name, "tangent");
   EXPECT_EQ(model.tangents()[0].of_output, "stress");
@@ -161,10 +163,11 @@ TEST(MatlawBuild, TextAndRecipeEmitTheSameMaterial) {
   auto const J = det(F);
   auto const psi =
       mu * (trace(C) - 3) - mu * log(J) + lambda * pow(log(J), 2);
+  recipe.add_output("strain_energy", psi, Role{"strain_energy_density", false, false, false, 0});
   recipe.add_hyperelastic_potential("stress", psi, F, "tangent");
 
-  ASSERT_EQ(built.model->outputs().size(), 1u);
-  EXPECT_EQ(built.model->outputs().front().role, roles::FirstPiolaStress);
+  ASSERT_EQ(built.model->outputs().size(), 2u);
+  EXPECT_EQ(built.model->outputs()[1].role, roles::FirstPiolaStress);
 
   auto const from_text = NumSimMaterialTarget{}.emit(*built.model);
   auto const from_recipe = NumSimMaterialTarget{}.emit(recipe);
