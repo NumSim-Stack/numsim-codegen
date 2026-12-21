@@ -137,7 +137,8 @@ TEST(MatlawValues, DefaultsOutsideTheDomain) {
 
 // What the derivatives add is checked when stress and tangent are derived: a
 // diagnostic, never a number the emitter cannot write. The derivative of c^x
-// holds log(c), that of sqrt(x) a division by sqrt(x).
+// holds log(c); differentiating a finite coefficient times dot(F) can overflow
+// the doubled coefficient even though every primal constant is finite.
 TEST(MatlawValues, DerivativesHaveFiniteConstants) {
   for (auto const &[body, code] :
        std::vector<std::pair<std::string_view, std::string_view>>{
@@ -145,8 +146,7 @@ TEST(MatlawValues, DerivativesHaveFiniteConstants) {
             "non-finite-constant"},
            {"energy = tr(F) + pow(tr(identity_tensor(3, 2)) - 5, det(F))\n",
             "non-finite-constant"},
-           {"parameter mu = 1\nenergy = mu*dot(F) + sqrt(tr(skew(F))^2 + 0)\n",
-            "division-by-zero"}}) {
+           {"energy = 1e308*dot(F)\n", "non-finite-constant"}}) {
     SCOPED_TRACE(body);
     auto const r = parse_matlaw(with_body(std::string(body)), "doc.matlaw");
     ASSERT_TRUE(r.ok());
@@ -157,6 +157,43 @@ TEST(MatlawValues, DerivativesHaveFiniteConstants) {
     EXPECT_EQ(errors[0].code, code) << format_diagnostic(errors[0]);
     EXPECT_TRUE(errors[0].message.starts_with("in the derived stress"));
   }
+}
+
+// trace(skew(F)) is identically zero. Its retained primal operations must
+// contribute zero to stress and tangent, without a spurious 0/0 diagnostic.
+TEST(MatlawValues, ZeroSkewTraceDoesNotChangeDerivedStressAndTangent) {
+  auto const baseline = parse_matlaw(
+      with_body("parameter mu = 1\nenergy = mu*dot(F)\n"), "doc.matlaw");
+  auto const zero_term = parse_matlaw(
+      with_body(
+          "parameter mu = 1\nenergy = mu*dot(F) + sqrt(tr(skew(F))^2 + 0)\n"),
+      "doc.matlaw");
+  ASSERT_TRUE(baseline.ok());
+  ASSERT_TRUE(zero_term.ok());
+  auto const baseline_model = build_model(*baseline.document, "doc.matlaw");
+  auto const zero_term_model = build_model(*zero_term.document, "doc.matlaw");
+  ASSERT_TRUE(baseline_model.ok());
+  ASSERT_TRUE(zero_term_model.ok());
+  ASSERT_EQ(baseline_model.model->outputs().size(), 2u);
+  ASSERT_EQ(zero_term_model.model->outputs().size(), 2u);
+  ASSERT_EQ(baseline_model.model->outputs()[1].name, stress_name);
+  ASSERT_EQ(zero_term_model.model->outputs()[1].name, stress_name);
+  ASSERT_EQ(baseline_model.model->tensor_symbol_map().size(), 1u);
+  ASSERT_EQ(zero_term_model.model->tensor_symbol_map().size(), 1u);
+  ASSERT_EQ(baseline_model.model->tensor_symbol_map().front().first, input_name);
+  ASSERT_EQ(zero_term_model.model->tensor_symbol_map().front().first, input_name);
+  using tensor_h = cas::expression_holder<cas::tensor_expression>;
+  auto const baseline_stress =
+      std::get<tensor_h>(baseline_model.model->outputs()[1].expr);
+  auto const zero_term_stress =
+      std::get<tensor_h>(zero_term_model.model->outputs()[1].expr);
+  EXPECT_TRUE(baseline_stress == zero_term_stress);
+  EXPECT_TRUE(
+      cas::diff(baseline_stress,
+                baseline_model.model->tensor_symbol_map().front().second) ==
+      cas::diff(zero_term_stress,
+                zero_term_model.model->tensor_symbol_map().front().second));
+  EXPECT_FALSE(NumSimMaterialTarget{}.emit(*zero_term_model.model).empty());
 }
 
 // What the derivatives compute at the defaults of the parameters: a warning,
