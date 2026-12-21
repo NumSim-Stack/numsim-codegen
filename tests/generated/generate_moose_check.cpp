@@ -13,8 +13,7 @@
 //                           the driver, issue #12 stretch)
 //   2. MooseTangentCheck  — nonlinear stress + consistent tangent →
 //                           RankFourTensor / _Jacobian_mult wiring
-//   3. MooseSpectralCheck — stress = log(C) → the spectral-runtime include
-//                           path (numsim_codegen/runtime/spectral.h)
+//   3. MooseSpectralCheck — stress = log(C) → the direct tmech spectral API
 //   4. MooseNewtonCheck   — scalar state variable + in-function local Newton
 //                           → stateful properties, _dt, initQpStatefulProperties
 //                           (value-checked in the driver)
@@ -108,11 +107,10 @@ int main(int argc, char *argv[]) {
       return rc;
   }
 
-  // ── Recipe 3: spectral stress (runtime-include path) ─────────────────
+  // ── Recipe 3: spectral stress (direct tmech path) ─────────────────
   //
   // stress = log(C) lowers through the spectral decomposition, so the emitted
-  // .C must pull in <numsim_codegen/runtime/spectral.h> — the include-gating
-  // logic this recipe locks down at the compile level.
+  // .C must compile using the shared tmech spectral API directly.
   {
     ConstitutiveModel model("MooseSpectralCheck");
     auto C = model.add_tensor_input("C", 3, 2, roles::Strain);

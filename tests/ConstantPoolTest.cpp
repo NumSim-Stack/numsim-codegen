@@ -149,7 +149,9 @@ TEST(ConstantPool, StatelessMaterialHoistsIdentityConstants) {
       << h;
   EXPECT_NE(h.find("    tmech::tensor<value_type, 3, 4> c"), std::string::npos)
       << h;
-  EXPECT_NE(h.find("    value_type c"), std::string::npos) << h;
+  // The updated CAS folds the scalar half to an inline literal. No scalar
+  // pool member is needed when every remaining pooled value is a tensor.
+  EXPECT_NE(body.find("0.5 * m_mu"), std::string::npos) << body;
   EXPECT_NE(h.find("    static auto get() -> constants const & {\n"
                    "      static constants const instance{};\n"),
             std::string::npos)

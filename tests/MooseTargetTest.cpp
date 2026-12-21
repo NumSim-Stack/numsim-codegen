@@ -154,9 +154,8 @@ TEST(StandaloneCxxTarget, EmitsSingleHeader) {
 
 namespace numsim::codegen {
 
-// Spectral materials pull the shipped tmech-only runtime header into the .C
-// source, keyed on actual emitted usage (#105 slice 1).
-TEST(MooseTarget, SpectralSourceIncludesRuntimeHeader) {
+// Spectral materials call the shared tmech numerical API directly.
+TEST(MooseTarget, SpectralSourceUsesTmechDirectly) {
   MooseMaterialTarget target;
   auto files = target.emit(build_spectral_stress());
   std::string source;
@@ -164,11 +163,9 @@ TEST(MooseTarget, SpectralSourceIncludesRuntimeHeader) {
     if (f.kind == EmittedFile::Kind::Source)
       source = f.contents;
   ASSERT_FALSE(source.empty());
-  EXPECT_NE(source.find("#include <numsim_codegen/runtime/spectral.h>"),
-            std::string::npos)
+  EXPECT_EQ(source.find("numsim_codegen/runtime/"), std::string::npos)
       << source;
-  EXPECT_NE(source.find("numsim::codegen::rt::spectral_decompose"),
-            std::string::npos);
+  EXPECT_NE(source.find(".decompose_ascending()"), std::string::npos);
 }
 
 // issue #143: app_name is embedded in the generated
@@ -254,7 +251,7 @@ TEST(MooseTarget, SourceEmitsLayoutStaticAsserts) {
       << source;
 }
 
-// A non-spectral material must NOT drag in the spectral header.
+// Neither spectral nor ordinary materials need a Codegen runtime header.
 TEST(MooseTarget, NonSpectralSourceOmitsRuntimeHeader) {
   MooseMaterialTarget target;
   auto files = target.emit(build_linear_elastic_shear());

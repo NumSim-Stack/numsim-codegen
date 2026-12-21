@@ -1,5 +1,11 @@
 # Spectral lowering scope — eigenvalue / eigenprojection / isotropic / divided-difference (#105)
 
+> Archived design proposal. The implemented runtime now delegates ascending
+> eigendecomposition and confluent divided differences directly to tmech.
+> The inline numeric helpers proposed below are not current implementation
+> instructions; see [the current contract and numerical upgrade](README.md#status).
+
+
 ## Goal
 Lower the CAS **spectral node set** to generated tmech C++ so finite-strain,
 spectrally-defined constitutive models (`log(A)`, `sqrt(A)`, `exp(A)` of a

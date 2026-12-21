@@ -1,13 +1,12 @@
 // Tests for the spectral emit handlers (#105): eigenvalue, eigenprojection,
 // eigenvector, the isotropic primal value f(A)=Σf(λ_i)E_i, and the confluent
-// divided difference — plus the shared-decomposition interning and the shipped
-// runtime helper (ascending decomposition + divided-difference math).
+// divided difference — plus the shared-decomposition interning and the shared
+// direct tmech API (ascending decomposition + divided-difference math).
 
 #include <numsim_codegen/code_emit/codegen_context.h>
 #include <numsim_codegen/code_emit/scalar_code_emit.h>
 #include <numsim_codegen/code_emit/tensor_code_emit.h>
 #include <numsim_codegen/code_emit/tensor_to_scalar_code_emit.h>
-#include <numsim_codegen/runtime/spectral.h>
 
 #include <numsim_cas/tensor/isotropic_kind.h>
 #include <numsim_cas/tensor/tensor_definitions.h>
@@ -63,8 +62,8 @@ TEST(SpectralCodeEmit, EigenvalueReadsSharedDecomposition) {
   f.t2s.apply(ev);
   auto r = f.ctx.render_statements();
 
-  EXPECT_NE(r.find("numsim::codegen::rt::spectral_decompose("
-                   "tmech::tensor<double, 3, 2>(A))"),
+  EXPECT_NE(r.find("tmech::eigen_decomposition(tmech::sym("
+                   "tmech::tensor<double, 3, 2>(A))).decompose_ascending()"),
             std::string::npos)
       << r;
   EXPECT_NE(r.find(".eigenvalues[1]"), std::string::npos) << r;
@@ -102,7 +101,7 @@ TEST(SpectralCodeEmit, SharedDecompositionEmittedOncePerArgument) {
   f.tensor.apply(cas::make_expression<cas::tensor_eigenvector>(f.A, 2));
   auto r = f.ctx.render_statements();
 
-  EXPECT_EQ(count(r, "spectral_decompose("), 1u)
+  EXPECT_EQ(count(r, ".decompose_ascending()"), 1u)
       << "all spectral quantities over the same A must share one "
          "decomposition\n"
       << r;
@@ -119,19 +118,19 @@ TEST(SpectralCodeEmit, DistinctArgumentsGetDistinctDecompositions) {
   f.t2s.apply(eA);
   f.t2s.apply(eB);
   auto r = f.ctx.render_statements();
-  EXPECT_EQ(count(r, "spectral_decompose("), 2u) << r;
+  EXPECT_EQ(count(r, ".decompose_ascending()"), 2u) << r;
 }
 
-// ─── Divided difference (slice 4): emits a runtime-helper call ─────────
+// ─── Divided difference: emits a direct tmech call ─────────
 TEST(SpectralCodeEmit, DividedDifferenceEmitsHelperCall) {
   Fixture f;
   auto dd = cas::make_expression<cas::tensor_to_scalar_divided_difference>(
       f.A, cas::isotropic_kind::log, std::vector<std::size_t>{0, 1});
   f.t2s.apply(dd);
   auto r = f.ctx.render_statements();
-  EXPECT_EQ(count(r, "spectral_decompose("), 1u) << r;
-  EXPECT_NE(r.find("numsim::codegen::rt::divided_difference("
-                   "numsim::codegen::rt::scalar_fn::log, "
+  EXPECT_EQ(count(r, ".decompose_ascending()"), 1u) << r;
+  EXPECT_NE(r.find("tmech::confluent_divided_difference("
+                   "tmech::isotropic_function_kind::log, "
                    "std::array<double, 2>{"),
             std::string::npos)
       << r;
@@ -147,7 +146,7 @@ TEST(SpectralCodeEmit, DividedDifferenceConfluentIndices) {
       f.A, cas::isotropic_kind::sqrt, std::vector<std::size_t>{1, 1, 2});
   f.t2s.apply(dd);
   auto r = f.ctx.render_statements();
-  EXPECT_NE(r.find("scalar_fn::sqrt"), std::string::npos) << r;
+  EXPECT_NE(r.find("isotropic_function_kind::sqrt"), std::string::npos) << r;
   EXPECT_NE(r.find("std::array<double, 3>{"), std::string::npos) << r;
 }
 
@@ -160,7 +159,7 @@ TEST(SpectralCodeEmit, IsotropicValueEmitsSpectralSum) {
   auto r = f.ctx.render_statements();
 
   // dim 3 ⇒ three spectral terms, one shared decomposition, std::log per λ_i.
-  EXPECT_EQ(count(r, "spectral_decompose("), 1u) << r;
+  EXPECT_EQ(count(r, ".decompose_ascending()"), 1u) << r;
   EXPECT_EQ(count(r, "std::log("), 3u) << r;
   EXPECT_EQ(count(r, "tmech::otimes("), 3u) << r;
   EXPECT_EQ(count(r, ".eigenvalues["), 3u) << r;
@@ -178,13 +177,13 @@ TEST(SpectralCodeEmit, IsotropicValueUsesRequestedKind) {
   EXPECT_EQ(r.find("std::log("), std::string::npos) << r;
 }
 
-// The emitted formula's MATH, exercised directly through the runtime helper:
+// The emitted formula's MATH, exercised directly through tmech:
 // L = Σ log(λ_i) E_i then exp of that reconstructs A (exp(log A) = A).
 TEST(SpectralRuntime, IsotropicLogExpRoundTrips) {
   tmech::tensor<double, 3, 2> A;
   A = {4.0, 1.0, 0.0, 1.0, 3.0, 0.0, 0.0, 0.0, 2.0}; // SPD, distinct eigs
   auto isofn = [](auto const &X, auto f) {
-    auto d = rt::spectral_decompose(X);
+    auto d = tmech::eigen_decomposition(tmech::sym(X)).decompose_ascending();
     tmech::tensor<double, 3, 2> out;
     for (std::size_t i = 0; i < 3; ++i)
       out += f(d.eigenvalues[i]) *
@@ -196,32 +195,39 @@ TEST(SpectralRuntime, IsotropicLogExpRoundTrips) {
   EXPECT_TRUE(tmech::almost_equal(back, A, 1e-12));
 }
 
-// ─── Divided-difference helper math (mirrors numsim-cas confluent_dd) ──
+// ─── Shared divided-difference API ──
 TEST(SpectralRuntime, DividedDifferenceValues) {
-  using rt::divided_difference;
-  using rt::scalar_fn;
+  using tmech::confluent_divided_difference;
+  using tmech::isotropic_function_kind;
   // Distinct pair: (log b − log a)/(b − a).
-  EXPECT_NEAR(divided_difference(scalar_fn::log, std::array{2.0, 5.0}),
+  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::log,
+                                           std::array{2.0, 5.0}),
               (std::log(5.0) - std::log(2.0)) / (5.0 - 2.0), 1e-12);
   // Coincident pair → f'(λ): log'(2) = 1/2.
-  EXPECT_NEAR(divided_difference(scalar_fn::log, std::array{2.0, 2.0}), 0.5,
-              1e-12);
+  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::log,
+                                           std::array{2.0, 2.0}),
+              0.5, 1e-12);
   // Triple coincident → f''(λ)/2!: log''(2)/2 = (−1/4)/2 = −1/8.
-  EXPECT_NEAR(divided_difference(scalar_fn::log, std::array{2.0, 2.0, 2.0}),
+  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::log,
+                                           std::array{2.0, 2.0, 2.0}),
               -0.125, 1e-12);
   // exp is its own derivative at all orders → [exp;x,x] = exp(x).
-  EXPECT_NEAR(divided_difference(scalar_fn::exp, std::array{1.5, 1.5}),
+  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::exp,
+                                           std::array{1.5, 1.5}),
               std::exp(1.5), 1e-12);
   // Order-independence (helper sorts): [f;a,b] == [f;b,a].
-  EXPECT_NEAR(divided_difference(scalar_fn::sqrt, std::array{4.0, 9.0}),
-              divided_difference(scalar_fn::sqrt, std::array{9.0, 4.0}), 1e-15);
+  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::sqrt,
+                                           std::array{4.0, 9.0}),
+              confluent_divided_difference(isotropic_function_kind::sqrt,
+                                           std::array{9.0, 4.0}),
+              1e-15);
 }
 
 // ─── Runtime helper: ascending eigenvalues, correct projectors ─────────
 TEST(SpectralRuntime, SpectralDecomposeSortsAscending) {
   tmech::tensor<double, 3, 2> A;
   A = {9.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 5.0}; // eigs {9,2,5}
-  auto d = rt::spectral_decompose(A);
+  auto d = tmech::eigen_decomposition(tmech::sym(A)).decompose_ascending();
   EXPECT_NEAR(d.eigenvalues[0], 2.0, 1e-12);
   EXPECT_NEAR(d.eigenvalues[1], 5.0, 1e-12);
   EXPECT_NEAR(d.eigenvalues[2], 9.0, 1e-12);
@@ -231,6 +237,18 @@ TEST(SpectralRuntime, SpectralDecomposeSortsAscending) {
     recon +=
         d.eigenvalues[i] * tmech::otimes(d.eigenvectors[i], d.eigenvectors[i]);
   EXPECT_TRUE(tmech::almost_equal(recon, A, 1e-12));
+}
+
+TEST(SpectralCodeEmit, InvalidDividedDifferenceIndicesFailBeforeEmission) {
+  for (auto indices : {std::vector<std::size_t>{}, std::vector<std::size_t>{3},
+                       std::vector<std::size_t>{0, 3}}) {
+    Fixture fixture;
+    auto invalid =
+        cas::make_expression<cas::tensor_to_scalar_divided_difference>(
+            fixture.A, cas::isotropic_kind::log, std::move(indices));
+    EXPECT_THROW(fixture.t2s.apply(invalid), std::runtime_error);
+    EXPECT_TRUE(fixture.ctx.render_statements().empty());
+  }
 }
 
 } // namespace

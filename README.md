@@ -51,6 +51,25 @@ tensors) with exact tangents including eigenvalue coalescence; an
 end-to-end gate that runs generated materials through the real
 numsim-materials solver.
 
+Generated spectral materials use tmech directly for ascending symmetric
+eigendecomposition and confluent divided differences. They need tmech and the
+standard library at run time, with no numsim-codegen or numsim-cas runtime
+headers. Regenerate previously emitted spectral sources to replace calls to the
+removed Codegen runtime helpers. The CAS retains symbolic nodes and its
+evaluation cache; tmech owns the shared numerical algorithms and coincidence
+convention. Use the supported
+tmech dependency revision when compiling generated materials: individual
+eigenvectors and projectors at repeated eigenvalues are basis-dependent,
+while isotropic values and tangents are basis-invariant.
+
+The shared runtime also adopts tmech's corrected 2D repeated-eigenvalue solver.
+For `A = 2 I`, generated `log(A)` now returns `log(2) I`; the former CAS-pinned
+tmech solver incorrectly returned eigenvalues `(1, 1)` and hence zero for this
+case. This is an intentional numerical correction, covered by an independent
+generated-code regression and CAS/generated equivalence checks. Regenerate and
+revalidate affected materials when upgrading rather than expecting identical
+results from the older solver.
+
 Not yet: MOOSE stateful (history) properties, Kuhn-Tucker/inequality
 switches in lowered return maps, tensor-valued Newton unknowns, the
 Abaqus/ANSYS/LS-DYNA targets.

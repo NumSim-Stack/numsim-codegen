@@ -174,6 +174,19 @@ public:
     m_result = register_temp("std::tan(" + apply(v.expr()) + ")");
   }
 
+  // Required by the scalar visitor interface of the updated CAS dependency.
+  void operator()(cas::scalar_sinh const &v) override {
+    m_result = register_temp("std::sinh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(cas::scalar_cosh const &v) override {
+    m_result = register_temp("std::cosh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(cas::scalar_tanh const &v) override {
+    m_result = register_temp("std::tanh(" + apply(v.expr()) + ")");
+  }
+
   void operator()(cas::scalar_asin const &v) override {
     m_result = register_temp("std::asin(" + apply(v.expr()) + ")");
   }
