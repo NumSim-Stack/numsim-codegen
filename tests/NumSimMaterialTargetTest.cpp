@@ -964,14 +964,16 @@ TEST(NumSimMaterialTarget, RejectsStatelessStatefulInputRole) {
       << msg;
 }
 
-// The tensor kind is judged before the missing tangent, so the first message
-// is the final one.
-TEST(NumSimMaterialTarget, ScalarStressOutputIsReportedAsNotATensor) {
+// Output kind and role are checked before the missing tangent.
+TEST(NumSimMaterialTarget, RejectsStatelessScalarStressOutput) {
   ConstitutiveModel m("ScalarStress");
   auto c = m.add_parameter("c", 1.0);
   m.add_output("stress", c + c, roles::Stress);
   auto const msg = emit_throw_message(m);
-  EXPECT_NE(msg.find("'stress' is not a tensor"), std::string::npos) << msg;
+  EXPECT_NE(msg.find("output 'stress' must be a tensor or a scalar with role "
+                     "strain_energy_density"),
+            std::string::npos)
+      << msg;
 }
 
 TEST(NumSimMaterialTarget, RejectsStatelessScalarOutput) {
@@ -979,7 +981,10 @@ TEST(NumSimMaterialTarget, RejectsStatelessScalarOutput) {
   auto c = m.add_parameter("c", 1.0);
   m.add_output("twice", c + c);
   auto const msg = emit_throw_message(m);
-  EXPECT_NE(msg.find("'twice' is not a tensor"), std::string::npos) << msg;
+  EXPECT_NE(msg.find("output 'twice' must be a tensor or a scalar with role "
+                     "strain_energy_density"),
+            std::string::npos)
+      << msg;
 }
 
 TEST(NumSimMaterialTarget, RejectsStatelessScalarInput) {
