@@ -64,7 +64,9 @@ and projection representation; generated derivatives call the shared callable
 DD API, which reuses the isotropic scalar function’s derivative methods. Native
 tensor `.derivative()` and `.second_derivative()` lowering is deferred until
 the symbolic representation preserves those operations explicitly. tmech owns
-the shared numerical algorithms and coincidence convention. Use the supported
+the shared numerical algorithms: native tensor derivatives and low-order DDs
+use the same stable kernels near repeated eigenvalues, while built-in higher
+orders use clustered Taylor expansions. Use the supported
 tmech dependency revision when compiling generated materials: individual
 eigenvectors and projectors at repeated eigenvalues are basis-dependent,
 while isotropic values and tangents are basis-invariant.

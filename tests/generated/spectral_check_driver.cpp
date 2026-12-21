@@ -137,3 +137,38 @@ TEST(SpectralE2E, NestedNativePrimalsOwnTheirStorageAndSymmetrizeInput) {
   EXPECT_TRUE(tmech::almost_equal(spectral_check::nested_2(B),
                                  tmech::eval(tmech::sym(B)), 1e-12));
 }
+
+// 100-decimal Hermite references for a=double(2-h), b=double(2+h):
+// [f;a,a,b,b] = (f'(a)+f'(b)-2*(f(b)-f(a))/(b-a))/(b-a)^2.
+// This formula is evaluated at high precision to avoid cancellation in the
+// reference, independently of tmech's clustered Taylor implementation.
+TEST(SpectralE2E, GeneratedThirdDividedDifferencesStayAccurateNearCoalescence) {
+  struct Reference {
+    double h, log_value, exp_value, sqrt_value;
+  };
+  const Reference references[] = {
+      {0.001, 0.041666679166670016, 1.2315094729727145, 0.01104854587290922},
+      {0.0001, 0.041666666791666661, 1.2315093510532846, 0.011048543480208492},
+      {1e-05, 0.041666666667916664, 1.2315093498340901, 0.011048543456281493},
+      {1e-06, 0.041666666666679161, 1.2315093498218983, 0.011048543456042221},
+      {1e-07, 0.041666666666666796, 1.2315093498217762, 0.01104854345603983},
+      {1e-08, 0.041666666666666671, 1.2315093498217751, 0.011048543456039806},
+  };
+  for (auto const &r : references) {
+    const tmech::tensor<double, 2, 2> A{2 - r.h, 0., 0., 2 + r.h};
+    EXPECT_NEAR(spectral_check::hencky_log_2_dd3(A)[1], r.log_value,
+                2e-14 * std::abs(r.log_value)) << "h=" << r.h;
+    EXPECT_NEAR(spectral_check::hencky_exp_2_dd3(A)[1], r.exp_value,
+                2e-14 * std::abs(r.exp_value)) << "h=" << r.h;
+    EXPECT_NEAR(spectral_check::hencky_sqrt_2_dd3(A)[1], r.sqrt_value,
+                2e-14 * std::abs(r.sqrt_value)) << "h=" << r.h;
+  }
+}
+
+TEST(SpectralE2E, GeneratedExponentialDifferencesStayAccurateNearZero) {
+  // 100-decimal references at the exact binary64 input nodes.
+  const tmech::tensor<double, 3, 2> A{0., 0., 0., 0., 1e-9, 0., 0., 0., 2e-9};
+  EXPECT_NEAR(spectral_check::hencky_exp_3_dd2(A), 0.50000000050000004, 1e-14);
+  const tmech::tensor<double, 2, 2> B{0., 0., 0., 2e-9};
+  EXPECT_NEAR(spectral_check::hencky_exp_2_dd3(B)[1], 0.16666666683333334, 1e-14);
+}

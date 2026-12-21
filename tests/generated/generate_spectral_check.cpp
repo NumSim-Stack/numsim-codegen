@@ -102,6 +102,17 @@ static void emit_kind(
        << " const &A) {\n"
        << dd_context.render_statements("  ") << "  return {" << diagonal_name
        << ", " << mixed_name << "};\n}\n\n";
+  numsim::codegen::CodeGenContext dd2_context;
+  numsim::codegen::CodeEmitPipeline dd2_pipeline(dd2_context);
+  dd2_context.register_symbol_tensor(A, "A");
+  auto second = make_expression<tensor_to_scalar_divided_difference>(
+      A, kind, Dim == 3 ? std::vector<std::size_t>{0, 1, 2}
+                       : std::vector<std::size_t>{0, 0, 1});
+  auto second_name = dd2_pipeline.t2s().apply(second);
+  defs << "inline double " << fn << "_dd2(" << TT << " const &A) {\n"
+       << dd2_context.render_statements("  ") << "  return " << second_name
+       << ";\n}\n\n";
+
   tensor_to_scalar_evaluator<double> dd_evaluator;
 
   for (auto const &[nm, Aval] : cases) {

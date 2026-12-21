@@ -54,8 +54,8 @@ TEST(SpectralAdapter, DividedDifferenceMatchesCas) {
   expect_agree(std::array{2.0, 5.0, 5.0}, "one_then_two");
   expect_agree(std::array{1.0, 1.0, 4.0, 4.0}, "pair_pair");
 
-  // Near-coincident, straddling the sqrt(eps) tolerance boundary — the case
-  // where a mismatched guard/constant would surface first.
+  // Near-coincident samples on both sides of the former sqrt(eps) band.
+  // Low-order calls now use the same stable kernels as native tensors.
   expect_agree(std::array{2.0, 2.0 + 1e-9}, "within_tol");
   expect_agree(std::array{2.0, 2.0 + 1e-6}, "just_outside_tol");
 
