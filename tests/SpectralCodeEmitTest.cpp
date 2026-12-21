@@ -10,6 +10,8 @@
 
 #include <numsim_cas/tensor/isotropic_kind.h>
 #include <numsim_cas/tensor/tensor_definitions.h>
+#include <numsim_cas/tensor/tensor_diff.h>
+#include <numsim_cas/tensor/tensor_isotropic_functions.h>
 #include <numsim_cas/tensor/wrappers/tensor_eigenprojection.h>
 #include <numsim_cas/tensor/wrappers/tensor_eigenvector.h>
 #include <numsim_cas/tensor/wrappers/tensor_isotropic_function.h>
@@ -20,6 +22,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <stdexcept>
@@ -152,22 +155,84 @@ TEST(SpectralCodeEmit, DividedDifferenceConfluentIndices) {
 
 // Isotropic values stay native and own their evaluated storage.
 TEST(SpectralCodeEmit, IsotropicValueUsesNativeFunctions) {
-  for (auto const &[kind, fn] :
-       {std::pair{cas::isotropic_kind::log, "log"},
-        std::pair{cas::isotropic_kind::exp, "exp_sym"},
-        std::pair{cas::isotropic_kind::sqrt, "sqrt"}}) {
+  for (auto kind : {cas::isotropic_kind::log, cas::isotropic_kind::exp,
+                    cas::isotropic_kind::sqrt}) {
     Fixture f;
     auto value =
         cas::make_expression<cas::tensor_isotropic_function>(f.A, kind);
     f.tensor.apply(value);
     auto const r = f.ctx.render_statements();
-    EXPECT_NE(r.find(std::string("tmech::tensor<double, 3, 2>(tmech::") + fn +
-                     "(tmech::sym(A)))"),
+    EXPECT_NE(r.find("tmech::isotropic_tensor_function("), std::string::npos)
+        << r;
+    EXPECT_NE(r.find("tmech::isotropic_" + std::string(cas::name(kind)) + "{}"),
               std::string::npos)
         << r;
-    EXPECT_EQ(r.find(".decompose_ascending()"), std::string::npos) << r;
+    EXPECT_EQ(count(r, "auto "), 3u) << r;
+    EXPECT_EQ(count(r, ".decompose_ascending()"), 1u) << r;
     EXPECT_EQ(r.find("tmech::otimes("), std::string::npos) << r;
   }
+}
+
+// Actual CAS differentiation must retain native operations at every order,
+// regardless of whether values or derivatives are emitted first.
+TEST(SpectralCodeEmit, NativeDerivativesShareMutableWrapperAtEveryOrder) {
+  for (auto kind : {cas::isotropic_kind::log, cas::isotropic_kind::exp,
+                    cas::isotropic_kind::sqrt}) {
+    for (bool reverse : {false, true}) {
+      Fixture f;
+      std::vector<cas::expression_holder<cas::tensor_expression>> values{
+          cas::make_expression<cas::tensor_isotropic_function>(f.A, kind)};
+      for (int n = 1; n <= 4; ++n)
+        values.push_back(cas::diff(values.back(), f.A));
+      if (reverse)
+        std::reverse(values.begin(), values.end());
+      for (auto const &value : values)
+        f.tensor.apply(value);
+      auto const r = f.ctx.render_statements();
+      EXPECT_EQ(count(r, "tmech::isotropic_tensor_function("), 1u) << r;
+      EXPECT_EQ(r.find("const auto"), std::string::npos) << r;
+      EXPECT_EQ(count(r, ".decompose_ascending()"), 1u) << r;
+      EXPECT_EQ(r.find("confluent_divided_difference"), std::string::npos) << r;
+      for (int n = 1; n <= 4; ++n) {
+        EXPECT_EQ(count(r, ".derivative<" + std::to_string(n) + ">()"), 1u)
+            << r;
+      }
+    }
+  }
+}
+
+TEST(SpectralCodeEmit, NativeWrappersDistinguishKindAndArgumentAndReset) {
+  Fixture f;
+  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
+  f.ctx.register_symbol_tensor(B, "B");
+  for (auto const &argument : {f.A, B})
+    for (auto kind : {cas::isotropic_kind::log, cas::isotropic_kind::sqrt})
+      f.tensor.apply(
+          cas::make_expression<cas::tensor_isotropic_function>(argument, kind));
+  auto const r = f.ctx.render_statements();
+  EXPECT_EQ(count(r, "tmech::isotropic_log{}"), 2u) << r;
+  EXPECT_EQ(count(r, "tmech::isotropic_sqrt{}"), 2u) << r;
+  EXPECT_EQ(count(r, "tmech::isotropic_tensor_function("), 4u) << r;
+  EXPECT_EQ(count(r, "tmech::sym("), 2u) << r;
+  f.ctx.reset();
+  f.tensor.apply(cas::log(f.A));
+  EXPECT_EQ(count(f.ctx.render_statements(), "tmech::isotropic_log{}"), 1u);
+}
+
+TEST(SpectralCodeEmit,
+     NativeKindsAndExplicitSpectralNodesShareOneDecomposition) {
+  Fixture f;
+  f.tensor.apply(cas::log(f.A));
+  f.tensor.apply(cas::sqrt(f.A));
+  f.tensor.apply(cas::diff(cas::log(f.A), f.A));
+  f.t2s.apply(cas::make_expression<cas::tensor_to_scalar_divided_difference>(
+      f.A, cas::isotropic_kind::exp, std::vector<std::size_t>{0, 1}));
+  f.tensor.apply(cas::make_expression<cas::tensor_eigenprojection>(f.A, 1));
+  auto const r = f.ctx.render_statements();
+  EXPECT_EQ(count(r, ".decompose_ascending()"), 1u) << r;
+  EXPECT_EQ(count(r, "tmech::isotropic_tensor_function("), 2u) << r;
+  EXPECT_EQ(count(r, ".derivative<1>()"), 1u) << r;
+  EXPECT_EQ(count(r, "confluent_divided_difference("), 1u) << r;
 }
 
 // Exercise the native operations used by emitted primal values.

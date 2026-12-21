@@ -172,3 +172,64 @@ TEST(SpectralE2E, GeneratedExponentialDifferencesStayAccurateNearZero) {
   const tmech::tensor<double, 2, 2> B{0., 0., 0., 2e-9};
   EXPECT_NEAR(spectral_check::hencky_exp_2_dd3(B)[1], 0.16666666683333334, 1e-14);
 }
+
+namespace {
+template <std::size_t Rank, typename Derivative, typename Previous>
+void check_higher_finite_differences(Derivative derivative, Previous previous) {
+  for (auto const &A : {tmech::tensor<double, 2, 2>{4., .7, .3, 3.},
+                        tmech::tensor<double, 2, 2>{2., 0., 0., 2.},
+                        tmech::tensor<double, 2, 2>{2., 0., 0., 2. + 1e-9}}) {
+    auto const result = derivative(A);
+    constexpr double step = 2e-5;
+    for (std::size_t component = 0; component < 4; ++component) {
+      auto plus = A, minus = A;
+      plus.raw_data()[component] += step;
+      minus.raw_data()[component] -= step;
+      auto const vp = previous(plus), vm = previous(minus);
+      for (std::size_t i = 0; i < tmech::tensor<double, 2, Rank - 2>::size();
+           ++i) {
+        double const fd = (vp.raw_data()[i] - vm.raw_data()[i]) / (2 * step);
+        EXPECT_NEAR(result.raw_data()[4 * i + component], fd,
+                    2e-6 * std::max(1.0, std::abs(fd)))
+            << "rank=" << Rank << " component=" << component << " output=" << i;
+      }
+    }
+  }
+}
+} // namespace
+
+TEST(SpectralE2E, GeneratedHigherDerivativesMatchFiniteDifferences) {
+  auto log_first = [](auto const &A) {
+    tmech::tensor<double, 2, 2> value;
+    tmech::tensor<double, 2, 4> tangent;
+    spectral_check::hencky_log_2(A, value, tangent);
+    return tangent;
+  };
+  auto exp_first = [](auto const &A) {
+    tmech::tensor<double, 2, 2> value;
+    tmech::tensor<double, 2, 4> tangent;
+    spectral_check::hencky_exp_2(A, value, tangent);
+    return tangent;
+  };
+  auto sqrt_first = [](auto const &A) {
+    tmech::tensor<double, 2, 2> value;
+    tmech::tensor<double, 2, 4> tangent;
+    spectral_check::hencky_sqrt_2(A, value, tangent);
+    return tangent;
+  };
+  check_higher_finite_differences<6>(spectral_check::log_d2_dim2, log_first);
+  check_higher_finite_differences<6>(spectral_check::exp_d2_dim2, exp_first);
+  check_higher_finite_differences<6>(spectral_check::sqrt_d2_dim2, sqrt_first);
+  check_higher_finite_differences<8>(spectral_check::log_d3_dim2,
+                                     spectral_check::log_d2_dim2);
+  check_higher_finite_differences<8>(spectral_check::exp_d3_dim2,
+                                     spectral_check::exp_d2_dim2);
+  check_higher_finite_differences<8>(spectral_check::sqrt_d3_dim2,
+                                     spectral_check::sqrt_d2_dim2);
+  check_higher_finite_differences<10>(spectral_check::fourth_log,
+                                      spectral_check::log_d3_dim2);
+  check_higher_finite_differences<10>(spectral_check::fourth_exp,
+                                      spectral_check::exp_d3_dim2);
+  check_higher_finite_differences<10>(spectral_check::fourth_sqrt,
+                                      spectral_check::sqrt_d3_dim2);
+}

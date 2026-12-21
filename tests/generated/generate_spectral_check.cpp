@@ -1,13 +1,11 @@
-// Slice-5 end-to-end generator (#105): lower the isotropic value f(A) and its
-// spectral tangent d f(A)/dA to tmech-only C++ via the codegen emitters, and
-// bake CAS-evaluator reference values. Emits a header exposing
+// End-to-end generator: lower isotropic values and native Frechet derivatives
+// to tmech-only C++ via the codegen emitters, and bake CAS-evaluator references.
+// Emits a header exposing
 // run_spectral_check(), which the driver asserts returns 0.
 //
-// This is the compile-and-run gate the string-asserting unit tests can't be: it
-// proves the emitted value AND tangent are syntactically valid, tmech-only C++
-// that matches the evaluator numerically — for log/exp/sqrt, in dim 2 and 3,
-// and including at eigenvalue coalescence (b=I), where the divided-difference
-// guard must take the analytic-limit branch instead of producing NaN.
+// Compile-and-run coverage includes log/exp/sqrt in dimensions two and three,
+// repeated eigenvalues, derivatives through order three against CAS, and a
+// fourth derivative against independent scalar closed forms.
 
 #include <numsim_codegen/code_emit/code_emit_pipeline.h>
 #include <numsim_codegen/code_emit/codegen_context.h>
@@ -159,6 +157,96 @@ static void emit_kind(
   }
 }
 
+// Differentiate real CAS expressions and compile the resulting high-order
+// native calls, retaining value and all orders in the same context/wrapper.
+// Compare every component against the independently evaluated CAS expression.
+template <std::size_t Dim, std::size_t Order>
+static void emit_derivatives(
+    std::ostream &defs, std::ostream &checks, tensor_evaluator<double> &ev,
+    std::string const &fn, isotropic_kind kind,
+    std::vector<std::pair<std::string, tmech::tensor<double, Dim, 2>>> const
+        &cases) {
+  auto A = make_expression<tensor>("A", Dim, 2);
+  auto value = make_iso(A, kind);
+  numsim::codegen::CodeGenContext ctx;
+  numsim::codegen::CodeEmitPipeline pipe(ctx);
+  ctx.register_symbol_tensor(A, "A");
+  std::vector<std::string> intermediates{pipe.tensor().apply(value)};
+  for (std::size_t n = 1; n <= Order; ++n) {
+    value = diff(value, A);
+    intermediates.push_back(pipe.tensor().apply(value));
+  }
+  auto const result = pipe.tensor().apply(value);
+  auto const dim = std::to_string(Dim);
+  auto const type = "tmech::tensor<double, " + dim + ", " +
+                    std::to_string(2 + 2 * Order) + ">";
+  defs << "inline " << type << " " << fn << "(tmech::tensor<double, " << dim
+       << ", 2> const &A) {\n" << ctx.render_statements("  ");
+  for (auto const &intermediate : intermediates)
+    defs << "  (void)" << intermediate << ";\n";
+  defs << "  return " << result << ";\n}\n\n";
+  for (auto const &[name, input] : cases) {
+    ev.set(A, data_from<Dim>(input));
+    auto reference_holder = ev.apply(value);
+    auto const &reference =
+        static_cast<tensor_data<double, Dim, 2 + 2 * Order> const &>(
+            *reference_holder)
+            .data();
+    checks << "  { // " << fn << " / " << name << "\n    tmech::tensor<double, "
+           << dim << ", 2> A; A = {";
+    for (std::size_t i = 0; i < Dim * Dim; ++i)
+      checks << (i ? ", " : "") << input.raw_data()[i];
+    checks << "};\n    auto result = " << fn << "(A);\n"
+           << "    const double reference[] = {";
+    constexpr std::size_t count =
+        tmech::tensor<double, Dim, 2 + 2 * Order>::size();
+    for (std::size_t i = 0; i < count; ++i)
+      checks << (i ? ", " : "") << reference.raw_data()[i];
+    checks << "};\n    for (std::size_t i = 0; i < " << count << "; ++i)\n"
+           << "      if (!std::isfinite(result.raw_data()[i]) || "
+              "std::abs(result.raw_data()[i] - reference[i]) > "
+              "1e-8 * std::max(1.0, std::abs(reference[i]))) ++fails;\n  }\n";
+  }
+}
+
+// Rank ten exceeds the CAS evaluator's rank-eight policy. Still compile the
+// fourth actual symbolic derivative, and check its diagonal component against
+// a closed-form scalar derivative at A=2I.
+static void emit_fourth(std::ostream &defs, std::ostream &checks,
+                        isotropic_kind kind) {
+  auto A = make_expression<tensor>("A", 2, 2);
+  auto value = make_iso(A, kind);
+  for (int n = 0; n < 4; ++n)
+    value = diff(value, A);
+  numsim::codegen::CodeGenContext ctx;
+  numsim::codegen::CodeEmitPipeline pipe(ctx);
+  ctx.register_symbol_tensor(A, "A");
+  auto result = pipe.tensor().apply(value);
+  auto const fn = "fourth_" + std::string(name(kind));
+  defs << "inline tmech::tensor<double, 2, 10> " << fn
+       << "(tmech::tensor<double, 2, 2> const &A) {\n"
+       << ctx.render_statements("  ") << "  return " << result << ";\n}\n\n";
+  std::string reference;
+  switch (kind) {
+  case isotropic_kind::log:
+    reference = "-0.375";
+    break;
+  case isotropic_kind::exp:
+    reference = "std::exp(2.0)";
+    break;
+  case isotropic_kind::sqrt:
+    reference = "-15.0 / (16.0 * std::pow(2.0, 3.5))";
+    break;
+  }
+  checks << "  {\n    tmech::tensor<double, 2, 2> A{2., 0., 0., 2.};\n"
+         << "    auto result = " << fn << "(A);\n"
+         << "    const double reference = " << reference << ";\n"
+         << "    for (auto i : {0, 1023})\n"
+         << "      if (!std::isfinite(result.raw_data()[i]) || "
+            "std::abs(result.raw_data()[i] - reference) > 1e-10) ++fails;\n"
+         << "  }\n";
+}
+
 // A native primal used as another native primal's input must own its storage.
 // This also checks the sym(A) convention with an asymmetric original input.
 template <std::size_t Dim>
@@ -210,6 +298,15 @@ int main(int argc, char **argv) {
   emit_kind<2>(defs, checks, ev, "hencky_log_2", isotropic_kind::log, d2);
   emit_kind<2>(defs, checks, ev, "hencky_exp_2", isotropic_kind::exp, d2);
   emit_kind<2>(defs, checks, ev, "hencky_sqrt_2", isotropic_kind::sqrt, d2);
+
+  for (auto kind :
+       {isotropic_kind::log, isotropic_kind::exp, isotropic_kind::sqrt}) {
+    auto const label = std::string(name(kind));
+    emit_derivatives<2, 2>(defs, checks, ev, label + "_d2_dim2", kind, d2);
+    emit_derivatives<3, 2>(defs, checks, ev, label + "_d2_dim3", kind, d3);
+    emit_derivatives<2, 3>(defs, checks, ev, label + "_d3_dim2", kind, d2);
+    emit_fourth(defs, checks, kind);
+  }
 
   emit_nested<2>(defs);
   emit_nested<3>(defs);

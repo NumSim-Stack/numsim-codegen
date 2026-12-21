@@ -508,10 +508,10 @@ public:
   // WELL-POSED ONLY AWAY FROM DEGENERACY. At a repeated eigenvalue the
   // per-index n_i (hence E_i) is an arbitrary choice within the degenerate
   // subspace, so a bare E_i/n_i output there is basis-dependent and can
-  // disagree with the evaluator across tmech versions. The FE-safe outputs are the basis-INVARIANT
-  // combinations — the isotropic value Σf(λ)E and the tangent
-  // Σ[f;λ_i,λ_j]E_i⊙E_j — which is what differentiation actually emits; the
-  // sums are well defined at coalescence.
+  // disagree with the evaluator across tmech versions. The FE-safe outputs are
+  // the basis-INVARIANT combinations — the isotropic value Σf(λ)E and the
+  // tangent Σ[f;λ_i,λ_j]E_i⊙E_j. Native isotropic wrappers evaluate these
+  // basis-invariant sums, which are well defined at coalescence.
   void operator()(cas::tensor_eigenprojection const &v) override {
     auto const vec = eigenvector_ref(v.expr(), v.index());
     m_result = register_temp("tmech::otimes(" + vec + ", " + vec + ")");
@@ -523,17 +523,26 @@ public:
     m_result = register_temp(eigenvector_ref(v.expr(), v.index()));
   }
 
-  // Keep the isotropic operation intact so tmech owns its numerical
-  // implementation. Materialize in this full expression: its lazy wrapper
-  // must not retain a reference to the temporary symmetric expression.
+  // One mutable wrapper per kind/argument shares the same ascending
+  // eigenpairs as explicit spectral nodes and other isotropic functions.
+  // Results own storage before they enter downstream lazy expressions.
   void operator()(cas::tensor_isotropic_function const &v) override {
     auto const a = apply(v.expr());
-    std::string const fn = v.kind() == cas::isotropic_kind::exp
-                               ? "exp_sym"
-                               : std::string(cas::name(v.kind()));
-    m_result =
-        register_temp("tmech::tensor<double, " + std::to_string(v.dim()) +
-                      ", 2>(tmech::" + fn + "(tmech::sym(" + a + ")))");
+    auto const dim = std::to_string(v.dim());
+    auto const pairs = emit_shared_decomposition(m_ctx, a, v.dim());
+    auto const kind = std::string(cas::name(v.kind()));
+    auto const wrapper =
+        m_ctx.emit_shared("isotropic_wrapper:" + kind + ":" + a,
+                          "tmech::isotropic_tensor_function(" + pairs +
+                              ", tmech::isotropic_" + kind + "{})");
+    if (v.derivative_order() == 0) {
+      m_result = register_temp("tmech::tensor<double, " + dim + ", 2>(" +
+                               wrapper + ")");
+    } else {
+      // derivative<N>() already returns an owning tensor.
+      m_result = register_temp(wrapper + ".derivative<" +
+                               std::to_string(v.derivative_order()) + ">()");
+    }
   }
 
   // A rank-2 ⊗ rank-2 outer product as one of tmech's named products:

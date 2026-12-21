@@ -165,9 +165,10 @@ TEST(MooseTarget, SpectralSourceUsesTmechDirectly) {
   ASSERT_FALSE(source.empty());
   EXPECT_EQ(source.find("numsim_codegen/runtime/"), std::string::npos)
       << source;
-  EXPECT_NE(source.find("tmech::log(tmech::sym("), std::string::npos)
+  EXPECT_NE(source.find("tmech::isotropic_tensor_function("), std::string::npos)
       << source;
-  EXPECT_EQ(source.find(".decompose_ascending()"), std::string::npos);
+  EXPECT_NE(source.find("tmech::isotropic_log{}"), std::string::npos) << source;
+  EXPECT_NE(source.find(".decompose_ascending()"), std::string::npos) << source;
   EXPECT_EQ(source.find("isotropic_function_kind"), std::string::npos);
 }
 
