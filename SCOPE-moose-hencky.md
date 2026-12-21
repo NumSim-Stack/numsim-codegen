@@ -41,7 +41,8 @@ Generated spectral materials use the shared tmech API directly:
 ```cpp
 auto decomposition = tmech::eigen_decomposition(tmech::sym(A)).decompose_ascending();
 // Divided differences use tmech::confluent_divided_difference and
-// tmech::confluent_derivative with tmech::isotropic_function_kind.
+// tmech::confluent_derivative with isotropic_log{}, isotropic_exp{},
+// or isotropic_sqrt{} function objects.
 ```
 
 Standalone and MOOSE output include `<tmech/tmech.h>` and standard headers.

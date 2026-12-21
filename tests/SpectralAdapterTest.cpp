@@ -17,29 +17,24 @@
 namespace numsim::codegen {
 namespace {
 
-struct KindPair {
-  tmech::isotropic_function_kind tmech_kind;
-  cas::isotropic_kind cas_kind;
-  const char *name;
-};
-
-const KindPair kinds[] = {
-    {tmech::isotropic_function_kind::log, cas::isotropic_kind::log, "log"},
-    {tmech::isotropic_function_kind::exp, cas::isotropic_kind::exp, "exp"},
-    {tmech::isotropic_function_kind::sqrt, cas::isotropic_kind::sqrt, "sqrt"},
-};
+// Heterogeneous function objects exercise the public API without a registry.
+template <typename Callback> void for_each_kind(Callback callback) {
+  callback(tmech::isotropic_log{}, cas::isotropic_kind::log, "log");
+  callback(tmech::isotropic_exp{}, cas::isotropic_kind::exp, "exp");
+  callback(tmech::isotropic_sqrt{}, cas::isotropic_kind::sqrt, "sqrt");
+}
 
 // Compare emitted-call API with the evaluator adapter for each point multiset.
 template <std::size_t N>
 void expect_agree(std::array<double, N> pts, const char *label) {
-  for (auto const &k : kinds) {
-    const double got = tmech::confluent_divided_difference(k.tmech_kind, pts);
+  for_each_kind([&](auto function, auto kind, auto name) {
+    const double got = tmech::confluent_divided_difference(function, pts);
     std::vector<double> v(pts.begin(), pts.end());
-    const double ref = cas::iso_detail::confluent_dd(k.cas_kind, v);
+    const double ref = cas::iso_detail::confluent_dd(kind, v);
     const double scale = std::max(1.0, std::abs(ref));
     EXPECT_NEAR(got, ref, 1e-12 * scale)
-        << "kind=" << k.name << " case=" << label << " N=" << N;
-  }
+        << "kind=" << name << " case=" << label << " N=" << N;
+  });
 }
 
 TEST(SpectralAdapter, DividedDifferenceMatchesCas) {
@@ -75,20 +70,20 @@ TEST(SpectralAdapter, DividedDifferenceMatchesCas) {
 // divided_difference on an all-coincident set (that identity is what lets the
 // emitter substitute it for the i==j tangent terms).
 TEST(SpectralAdapter, ConfluentDerivativeMatchesDividedDifference) {
-  for (auto const &k : kinds) {
+  for_each_kind([&](auto function, auto, auto name) {
     for (double x : {0.7, 2.0, 5.5}) {
       EXPECT_NEAR(
-          tmech::confluent_derivative(k.tmech_kind, x, 1),
-          tmech::confluent_divided_difference(k.tmech_kind, std::array{x, x}),
+          tmech::confluent_derivative(function, x, 1),
+          tmech::confluent_divided_difference(function, std::array{x, x}),
           1e-12 * std::max(1.0, std::abs(x)))
-          << "order 1, kind=" << k.name;
-      EXPECT_NEAR(tmech::confluent_derivative(k.tmech_kind, x, 2),
-                  tmech::confluent_divided_difference(k.tmech_kind,
-                                                      std::array{x, x, x}),
-                  1e-12 * std::max(1.0, std::abs(x)))
-          << "order 2, kind=" << k.name;
+          << "order 1, kind=" << name;
+      EXPECT_NEAR(
+          tmech::confluent_derivative(function, x, 2),
+          tmech::confluent_divided_difference(function, std::array{x, x, x}),
+          1e-12 * std::max(1.0, std::abs(x)))
+          << "order 2, kind=" << name;
     }
-  }
+  });
 }
 
 } // namespace

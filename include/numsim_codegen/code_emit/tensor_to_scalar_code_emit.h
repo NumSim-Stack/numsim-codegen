@@ -137,8 +137,8 @@ public:
     }
     auto const a = m_tensor.apply(v.expr());
     auto const decomp = emit_shared_decomposition(m_ctx, a, dim);
-    std::string const kind =
-        "tmech::isotropic_function_kind::" + std::string(cas::name(v.kind()));
+    std::string const function =
+        "tmech::isotropic_" + std::string(cas::name(v.kind())) + "{}";
 
     // All indices equal (the diagonal terms of a spectral tangent, and every
     // fully-coincident higher-order term) → f^{(order)}(λ)/order! directly,
@@ -151,7 +151,7 @@ public:
       const std::string lam =
           decomp + ".eigenvalues[" + std::to_string(idx.front()) + "]";
       m_result =
-          register_temp("tmech::confluent_derivative(" + kind + ", " + lam +
+          register_temp("tmech::confluent_derivative(" + function + ", " + lam +
                         ", " + std::to_string(idx.size() - 1) + ")");
       return;
     }
@@ -164,7 +164,7 @@ public:
       pts += decomp + ".eigenvalues[" + std::to_string(idx[j]) + "]";
     }
     pts += "}";
-    m_result = register_temp("tmech::confluent_divided_difference(" + kind +
+    m_result = register_temp("tmech::confluent_divided_difference(" + function +
                              ", " + pts + ")");
   }
 

@@ -128,3 +128,12 @@ TEST(SpectralE2E,
     }
   }
 }
+
+TEST(SpectralE2E, NestedNativePrimalsOwnTheirStorageAndSymmetrizeInput) {
+  const tmech::tensor<double, 3, 2> A{4., 1.7, .4, .3, 3., .2, -.4, -.2, 2.};
+  EXPECT_TRUE(tmech::almost_equal(spectral_check::nested_3(A),
+                                 tmech::eval(tmech::sym(A)), 1e-12));
+  const tmech::tensor<double, 2, 2> B{4., 1.7, .3, 3.};
+  EXPECT_TRUE(tmech::almost_equal(spectral_check::nested_2(B),
+                                 tmech::eval(tmech::sym(B)), 1e-12));
+}

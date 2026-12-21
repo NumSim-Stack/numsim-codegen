@@ -499,7 +499,7 @@ public:
   }
 
   // ─── Spectral nodes (#325/#326) ──────────────────────────────────
-  // Each reads the shared ascending eigendecomposition of its tensor argument
+  // Explicit eigenpair nodes read the shared ascending eigendecomposition
   // (one `spectral_decompose(A)` per distinct A, interned by argument name).
 
   // E_i(A) = n_i ⊗ n_i, the i-th eigenprojection (i in ascending eigenvalue
@@ -523,23 +523,17 @@ public:
     m_result = register_temp(eigenvector_ref(v.expr(), v.index()));
   }
 
-  // f(A) = Σ_i f(λ_i) E_i, the primal isotropic tensor function value, with
-  // E_i = n_i ⊗ n_i. f ∈ {log, exp, sqrt} maps directly to the std function of
-  // the same name applied to each eigenvalue.
+  // Keep the isotropic operation intact so tmech owns its numerical
+  // implementation. Materialize in this full expression: its lazy wrapper
+  // must not retain a reference to the temporary symmetric expression.
   void operator()(cas::tensor_isotropic_function const &v) override {
-    auto const decomp = decomposition_of(v.expr());
-    std::string const fn = "std::" + std::string(cas::name(v.kind()));
-    std::string acc;
-    for (std::size_t i = 0; i < v.dim(); ++i) {
-      auto const idx = std::to_string(i);
-      auto const vi = decomp + ".eigenvectors[" + idx + "]";
-      if (i != 0) {
-        acc += " + ";
-      }
-      acc += fn + "(" + decomp + ".eigenvalues[" + idx + "]) * tmech::otimes(" +
-             vi + ", " + vi + ")";
-    }
-    m_result = register_temp(acc);
+    auto const a = apply(v.expr());
+    std::string const fn = v.kind() == cas::isotropic_kind::exp
+                               ? "exp_sym"
+                               : std::string(cas::name(v.kind()));
+    m_result =
+        register_temp("tmech::tensor<double, " + std::to_string(v.dim()) +
+                      ", 2>(tmech::" + fn + "(tmech::sym(" + a + ")))");
   }
 
   // A rank-2 ⊗ rank-2 outer product as one of tmech's named products:
