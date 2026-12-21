@@ -1312,8 +1312,8 @@ stateless_scope_rejection(ConstitutiveModel const &model) {
     if (o.kind != OutputDecl::Kind::Tensor &&
         o.role.name != "strain_energy_density") {
       return "NumSimMaterialTarget: output '" + o.name +
-             "' is not a tensor; a recipe without state emits tensor outputs "
-             "(stress) and their tangents only.";
+             "' must be a tensor or a scalar with role strain_energy_density; "
+             "a recipe without state emits stress, tangents and strain energy.";
     }
   }
   // Old/new state belongs to the state-variable API, not to a role.
