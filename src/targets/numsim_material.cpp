@@ -1309,10 +1309,11 @@ stateless_scope_rejection(ConstitutiveModel const &model) {
            ways_out;
   }
   for (auto const &o : model.outputs()) {
-    if (o.kind != OutputDecl::Kind::Tensor) {
+    if (o.kind != OutputDecl::Kind::Tensor &&
+        o.role.name != "strain_energy_density") {
       return "NumSimMaterialTarget: output '" + o.name +
-             "' is not a tensor; a recipe without state emits tensor outputs "
-             "(stress) and their tangents only.";
+             "' must be a tensor or a scalar with role strain_energy_density; "
+             "a recipe without state emits stress, tangents and strain energy.";
     }
   }
   // Old/new state belongs to the state-variable API, not to a role.
@@ -1368,8 +1369,18 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
     std::size_t dim = 0, rank = 0;
     bool unsymmetric = false;
   };
+  std::vector<OutputDecl const *> scalar_outputs;
   std::vector<StatelessOutput> outputs;
   for (auto const &o : model.outputs()) {
+    if (o.kind == OutputDecl::Kind::Scalar) {
+      LeafCollector lc;
+      if (auto const *e = std::get_if<cas::expression_holder<cas::tensor_to_scalar_expression>>(&o.expr))
+        lc.collect_t2s(*e);
+      else lc.collect_scalar(std::get<cas::expression_holder<cas::scalar_expression>>(o.expr));
+      check_leaves("output '" + o.name + "'", lc, scalar_rule, tensor_rule);
+      scalar_outputs.push_back(&o);
+      continue;
+    }
     auto const &e =
         std::get<cas::expression_holder<cas::tensor_expression>>(o.expr);
     LeafCollector lc;
@@ -1394,6 +1405,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
     MemberUniquenessGuard guard;
     for (auto const &p : params) guard.claim(p.name);
     for (auto const &o : outputs) guard.claim("out_" + o.name);
+    for (auto const *o : scalar_outputs) guard.claim("out_" + o->name);
     for (auto const &ti : tensor_inputs) {
       guard.claim(ti.name);
       guard.claim(ti.name + "_source");
@@ -1409,10 +1421,17 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   ctx.reset();
   std::vector<std::string> rhs;
   for (auto const &o : outputs) rhs.push_back(pipeline.tensor().apply(o.expr));
+  std::vector<std::string> scalar_rhs;
+  for (auto const *o : scalar_outputs) {
+    if (auto const *e = std::get_if<cas::expression_holder<cas::tensor_to_scalar_expression>>(&o->expr))
+      scalar_rhs.push_back(pipeline.t2s().apply(*e));
+    else scalar_rhs.push_back(pipeline.scalar().apply(std::get<cas::expression_holder<cas::scalar_expression>>(o->expr)));
+  }
   MaterialConstants constants(model);
   auto const renames = constants.pool().hoist(ctx);
   for (auto &r : rhs)
     r = ConstantPool::rename(r, renames);
+  for (auto &r : scalar_rhs) r = ConstantPool::rename(r, renames);
   auto const decls = ctx.render_statements("    ");
 
   auto const &cls = model.name();
@@ -1440,6 +1459,10 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
     h << ",\n";
     emit_output_init(h, o.name, tensor_cxx_type(o.dim, o.rank));
   }
+  for (auto const *o : scalar_outputs) {
+    h << ",\n";
+    emit_output_init(h, o->name, "double");
+  }
   for (auto const &p : params) {
     h << ",\n";
     emit_param_init(h, p);
@@ -1453,6 +1476,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   h << " {\n";
   std::vector<std::string> filled, reads;
   for (auto const &o : outputs) filled.push_back("m_out_" + o.name);
+  for (auto const *o : scalar_outputs) filled.push_back("m_out_" + o->name);
   for (auto const &ti : tensor_inputs) reads.push_back("m_" + ti.name);
   emit_callback_binding(h, cls, "compute", filled, reads, partials);
   for (auto const &o : outputs)
@@ -1469,6 +1493,11 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
     h << "    " << name << " = " << rhs[i] << ";\n";
     emit_finiteness_check(h, name, outputs[i].name, true);
   }
+  for (std::size_t i = 0; i < scalar_outputs.size(); ++i) {
+    auto const name = "m_out_" + scalar_outputs[i]->name;
+    h << "    " << name << " = " << scalar_rhs[i] << ";\n";
+    emit_finiteness_check(h, name, scalar_outputs[i]->name, false);
+  }
   if (!partial_values.empty()) {
     h << "    if (base::want_partials()) {\n";
     for (auto const &[tangent, index] : partial_values)
@@ -1481,6 +1510,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   h << "private:\n";
   for (auto const &o : outputs)
     emit_output_member(h, o.name, tensor_cxx_type(o.dim, o.rank));
+  for (auto const *o : scalar_outputs) emit_output_member(h, o->name, "double");
   for (auto const &p : params) emit_param_member(h, p);
   for (auto const &ti : tensor_inputs) {
     emit_source_member(h, ti);

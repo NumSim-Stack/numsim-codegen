@@ -97,6 +97,8 @@ build_result build_model(law const &document, std::string_view filename) {
     auto const energy = detail::analyze(document, nullptr, out, &leaves);
     if (energy && out.errors() == 0) {
       try {
+        model.add_output(std::string(energy_name), *energy,
+                         Role{"strain_energy_density", false, false, false, 0});
         model.add_hyperelastic_potential(std::string(stress_name), *energy,
                                          leaves.bound_input(),
                                          std::string(tangent_name));

@@ -13,6 +13,7 @@ namespace numsim::codegen::matlaw {
 
 // Names of the model of a law with kinematics `finite_strain`.
 inline constexpr std::string_view input_name = "deformation_gradient";
+inline constexpr std::string_view energy_name = "strain_energy";
 inline constexpr std::string_view stress_name = "stress";
 inline constexpr std::string_view tangent_name = "tangent";
 

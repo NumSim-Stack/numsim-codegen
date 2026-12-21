@@ -98,6 +98,7 @@ struct graph {
     ctx.update_property("law", "stress", exclude);
     ctx.update_property("law", "tangent", exclude);
   }
+  T energy() { return ctx.get<T>("law", "strain_energy"); }
   tensor2 stress() { return ctx.get<tensor2>("law", "stress"); }
   tensor4 tangent() { return ctx.get<tensor4>("law", "tangent"); }
 };
@@ -344,3 +345,49 @@ TEST(MatlawEndToEnd, YeohMatchesFiniteDifferences) {
 }
 
 } // namespace
+
+// Exercise the exported property itself, including every deformation-gradient
+// component, so a separate or stale energy implementation cannot pass.
+template <template <typename> class Material>
+void check_exported_energy(const std::function<T(const tensor2 &)> &reference) {
+  graph g;
+  g.add_generated<Material>();
+  auto paths = admissible_gradients(5);
+  tensor2 identity{tmech::eye<T, 3, 2>()};
+  paths.push_back(identity);
+  auto extension = identity; extension(0, 0) = 1.2; paths.push_back(extension);
+  auto shear = identity; shear(0, 1) = 0.3; paths.push_back(shear);
+  auto dilation = identity; dilation *= 1.1; paths.push_back(dilation);
+  for (auto const &F : paths) {
+    g.evaluate(F);
+    EXPECT_NEAR(g.energy(), reference(F), 1e-10);
+    auto stress = g.stress();
+    for (std::size_t k = 0; k < 9; ++k) {
+      auto plus = F, minus = F;
+      plus.raw_data()[k] += 1e-6;
+      minus.raw_data()[k] -= 1e-6;
+      g.evaluate(plus); auto ep = g.energy();
+      g.evaluate(minus); auto em = g.energy();
+      EXPECT_NEAR((ep - em) / 2e-6, stress.raw_data()[k], 1e-7);
+    }
+  }
+}
+
+TEST(MatlawCompiled, ExportedNeoHookeEnergy) {
+  check_exported_energy<nm::generated::matlaw_NeoHooke>(neo_hooke_energy);
+}
+TEST(MatlawCompiled, ExportedMooneyRivlinEnergy) {
+  check_exported_energy<nm::generated::matlaw_MooneyRivlin>(mooney_rivlin_energy);
+}
+
+TEST(MatlawCompiled, ExportedEnergyUsesParameterOverrides) {
+  graph g;
+  param_type p;
+  p.insert<T>("p_mu", 8.0);
+  p.insert<T>("p_lambda", 15.0);
+  g.add_generated<nm::generated::matlaw_NeoHooke>(p);
+  for (auto const &F : admissible_gradients(5)) {
+    g.evaluate(F);
+    EXPECT_NEAR(g.energy(), 2 * neo_hooke_energy(F), 1e-10);
+  }
+}

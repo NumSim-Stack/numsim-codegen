@@ -600,3 +600,15 @@ without changing the meaning of a version 1 document:
 - further functions. A function name is reserved as soon as the format has it,
   which is why a new function needs a new version;
 - precedence and associativity stay as they are in every version.
+
+Generated finite-strain materials expose `strain_energy`, a scalar `double`
+property with role `strain_energy_density`. It evaluates the declared energy
+expression with the same current deformation gradient and parameter bindings
+used to derive first Piola stress and its tangent. Energy is per reference
+volume. The language does not assign physical units: energy density and stress
+units follow the user's consistent parameter and energy expression convention.
+
+The capabilities and per-law manifest advertise `strain_energy`,
+`strain_energy_role`, and `strain_energy_convention: "reference_volume"`.
+Consumers must treat energy as unavailable when these fields are absent in
+older kits; stress and tangent property names remain unchanged.

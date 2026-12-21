@@ -171,7 +171,7 @@ std::string describe_json() {
          ", \"rank\": 2, \"dimension\": 3, \"material_input\": " +
          json_string(matlaw::input_name) + ", \"stress\": " +
          json_string(matlaw::stress_name) + ", \"tangent\": " +
-         json_string(matlaw::tangent_name) + "}\n";
+         json_string(matlaw::tangent_name) + ", \"strain_energy\": \"strain_energy\", \"strain_energy_role\": \"strain_energy_density\", \"strain_energy_convention\": \"reference_volume\"}\n";
   out += "  ],\n";
   out += "  \"functions\": [";
   bool first = true;
@@ -237,6 +237,7 @@ std::string law_json(matlaw::law const &law, std::string_view target) {
   out += "  \"input\": " + json_string(matlaw::input_name) + ",\n";
   out += "  \"stress\": " + json_string(matlaw::stress_name) + ",\n";
   out += "  \"tangent\": " + json_string(matlaw::tangent_name) + ",\n";
+  out += "  \"strain_energy\": \"strain_energy\",\n  \"strain_energy_role\": \"strain_energy_density\",\n  \"strain_energy_convention\": \"reference_volume\",\n";
   out += "  \"parameters\": [";
   bool first = true;
   for (auto const &p : law.parameters) {
