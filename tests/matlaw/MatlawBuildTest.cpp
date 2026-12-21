@@ -134,8 +134,7 @@ TEST(MatlawBuild, ModelOfTheNeoHookeExample) {
   EXPECT_EQ(model.inputs()[0].rank, 2u);
   EXPECT_EQ(model.inputs()[0].dim, 3u);
   ASSERT_EQ(model.outputs().size(), 2u);
-  EXPECT_EQ(model.outputs()[0].name, "strain_energy"
-  );
+  EXPECT_EQ(model.outputs()[0].name, "strain_energy");
   EXPECT_EQ(model.outputs()[1].name, "stress");
   ASSERT_EQ(model.tangents().size(), 1u);
   EXPECT_EQ(model.tangents()[0].name, "tangent");
