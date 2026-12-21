@@ -531,6 +531,58 @@ publishing `F` declares it as an unsymmetric output so derivatives may seed
 all nine entries. Rebuild material plugins against the consuming kit, which
 uses plugin interface version 2 for this contract.
 
+## Material interface for compiler clients
+
+| Entry point | Responsibility |
+| --- | --- |
+| `read_matlaw`, `write_matlaw` | Read statements and persist canonical v1 source, including defaults, bounds and documentation. |
+| `parse_matlaw`, `validate` | Resolve names, check types, limits and domains using the MatLaw analyzer and CAS. |
+| `matlaw::bind_material` | Run that analyzer with registered recipe leaves and expose a checked `physics_ir::material_definition` from `<numsim_codegen/physics_ir/material.h>`. |
+| `bound_material::lower()` | Add the energy and call `ConstitutiveModel::add_hyperelastic_potential` to derive first Piola stress and request the consistent tangent. |
+| `build_model(law, filename)` | Existing convenience API that binds and lowers, returning diagnostics from both stages. |
+| `ConstitutiveModel` and targets | Direct C++ recipes register inputs, parameters, state and outputs. The [existing passes](workflow.md) validate symbols and tensor spaces, derive tangents and emit code. |
+
+For a client that needs resolved expressions before emission, include
+`<numsim_codegen/matlaw/build_model.h>` and link the MatLaw library.
+
+```cpp
+numsim::codegen::matlaw::material_options options;
+options.scope = "matrix";
+auto result = numsim::codegen::matlaw::bind_material(text, options, filename);
+// Report result.diagnostics, including warnings on success.
+if (result.material) {
+  auto const &definition = result.material->definition();
+  auto const &F = definition.deformation_gradient;
+  auto const &span = result.sources.at(F.id);
+  auto built = result.material->lower(); // check built.diagnostics before emission
+}
+```
+
+Material schema 1 represents finite-strain hyperelasticity. Consumers such
+as the future forms frontend (#228) can use the typed definition directly.
+The ID is the tuple (scope, group, name). Scope defaults to the law name.
+Groups are `input` (F), `parameter`, `definition` and `output` (energy).
+Ordered definitions retain the analyzer's scalar, tensor or tensor-to-scalar
+CAS holders. The holders preserve tensor spaces and share the recipe's leaves.
+IDs identify symbols, not revisions. CAS names remain local to each recipe,
+so combining several materials into one expression requires rebinding (#238).
+The generated names stay unchanged.
+
+Source locations are separate from IDs. Text bindings give half-open byte
+ranges for the kinematics token, parameter names, definitions from name
+through expression, and the energy expression. Binding a parsed `law` keeps
+its recorded positions. Missing expression ends have zero coordinates.
+Round-trip through canonical MatLaw and reapply any caller options when
+binding again. The file format has no unit or scope annotations.
+
+Unspecified dimensions stay unknown, including all v1 parameters. Callers
+may supply SI exponents for the material ports. F is dimensionless, and
+energy per reference volume, P and dP/dF have pressure dimensions. The
+adapter checks these declarations without guessing units from parameter
+names or converting values. Incompatible dimensions and unsupported schema
+versions fail binding with `incompatible-units` and `unsupported-schema`.
+MatLaw file versions continue to use the reader's own version check.
+
 ## Examples
 
 `examples/matlaw/` holds the three laws below. When numsim-materials is at

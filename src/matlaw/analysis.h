@@ -15,6 +15,7 @@ public:
   virtual ~leaf_source() = default;
   [[nodiscard]] virtual scalar_h parameter(matlaw::parameter const &p) = 0;
   [[nodiscard]] virtual tensor_h input() = 0;
+  virtual void definition(matlaw::definition const &, value const &) {}
   [[nodiscard]] virtual std::string_view input_name() const = 0;
 };
 

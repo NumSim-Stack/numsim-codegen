@@ -377,6 +377,7 @@ private:
           s.resolved = true;
           s.zero = is_zero(r->expr);
           s.expr = std::move(r->expr);
+          m_leaves.definition(d, s.expr);
           s.depth = r->depth;
           s.tokens = r->tokens;
           s.constant = r->constant;
