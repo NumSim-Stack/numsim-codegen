@@ -1,5 +1,6 @@
 #include <numsim_codegen/code_emit/codegen_context.h>
 #include <numsim_codegen/code_emit/scalar_code_emit.h>
+#include <numsim_codegen/code_emit/leaf_collector.h>
 
 #include <numsim_cas/scalar/scalar_all.h>
 #include <numsim_cas/scalar/scalar_operators.h>
@@ -341,4 +342,28 @@ TEST(ScalarCodeEmit, NonFiniteConstantThrows) {
   }
 }
 
+} // namespace numsim::codegen
+
+// The coordinated CAS pin adds these unary visitor nodes. Keep emission and
+// dependency discovery aligned with the existing scalar function contract.
+namespace numsim::codegen {
+TEST(ScalarCodeEmit, UpdatedCasHyperbolicVisitorsEmitAndTraverse) {
+  auto x = cas::make_expression<cas::scalar>("x");
+  const std::pair<cas::expression_holder<cas::scalar_expression>, const char *>
+      cases[] = {
+          {cas::sinh(x), "std::sinh(x)"},
+          {cas::cosh(x), "std::cosh(x)"},
+          {cas::tanh(x), "std::tanh(x)"},
+      };
+  for (auto const &[expression, call] : cases) {
+    CodeGenContext context;
+    ScalarCodeEmit emitter(context);
+    context.register_symbol_scalar(x, "x");
+    emitter.apply(expression);
+    EXPECT_NE(context.render_statements().find(call), std::string::npos);
+    LeafCollector leaves;
+    leaves.collect_scalar(expression);
+    EXPECT_EQ(leaves.scalar_names(), (std::set<std::string>{"x"}));
+  }
+}
 } // namespace numsim::codegen

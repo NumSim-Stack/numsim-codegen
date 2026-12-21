@@ -24,9 +24,12 @@ auto build_full_elastic(std::string name = "LinearElastic") -> ConstitutiveModel
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
   auto I = make_expression<identity_tensor>(std::size_t{3}, std::size_t{2});
   auto tr = make_expression<tensor_trace>(eps);
-  auto sigma =
-      lambda * make_expression<tensor_to_scalar_with_tensor_mul>(I, tr) +
-      2 * mu * eps;
+  // Name the symbolic operands to make their lifetime explicit to GCC14's
+  // optimizer with the updated CAS forwarding operators.
+  auto lambda_term =
+      lambda * make_expression<tensor_to_scalar_with_tensor_mul>(I, tr);
+  auto mu_term = 2 * mu * eps;
+  auto sigma = lambda_term + mu_term;
   m.add_output("stress", sigma, roles::Stress);
   m.add_algorithmic_tangent("dstress_deps", "stress", "eps");
   return m;

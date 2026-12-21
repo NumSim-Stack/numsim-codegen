@@ -1,11 +1,7 @@
-// Mirror-sync guard (#105 review finding #1): numsim_codegen/runtime/spectral.h
-// hand-transcribes numsim-cas's confluent divided difference so generated code
-// carries no numsim-cas dependency. That duplication is only safe if the two
-// stay bit-identical. This test links BOTH and asserts they agree across kinds
-// and point multisets — so a future drift in either side fails loudly here
-// rather than silently producing wrong generated code.
+// Check the CAS numerical adapter against the tmech API called by generated
+// code. Numerical implementation and coincidence conventions live in tmech.
 
-#include <numsim_codegen/runtime/spectral.h>
+#include <tmech/tmech.h>
 
 #include <numsim_cas/tensor/data/tensor_data_isotropic.h>
 #include <numsim_cas/tensor/isotropic_kind.h>
@@ -22,23 +18,22 @@ namespace numsim::codegen {
 namespace {
 
 struct KindPair {
-  rt::scalar_fn rt_kind;
+  tmech::isotropic_function_kind tmech_kind;
   cas::isotropic_kind cas_kind;
   const char *name;
 };
 
 const KindPair kinds[] = {
-    {rt::scalar_fn::log, cas::isotropic_kind::log, "log"},
-    {rt::scalar_fn::exp, cas::isotropic_kind::exp, "exp"},
-    {rt::scalar_fn::sqrt, cas::isotropic_kind::sqrt, "sqrt"},
+    {tmech::isotropic_function_kind::log, cas::isotropic_kind::log, "log"},
+    {tmech::isotropic_function_kind::exp, cas::isotropic_kind::exp, "exp"},
+    {tmech::isotropic_function_kind::sqrt, cas::isotropic_kind::sqrt, "sqrt"},
 };
 
-// Compare rt::divided_difference (codegen mirror) against cas confluent_dd
-// (evaluator source of truth) for one point set, across all three kinds.
+// Compare emitted-call API with the evaluator adapter for each point multiset.
 template <std::size_t N>
 void expect_agree(std::array<double, N> pts, const char *label) {
   for (auto const &k : kinds) {
-    const double got = rt::divided_difference(k.rt_kind, pts);
+    const double got = tmech::confluent_divided_difference(k.tmech_kind, pts);
     std::vector<double> v(pts.begin(), pts.end());
     const double ref = cas::iso_detail::confluent_dd(k.cas_kind, v);
     const double scale = std::max(1.0, std::abs(ref));
@@ -47,7 +42,7 @@ void expect_agree(std::array<double, N> pts, const char *label) {
   }
 }
 
-TEST(SpectralMirror, DividedDifferenceMatchesCas) {
+TEST(SpectralAdapter, DividedDifferenceMatchesCas) {
   // Distinct.
   expect_agree(std::array{2.0, 5.0}, "distinct_pair");
   expect_agree(std::array{1.1, 8.3}, "distinct_pair_2");
@@ -70,7 +65,7 @@ TEST(SpectralMirror, DividedDifferenceMatchesCas) {
   expect_agree(std::array{2.0, 2.0 + 1e-6}, "just_outside_tol");
 
   // Small and large magnitudes (relative-tolerance scaling). Kept below exp's
-  // overflow threshold so all three kinds stay finite — the point is rt≡cas,
+  // overflow threshold so all three kinds stay finite — the point is tmech≡cas,
   // not domain limits.
   expect_agree(std::array{1e-6, 2e-6}, "tiny_distinct");
   expect_agree(std::array{30.0, 30.0 + 1e-3}, "large_near");
@@ -79,15 +74,17 @@ TEST(SpectralMirror, DividedDifferenceMatchesCas) {
 // The diagonal fast path confluent_derivative must equal the general
 // divided_difference on an all-coincident set (that identity is what lets the
 // emitter substitute it for the i==j tangent terms).
-TEST(SpectralMirror, ConfluentDerivativeMatchesDividedDifference) {
+TEST(SpectralAdapter, ConfluentDerivativeMatchesDividedDifference) {
   for (auto const &k : kinds) {
     for (double x : {0.7, 2.0, 5.5}) {
-      EXPECT_NEAR(rt::confluent_derivative(k.rt_kind, x, 1),
-                  rt::divided_difference(k.rt_kind, std::array{x, x}),
-                  1e-12 * std::max(1.0, std::abs(x)))
+      EXPECT_NEAR(
+          tmech::confluent_derivative(k.tmech_kind, x, 1),
+          tmech::confluent_divided_difference(k.tmech_kind, std::array{x, x}),
+          1e-12 * std::max(1.0, std::abs(x)))
           << "order 1, kind=" << k.name;
-      EXPECT_NEAR(rt::confluent_derivative(k.rt_kind, x, 2),
-                  rt::divided_difference(k.rt_kind, std::array{x, x, x}),
+      EXPECT_NEAR(tmech::confluent_derivative(k.tmech_kind, x, 2),
+                  tmech::confluent_divided_difference(k.tmech_kind,
+                                                      std::array{x, x, x}),
                   1e-12 * std::max(1.0, std::abs(x)))
           << "order 2, kind=" << k.name;
     }

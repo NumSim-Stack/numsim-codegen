@@ -408,29 +408,16 @@ TEST(TensorSpaceConsistencyPass, PassesWithoutSpaceAnnotations) {
   EXPECT_NO_THROW(model.validate());
 }
 
-TEST(TensorSpaceConsistencyPass, ThrowsOnSymmetricRoleWithSkewSpace) {
-  // Construct a tensor symbol whose Role declares symmetric (roles::Strain)
-  // but whose cas tensor_space annotation declares Skew perm. The pass
-  // must catch the contradiction.
+TEST(TensorSpaceConsistencyPass, SymmetricRoleRejectsContradictorySkewSpace) {
   ConstitutiveModel model("M");
   auto eps = model.add_tensor_input("eps", 3, 2, roles::Strain);
 
-  // Mutate the underlying tensor's space to introduce the contradiction.
-  // `eps` is a non-const expression_holder, so get<T>() resolves to the
-  // non-const overload and returns T&. In production code this annotation
-  // flows from a cas `assume_*()` helper or a constructive operator.
-  eps.get<cas::tensor_expression>().set_space(
-      cas::tensor_space{cas::Skew{}, cas::AnyTraceTag{}});
-
-  try {
-    model.validate();
-    FAIL() << "expected runtime_error for skew tensor with symmetric role";
-  } catch (std::runtime_error const &e) {
-    std::string msg(e.what());
-    EXPECT_NE(msg.find("eps"), std::string::npos) << msg;
-    EXPECT_NE(msg.find("Skew"), std::string::npos) << msg;
-    EXPECT_NE(msg.find("symmetric"), std::string::npos) << msg;
-  }
+  // Current CAS makes symbol assumptions monotone: reject the contradiction
+  // at mutation rather than letting an invalid symbol reach validation.
+  EXPECT_THROW(eps.get<cas::tensor_expression>().set_space(
+                   cas::tensor_space{cas::Skew{}, cas::AnyTraceTag{}}),
+               cas::invalid_assumption_error);
+  EXPECT_NO_THROW(model.validate());
 }
 
 TEST(TensorSpaceConsistencyPass, ThrowsOnRankMismatchVsExpectedRank) {

@@ -1,2 +1,3 @@
 # Single source of the numsim-cas commit; every consumer reads this variable.
-set(NUMSIM_CODEGEN_CAS_PIN "aceb44fa6036020b9112e1902fca21cfeaa31ff9") # main, 2026-12-08
+# Shared tmech spectral runtime and current scalar visitor interface.
+set(NUMSIM_CODEGEN_CAS_PIN "dfaed55fa992ceeeb0dcbc2a773d5b52d51c4d0f")

@@ -10,7 +10,7 @@ add_executable(numsim_codegen_tests
     TensorCodeEmitTest.cpp
     DotProductEmitTest.cpp
     SpectralCodeEmitTest.cpp
-    SpectralMirrorTest.cpp
+    SpectralAdapterTest.cpp
     RecipeTest.cpp
     MooseTargetTest.cpp
     RoleFlexibilityTest.cpp
@@ -166,7 +166,7 @@ add_executable(spectral_check_driver
 target_include_directories(spectral_check_driver
     PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(spectral_check_driver
-    PRIVATE numsim::codegen numsim_codegen_warnings_light
+    PRIVATE tmech::tmech numsim_codegen_warnings_light
             GTest::gtest GTest::gtest_main)
 
 gtest_discover_tests(spectral_check_driver)
@@ -583,8 +583,7 @@ add_custom_command(
     VERBATIM)
 
 # Every emitted .C is a real compiled TU of this target — that compilation is
-# the gate. numsim::codegen provides tmech + the shipped spectral runtime
-# header (same as the other generated-code drivers); Eigen is SYSTEM for the
+# the gate. Generated spectral calls use tmech directly; Eigen is SYSTEM for the
 # coupled recipe's dense solve.
 add_executable(moose_check_driver
     generated/moose_check_driver.cpp

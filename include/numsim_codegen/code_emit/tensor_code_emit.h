@@ -508,8 +508,7 @@ public:
   // WELL-POSED ONLY AWAY FROM DEGENERACY. At a repeated eigenvalue the
   // per-index n_i (hence E_i) is an arbitrary choice within the degenerate
   // subspace, so a bare E_i/n_i output there is basis-dependent and can
-  // disagree with the evaluator across tmech versions (see runtime/spectral.h's
-  // tmech-version invariant). The FE-safe outputs are the basis-INVARIANT
+  // disagree with the evaluator across tmech versions. The FE-safe outputs are the basis-INVARIANT
   // combinations — the isotropic value Σf(λ)E and the tangent
   // Σ[f;λ_i,λ_j]E_i⊙E_j — which is what differentiation actually emits; the
   // sums are well defined at coalescence.

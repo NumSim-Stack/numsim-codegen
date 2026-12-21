@@ -1,5 +1,9 @@
 # Scope — MOOSE Hencky material via numsim-codegen (spectral stress + tangent)
 
+> Historical implementation scope. The spectral-runtime proposal below has
+> been superseded by direct tmech calls; see [current runtime contract](README.md#status).
+
+
 ## Goal
 Generate a **Hencky (logarithmic-strain) hyperelastic material** end to end from a
 numsim-codegen recipe: the stress is a spectral tensor function of the strain and
@@ -8,8 +12,8 @@ the CMAME case study (numsim-cas+codegen vs AceGen) and rides on the spectral
 lowering from PR #107 (numsim-codegen #105) / numsim-cas #326.
 
 **Acceptance:** the Hencky recipe generates via both the StandaloneCxx and MOOSE
-targets; the standalone form compiles (tmech + the shipped spectral runtime
-header, no numsim-cas) and its stress AND consistent tangent match finite
+targets; the standalone form compiles (tmech only, no Codegen or CAS runtime
+headers) and its stress AND consistent tangent match finite
 differences at ~100 deformation states including near-undeformed `C ≈ I`.
 
 ---
@@ -31,26 +35,18 @@ So the ONLY genuine codegen gap is the include wiring below.
 
 ---
 
-## The one blocker (Slice 1): spectral runtime include wiring
-No target emits `<numsim_codegen/runtime/spectral.h>`, so generated spectral
-material references `numsim::codegen::rt::spectral_decompose` /
-`divided_difference` / `confluent_derivative` with no declaration → won't compile.
-
-Fix mirrors the existing linalg-include mechanism (`standalone_cxx.cpp`): emit the
-body first, then key the include on **actual emitted usage** so it can't drift —
+## Resolved runtime boundary (Slice 1)
+Generated spectral materials use the shared tmech API directly:
 
 ```cpp
-const bool needs_spectral =
-    body.find("numsim::codegen::rt::") != std::string::npos;
-...
-if (needs_spectral)
-  os << "#include <numsim_codegen/runtime/spectral.h>\n";
+auto decomposition = tmech::eigen_decomposition(tmech::sym(A)).decompose_ascending();
+// Divided differences use tmech::confluent_divided_difference and
+// tmech::confluent_derivative with tmech::isotropic_function_kind.
 ```
 
-Apply to both `StandaloneCxxTarget::emit` and `MooseMaterialTarget`'s header
-emit. Build-integration note (documented, not code): the consuming material's
-build must have numsim-codegen's `include/` on its path — the runtime header is
-header-only and ships with codegen, same contract as tmech.
+Standalone and MOOSE output include `<tmech/tmech.h>` and standard headers.
+There is no Codegen runtime header or spectral include gate. Consumers no longer
+need numsim-codegen's include directory to compile generated spectral materials.
 
 ---
 
@@ -70,12 +66,12 @@ divided-difference nodes.
 
 ## Slice 3: numerical e2e gate
 Reuse the slice-5 spectral pattern: generate the Hencky material via
-StandaloneCxx, compile it (tmech + runtime header), and FD-verify:
+StandaloneCxx, compile it (tmech only), and FD-verify:
 - `dstress/dC : δC` vs central finite differences of `stress(C)` along `δC`,
 - at distinct-eigenvalue C, a coalesced-pair C, and **C ≈ I** (near-undeformed —
   the FE-critical state where the divided-difference guard must stay finite).
 - plus a string-assert (`MooseTargetTest` style) that the MOOSE `.h/.C` emit has
-  the expected structure and the spectral include.
+  the expected structure and direct tmech spectral calls.
 
 FD is reliable here (stress is smooth in C; unlike the tangent-at-exact-degeneracy
 pitfall, we FD the stress, whose derivative the tangent *is*).

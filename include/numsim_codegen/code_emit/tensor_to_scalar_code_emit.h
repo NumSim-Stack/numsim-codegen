@@ -121,18 +121,24 @@ public:
                              std::to_string(v.index()) + "]");
   }
 
-  // [f; λ_{i…}](A), the confluent divided difference. Emitted as a call into
-  // the shipped runtime helper, which carries the coincidence guard and the
-  // sole sqrt(eps) tolerance shared with the evaluator — so generated code and
-  // runtime take the same analytic-limit branch at coalesced eigenvalues, and
-  // the constant can never drift between them.
+  // Confluent divided differences use tmech's shared numerical implementation,
+  // including its coincidence convention and scalar derivative limits.
   void operator()(cas::tensor_to_scalar_divided_difference const &v) override {
-    auto const a = m_tensor.apply(v.expr());
-    auto const decomp =
-        emit_shared_decomposition(m_ctx, a, v.expr().get().dim());
     auto const &idx = v.indices();
+    const auto dim = v.expr().get().dim();
+    if (idx.empty()) {
+      throw std::runtime_error("TensorToScalarCodeEmit: divided difference "
+                               "needs at least one eigenvalue index");
+    }
+    if (std::any_of(idx.begin(), idx.end(),
+                    [dim](std::size_t index) { return index >= dim; })) {
+      throw std::runtime_error("TensorToScalarCodeEmit: divided difference "
+                               "eigenvalue index exceeds tensor dimension");
+    }
+    auto const a = m_tensor.apply(v.expr());
+    auto const decomp = emit_shared_decomposition(m_ctx, a, dim);
     std::string const kind =
-        "numsim::codegen::rt::scalar_fn::" + std::string(cas::name(v.kind()));
+        "tmech::isotropic_function_kind::" + std::string(cas::name(v.kind()));
 
     // All indices equal (the diagonal terms of a spectral tangent, and every
     // fully-coincident higher-order term) → f^{(order)}(λ)/order! directly,
@@ -144,9 +150,9 @@ public:
     if (all_equal) {
       const std::string lam =
           decomp + ".eigenvalues[" + std::to_string(idx.front()) + "]";
-      m_result = register_temp("numsim::codegen::rt::confluent_derivative(" +
-                               kind + ", " + lam + ", " +
-                               std::to_string(idx.size() - 1) + ")");
+      m_result =
+          register_temp("tmech::confluent_derivative(" + kind + ", " + lam +
+                        ", " + std::to_string(idx.size() - 1) + ")");
       return;
     }
 
@@ -158,7 +164,7 @@ public:
       pts += decomp + ".eigenvalues[" + std::to_string(idx[j]) + "]";
     }
     pts += "}";
-    m_result = register_temp("numsim::codegen::rt::divided_difference(" + kind +
+    m_result = register_temp("tmech::confluent_divided_difference(" + kind +
                              ", " + pts + ")");
   }
 
@@ -249,7 +255,8 @@ public:
       throw std::runtime_error(
           "TensorToScalarCodeEmit: a contraction to a scalar is emitted for "
           "two tensors of the same dimension and of rank 1 or 2 only (got "
-          "rank " + std::to_string(rank) + " and rank " +
+          "rank " +
+          std::to_string(rank) + " and rank " +
           std::to_string(rhs_expr.rank()) + ")");
     }
     auto lhs = m_tensor.apply(v.expr_lhs());
