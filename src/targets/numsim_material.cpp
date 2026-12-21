@@ -1374,7 +1374,9 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   for (auto const &o : model.outputs()) {
     if (o.kind == OutputDecl::Kind::Scalar) {
       LeafCollector lc;
-      lc.collect_scalar(std::get<cas::expression_holder<cas::scalar_expression>>(o.expr));
+      if (auto const *e = std::get_if<cas::expression_holder<cas::tensor_to_scalar_expression>>(&o.expr))
+        lc.collect_t2s(*e);
+      else lc.collect_scalar(std::get<cas::expression_holder<cas::scalar_expression>>(o.expr));
       check_leaves("output '" + o.name + "'", lc, scalar_rule, tensor_rule);
       scalar_outputs.push_back(&o);
       continue;
@@ -1420,8 +1422,11 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   std::vector<std::string> rhs;
   for (auto const &o : outputs) rhs.push_back(pipeline.tensor().apply(o.expr));
   std::vector<std::string> scalar_rhs;
-  for (auto const *o : scalar_outputs)
-    scalar_rhs.push_back(pipeline.scalar().apply(std::get<cas::expression_holder<cas::scalar_expression>>(o->expr)));
+  for (auto const *o : scalar_outputs) {
+    if (auto const *e = std::get_if<cas::expression_holder<cas::tensor_to_scalar_expression>>(&o->expr))
+      scalar_rhs.push_back(pipeline.t2s().apply(*e));
+    else scalar_rhs.push_back(pipeline.scalar().apply(std::get<cas::expression_holder<cas::scalar_expression>>(o->expr)));
+  }
   MaterialConstants constants(model);
   auto const renames = constants.pool().hoist(ctx);
   for (auto &r : rhs)
