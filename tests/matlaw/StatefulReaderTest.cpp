@@ -47,6 +47,7 @@ TEST(StatefulReader, InvalidDocumentsNeverReturnPartialBindings) {
         "rate(x) = x / 1e-310",
         "rate(x) = (1e308 * x) * 1e308",
         "rate(x) = 1e308 * x * x",
+        "input scalar ERANGE\nrate(x) = ERANGE-x",
         "input scalar M_PI\nrate(x) = M_PI-x",
         "input scalar HUGE_VAL\nrate(x) = HUGE_VAL-x",
         "rate(x) = system(x)",
@@ -72,6 +73,18 @@ TEST(StatefulReader, InvalidDocumentsNeverReturnPartialBindings) {
   ASSERT_FALSE(bad.ok());
   EXPECT_EQ(bad.diagnostics.front().line, 4u);
   EXPECT_EQ(bad.diagnostics.front().column, 17u);
+}
+
+TEST(StatefulReader, FoldedOverflowAndSingularExplicitStep) {
+  auto bad = bind_stateful(std::string(prefix) +
+                           "rate(x) = x\noutput scalar o = x / 1e-310");
+  ASSERT_FALSE(bad.ok());
+  EXPECT_EQ(bad.diagnostics.front().line, 5u);
+  auto law = bind_stateful(std::string(prefix) + "rate(x) = 1/(x-old(x))");
+  ASSERT_TRUE(law.ok());
+  law.instance->integration.scheme = "forward-euler";
+  EXPECT_THROW((void)physics_ir::resolve_integration(*law.instance),
+               std::invalid_argument);
 }
 
 TEST(StatefulReader, UnitsAndLimits) {

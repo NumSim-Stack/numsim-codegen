@@ -1,6 +1,7 @@
 #include "rate_expression.h"
 
 #include "expression.h"
+#include <numsim_codegen/code_emit/scalar_code_emit.h>
 
 #include <exception>
 #include <new>
@@ -160,6 +161,9 @@ std::optional<rate_value> rate_expression(std::string_view text,
       }
       values.push_back(std::move(result));
     }
+    // Report CAS-folded nonfinite coefficients at the source expression.
+    CodeGenContext context;
+    (void)ScalarCodeEmit(context).apply(values[tree.root].value);
   } catch (std::bad_alloc const &) {
     throw;
   } catch (std::exception const &e) {

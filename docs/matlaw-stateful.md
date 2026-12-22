@@ -45,7 +45,7 @@ the time step and decides when to commit the returned values.
   least one state before any equations. Parameter defaults and initial
   states are finite numeric literals. Give every state exactly one rate.
 - Use distinct identifiers of up to 64 characters beginning with a letter.
-  C++ keywords, generated storage names, common math macros and the names
+  C++ keywords, generated storage names, macro-style names such as ERANGE and the names
   `dt`, `rate` and `old` are reserved.
 - Expressions can use declared inputs, parameters, states, numeric literals,
   parentheses, unary minus, `+`, `-`, `*`, `/` and `old(state)`. Output names

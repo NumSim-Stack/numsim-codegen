@@ -1,3 +1,4 @@
+#include <numsim_cas/scalar/scalar_assume.h>
 #include <numsim_cas/scalar/visitors/scalar_rebuild_visitor.h>
 #include <numsim_codegen/physics_ir/integration.h>
 
@@ -94,6 +95,11 @@ struct smooth_rate final : cas::scalar_rebuild_visitor {
   void stop() {
     throw std::invalid_argument("forward Euler requires a smooth rate");
   }
+  void operator()(cas::scalar_pow const &v) override {
+    if (cas::is_constant_zero(v.expr_lhs()) && cas::is_negative(v.expr_rhs()))
+      throw std::invalid_argument("division by zero in forward Euler rate");
+    cas::scalar_rebuild_visitor::operator()(v);
+  }
   void operator()(cas::scalar_if_then_else const &) override { stop(); }
   void operator()(cas::scalar_abs const &) override { stop(); }
   void operator()(cas::scalar_sign const &) override { stop(); }
@@ -159,11 +165,14 @@ scalar forward_step(material_instance const &i, EvolutionEquation const &eq) {
   };
   auto const &state = m.state_variables()[eq.state_variable_idx];
   auto rate = eq.rate;
-  try {
-    (void)smooth_rate{}.apply(rate);
-  } catch (std::invalid_argument const &e) {
-    reject(i, state.name + ": " + e.what());
-  }
+  auto validate_rate = [&] {
+    try {
+      (void)smooth_rate{}.apply(rate);
+    } catch (std::invalid_argument const &e) {
+      reject(i, state.name + ": " + e.what());
+    }
+  };
+  validate_rate();
   LeafCollector collector;
   collector.collect_scalar(rate);
   for (auto const &sv : m.state_variables()) {
@@ -171,6 +180,9 @@ scalar forward_step(material_instance const &i, EvolutionEquation const &eq) {
       rate = cas::substitute(rate, symbol(sv.name),
                              symbol(m.symbols()[sv.old_symbol_idx].name));
   }
+  // Substitution can make a denominator identically zero, e.g. q-old(q).
+  if (rate != eq.rate)
+    validate_rate();
   return symbol(m.symbols()[state.old_symbol_idx].name) +
          symbol(std::string(state_time_step_name)) * rate;
 }

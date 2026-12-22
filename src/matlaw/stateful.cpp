@@ -20,7 +20,7 @@ class stateful_reader {
   stateful_result result;
   sink out;
   std::string_view source;
-  source_position at{1, 1};
+  source_position at{1, 1}, law_at{};
   rate_symbols symbols;
   std::map<std::string, ConstitutiveModel::ScalarStateVariableHandle> states;
   std::set<std::string> rates;
@@ -60,12 +60,13 @@ class stateful_reader {
         name.starts_with("material_ir_") || name.ends_with("_old") ||
         name.ends_with("_out") || name.ends_with("_residual") ||
         name.ends_with("_jacobian") || name == "std" || name == "Eigen" ||
-        name == "NAN" || name == "INFINITY" || name.starts_with("M_") ||
-        name.starts_with("HUGE_VAL") || name.starts_with("FP_") ||
-        name.starts_with("MATH_") || name == "math_errhandling" ||
-        name == "NULL" || name == "EOF" || name == "errno" || name == "stdin" ||
+        name == "math_errhandling" || name == "errno" || name == "stdin" ||
         name == "stdout" || name == "stderr" || name == "linux" ||
-        name == "unix")
+        name == "unix" || name == "assert" ||
+        // Reserve macro-style names across platforms, allowing E and E1.
+        (name.size() > 1 && !is_digit(name[1]) &&
+         std::ranges::none_of(name,
+                              [](char ch) { return ch >= 'a' && ch <= 'z'; })))
       error("reserved-name", "reserved identifier " + name);
     c.skip_space();
     return name;
@@ -112,6 +113,7 @@ class stateful_reader {
         error("missing-statement", "expected name after matlaw 2");
       auto name = identifier(c);
       finish(c);
+      law_at = start;
       result.instance.emplace(
           name, ConstitutiveModel(name),
           std::map<std::string, physics_ir::input_direction>{}, name);
@@ -238,7 +240,7 @@ class stateful_reader {
     result.instance->integration.source = source;
     // CAS simplification and differentiation can overflow even with finite
     // literals. Preflight the default kernel through the normal compiler.
-    at = result.sources.at({result.instance->id, "rate", *rates.begin()}).begin;
+    at = law_at;
     (void)physics_ir::resolve_integration(*result.instance)
         .emit_compute_function();
   }
