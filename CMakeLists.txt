@@ -175,6 +175,7 @@ target_compile_features(numsim_codegen_headers INTERFACE cxx_std_23)
 # and would also lie if the pin ever drifted to a CAS without the overload.
 
 add_library(numsim_codegen STATIC
+    src/derivatives.cpp
     src/targets/standalone_cxx.cpp
     src/targets/moose_material.cpp
     src/targets/numsim_material.cpp
