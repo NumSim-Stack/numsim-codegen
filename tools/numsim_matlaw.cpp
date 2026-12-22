@@ -63,7 +63,7 @@ constexpr char const *usage_text =
     "  numsim_matlaw --describe\n"
     "  numsim_matlaw --stateful --describe\n"
     "  numsim_matlaw --stateful LAW.matlaw (--check | --inspect | --out DIR)\n"
-    "                [--target material-point] [--scheme METHOD]\n"
+    "                [--target material-point|material-graph] [--scheme METHOD]\n"
     "                [--equation STATE=METHOD]... [--tangent OUTPUT:INPUT]\n"
     "                [--max-output-bytes N] [--force] [common options]\n"
     "  numsim_matlaw --help | --version\n"
@@ -463,7 +463,7 @@ bool diagnostics_conflict(options const &o) {
   if (o.law_path != "-" && aliases(o.law_path))
     return true;
   if (o.has_out)
-    for (auto file : {"kernel.h", "point.h", "manifest.json"})
+    for (auto file : {"kernel.h", "equations.h", "point.h", "manifest.json"})
       if (aliases(fs::path(o.out_dir) / file))
         return true;
   return false;
