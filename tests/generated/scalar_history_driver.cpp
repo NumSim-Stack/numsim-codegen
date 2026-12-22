@@ -181,13 +181,16 @@ TEST(CompileCheckGenerated, ScalarHistoryRejectsStaleRevisions) {
   auto const key = fixture_key(backward);
   ScalarHistory host{1, key, fixture_kernel(backward), {1.0, 3.0}};
   auto const original = host.evaluate(0, 0.25, 0.2);
-  // A stale candidate must remain invalid after switching back to the same
-  // code.
+  // Leave point 1 untouched during A → B → A. A new evaluation would
+  // invalidate its candidate independently of the plan change.
+  auto const untouched = host.evaluate(1, 0.25, 0.2);
   host.rebind(fixture_key(forward), fixture_kernel(forward));
   EXPECT_FALSE(host.commit(original));
   auto const explicit_step = host.evaluate(0, 0.25, 0.2);
   EXPECT_NE(explicit_step.state, original.state);
   host.rebind(key, fixture_kernel(backward));
+  EXPECT_FALSE(host.commit(untouched));
+  EXPECT_DOUBLE_EQ(host.committed[1], 3.0);
   EXPECT_FALSE(host.commit(explicit_step));
   auto const current = host.evaluate(0, 0.5, 0.2);
   EXPECT_FALSE(host.commit(original));
