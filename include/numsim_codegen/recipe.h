@@ -225,6 +225,9 @@ struct EvolutionEquation {
   std::string doc;
   // Set only on a resolved copy. The authored rate remains unchanged.
   std::optional<cas::expression_holder<cas::scalar_expression>> explicit_step{};
+  // Resolved implicit plans measure convergence in state units. Direct
+  // recipes and externally published residuals retain their rate units.
+  bool state_increment_residual = false;
 };
 
 // Phase D strain-coupled (verified-reachable 2026-06-15): an IMPLICIT evolution.
@@ -277,7 +280,7 @@ struct UpdateEquation {
 // `on_failure` — a residual-equation recipe emitted there is unaffected by this
 // struct.
 //
-// Local backward Euler measures the residual in state units. At the
+// Resolved backward Euler measures the residual in state units. At the
 // roundoff floor, a correction below tol that cannot change any iterate
 // also counts as convergence. Choose tol for the scale of the state.
 struct NewtonOptions {

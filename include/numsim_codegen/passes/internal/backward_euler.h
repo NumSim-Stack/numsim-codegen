@@ -65,11 +65,11 @@ inline auto build_backward_euler_residual(
         model.name(), calling_pass_name, sv.name));
   }
 
-  // Local Newton uses an absolute tolerance. Test an increment in state
+  // Resolved Newton plans use an absolute tolerance. Test an increment in state
   // units so increasing the time unit scale cannot make an order-one step
   // appear converged at its initial guess. External residuals keep rate
   // units. The effective tangent differentiates this same residual.
-  auto residual = model.local_newton_enabled()
+  auto residual = eq.state_increment_residual
                       ? (cur_expr - old_expr) - dt_expr * eq.rate
                       : (cur_expr - old_expr) / dt_expr - eq.rate;
   return {std::move(residual), std::move(cur_expr)};

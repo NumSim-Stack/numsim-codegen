@@ -128,11 +128,11 @@ void evaluate(std::array<double, Ninputs> const &inputs,
 Use declaration order and separate output buffers. Pass finite values and a
 positive finite time increment. A failed trial throws before writing results.
 Ignore the tangent slot when the manifest's tangent is null. The host chooses
-whether to commit the trial. Coupled implicit solves require Eigen. Local
+whether to commit the trial. Coupled implicit solves require Eigen. Resolved
 backward Euler checks the residual in state units, `q - old(q) - dt*rate`.
 This keeps the absolute tolerance independent of the time unit. At the
 roundoff floor a finite correction below tolerance also counts as convergence
-if it cannot change any stored state value. Externally
+if it cannot change any stored state value. Direct C++ recipes and externally
 reported rate residuals retain their original units.
 
 For the NumSim Materials scalar graph, include `point.h` and register
