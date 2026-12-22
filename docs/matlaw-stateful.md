@@ -1,8 +1,8 @@
 # Continuous scalar laws (MatLaw 2)
 
 The C++ library reads a continuous model and returns a material instance.
-The [MatLaw 1](matlaw.md) reader and the `numsim_matlaw` CLI still accept
-version 1 only. CLI support for stateful models is tracked in #248.
+Use `numsim_matlaw --stateful` to check a model or emit C++ headers.
+Without this flag the CLI uses the [MatLaw 1](matlaw.md) interface.
 
 ```text
 matlaw 2
@@ -68,3 +68,81 @@ leading indentation, trailing whitespace and comments. An invalid document
 returns diagnostics without a partial binding. Binding checks the default
 kernel through the existing compiler. Runtime domains still depend on the
 supplied values, for example a positive relaxation time.
+
+## Command-line interface
+
+Save the example above as `relaxation.matlaw`. Query capabilities separately
+from checking a law. Both check and generation lower the requested plan,
+including the optional effective tangent. Only generation writes headers.
+Neither command invokes a native compiler or runs user code.
+
+```sh
+numsim_matlaw --stateful --describe
+numsim_matlaw --stateful relaxation.matlaw --check --tangent stress:strain \
+  --diagnostics-json diagnostics.json
+numsim_matlaw --stateful relaxation.matlaw --out build/relaxation \
+  --target material-point --scheme backward-euler --tangent stress:strain
+numsim_matlaw --stateful tests/matlaw/mixed.matlaw --check \
+  --equation r=forward-euler
+```
+
+- `--scheme` sets the default for this binding. Repeat `--equation STATE=METHOD`
+  for independent groups. A choice applies to every equation in the same
+  current-state dependency group. In the mixed example, q and r use forward
+  Euler and s uses backward Euler.
+- `--tangent OUTPUT:INPUT` requests one effective scalar derivative at fixed
+  committed history. The derivative planner rejects unavailable blocks,
+  including unsupported coupled solves. Omitting it leaves the derivative
+  unregistered. No alternative method or target is selected on failure.
+- Pass `-` for stdin. The CLI shares v1's input, watchdog, memory and
+  per-file output limits, exit codes, structured diagnostics and `--force`
+  publication rules. Use a separate diagnostics path outside the artifacts.
+  A nonzero exit indicates failure. Treat stdout as a result only on success.
+
+### Artifact contract, schema 1
+
+Successful check and generation print the same JSON manifest to stdout.
+Generation also saves it as `manifest.json` beside `kernel.h` and `point.h`.
+The manifest records the compiler and format versions, target, namespace,
+ordered inputs, bound parameter values, ordered states with initial values
+and history names, outputs, time-step requirement, optional tangent and
+resolved methods. Equation IDs and byte spans refer to the rate declarations.
+Symbolic residual and Jacobian inspection is tracked separately in #241.
+
+The source fingerprint covers the exact input bytes. The plan fingerprint
+covers the compiler's canonical resolved plan. The kernel key also includes
+the compiler version, target revision, requested derivative and both emitted
+headers. These FNV-1a fingerprints are cache identifiers only. Hosts must
+also account for their C++ toolchain and dependency versions.
+
+Use the namespace specified by the manifest. Different law or plan variants
+can be included together. The standalone `kernel.h` entry point is
+
+```cpp
+void evaluate(std::array<double, Ninputs> const &inputs,
+              std::array<double, Nstates> const &committed, double dt,
+              std::array<double, Noutputs> &outputs,
+              std::array<double, Nstates> &trial, double &tangent);
+```
+
+Use declaration order and separate output buffers. Pass finite values and a
+positive finite time increment. A failed trial throws before writing results.
+Ignore the tangent slot when the manifest's tangent is null. The host chooses
+whether to commit the trial. Coupled implicit solves require Eigen. Resolved
+backward Euler checks the residual in state units, `q - old(q) - dt*rate`.
+This keeps the absolute tolerance independent of the time unit. At the
+roundoff floor a finite correction below tolerance also counts as convergence
+if it cannot change any stored state value. Direct C++ recipes and externally
+reported rate residuals retain their original units.
+
+For the NumSim Materials scalar graph, include `point.h` and register
+`material<Traits>` from the generated namespace. Connect each
+`input_source_<name>` to a scalar property (default `<name>::state`).
+Connect `time_source` to a scalar history carrying old and new times
+(default `time::state`, or `time_::state` if an input is named `time`).
+State and output properties use the declared names. Use `material_point`
+to evaluate, then `accept()` or `reset()`. A failed numerical solve raises
+`cutback_error` so the host can reset and retry a smaller step. See
+[the compiled graph test](../tests/matlaw/point_driver.cpp) for wiring and
+replay. Tensor stress control and plasticity models are outside this scalar
+target.

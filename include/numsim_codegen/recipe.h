@@ -225,6 +225,9 @@ struct EvolutionEquation {
   std::string doc;
   // Set only on a resolved copy. The authored rate remains unchanged.
   std::optional<cas::expression_holder<cas::scalar_expression>> explicit_step{};
+  // Resolved implicit plans measure convergence in state units. Direct
+  // recipes and externally published residuals retain their rate units.
+  bool state_increment_residual = false;
 };
 
 // Phase D strain-coupled (verified-reachable 2026-06-15): an IMPLICIT evolution.
@@ -277,13 +280,12 @@ struct UpdateEquation {
 // `on_failure` — a residual-equation recipe emitted there is unaffected by this
 // struct.
 //
-// `tol` is ABSOLUTE: a well-scaled solve whose residual carries large physical
-// units may never reach a tiny absolute `tol` and will then be reported as
-// FAILED (below). Set `tol` to the residual's scale; a relative test is a future
-// enhancement.
+// Resolved backward Euler measures the residual in state units. At the
+// roundoff floor, a correction below tol that cannot change any iterate
+// also counts as convergence. Choose tol for the scale of the state.
 struct NewtonOptions {
   // Failure policy (issue #85): what the generated solve does when it fails —
-  // the loop exhausts `max_iter` updates without the residual reaching `tol`, OR
+  // the loop exhausts `max_iter` updates without convergence, OR
   // the Newton step is non-finite (singular Jacobian). Without this the loop
   // silently wrote back the last (un-converged) iterate, corrupting the host FE
   // solve with no signal.
@@ -1982,7 +1984,7 @@ inline auto collision_free_prefix(std::string seed,
 
 // issue #85: emit the post-loop failure action for a local Newton solve. Runs
 // after the loop, keyed on the `converged_flag` the loop sets true only on a
-// genuine `‖R‖ < tol` exit. On failure (max-iter exhausted or a singular
+// successful convergence check. On failure (max-iter exhausted or a singular
 // Jacobian broke the loop early) either throw, or poison every solved unknown
 // with a quiet NaN so the value propagates into all derived outputs and the
 // host detects a non-finite result. `descriptor` names the solve for the throw
@@ -2331,6 +2333,13 @@ inline auto render_compute_function(
     // not introduced by this guard.)
     os << "    double " << p << "_d = " << p << "_R / " << p << "_J;\n";
     os << "    if (!std::isfinite(" << p << "_d)) {\n      break;\n    }\n";
+    // Stiff rates can amplify rounding in the residual. Once a finite
+    // sub-tolerance correction cannot change the iterate, another pass
+    // repeats the same residual exactly.
+    os << "    if (std::isfinite(" << p << "_J) && std::abs(" << p
+       << "_d) < " << std::format("{}", seg.tol) << " && " << sv << " - "
+       << p << "_d == " << sv << ") {\n      " << p
+       << "_converged = true;\n      break;\n    }\n";
     os << "    " << sv << " -= " << p << "_d;\n";
     os << "  }\n";
     detail::emit_newton_failure_policy(

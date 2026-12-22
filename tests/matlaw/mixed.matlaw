@@ -1,0 +1,11 @@
+matlaw 2
+name Coupled
+input scalar strain unit 1
+parameter scalar tau unit s = 2
+state scalar q unit 1 = 0.125
+state scalar r unit 1 = 0
+state scalar s unit 1 = 0
+rate(q) = (strain - q)/tau
+rate(r) = (q - r)/tau
+rate(s) = (old(q) - s)/tau
+output scalar response unit 1 = q + r + s

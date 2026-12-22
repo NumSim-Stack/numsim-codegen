@@ -1,0 +1,182 @@
+#include "stateful_engine.h"
+
+#include "detail.h"
+#include "point_adapter.h"
+#include "stateful_kernel.h"
+#include <numsim_codegen/matlaw/stateful.h>
+
+#include <cstdint>
+#include <format>
+#include <stdexcept>
+
+namespace numsim_matlaw {
+namespace {
+namespace ir = numsim::codegen::physics_ir;
+namespace matlaw = numsim::codegen::matlaw;
+using matlaw::detail::json_string;
+
+// Non-cryptographic cache fingerprints. Include the emitted code in the
+// kernel key to invalidate it even between unreleased compiler revisions.
+std::string fingerprint(std::string_view text) {
+  std::uint64_t hash = 14695981039346656037ULL;
+  for (char c : text) {
+    hash ^= static_cast<unsigned char>(c);
+    hash *= 1099511628211ULL;
+  }
+  return std::format("fnv1a64:{:016x}", hash);
+}
+
+template <typename Range, typename Render>
+std::string join(Range const &items, Render render) {
+  std::string result;
+  for (auto const &item : items) {
+    auto field = render(item);
+    if (field.empty())
+      continue;
+    if (!result.empty())
+      result += ',';
+    result += field;
+  }
+  return result;
+}
+
+std::string manifest(matlaw::stateful_result const &law,
+                     ir::resolved_integration const &plan,
+                     std::string const &source, std::string const &key,
+                     std::string const &ns,
+                     std::optional<ir::derivative_request> const &tangent) {
+  auto const &model = law.instance->model;
+  std::string out =
+      R"({"ok":true,"schema_version":1,"format_version":2,"target":"material-point","compiler_version":)" +
+      json_string(NUMSIM_CODEGEN_VERSION);
+  out += R"(,"namespace":)" + json_string(ns) + R"(,"law":)" +
+         json_string(plan.instance) + R"(,"source_fingerprint":)" +
+         json_string(source) + R"(,"plan_fingerprint":)" +
+         json_string(fingerprint(plan.canonical_plan())) + R"(,"kernel_key":)" +
+         json_string(key) + R"(,"scheme":)" + json_string(plan.scheme) +
+         R"(,"equation_schemes":{)" +
+         join(plan.equation_schemes,
+              [](auto const &e) {
+                return json_string(e.first) + ":" + json_string(e.second);
+              }) +
+         "}";
+  out +=
+      R"(,"requires_dt":true,"inputs":[)" +
+      join(model.inputs(), [](auto const &s) { return json_string(s.name); }) +
+      R"(],"parameters":[)" +
+      join(model.parameters(),
+           [&](auto const &p) {
+             if (p.is_time_step)
+               return std::string{};
+             return R"({"name":)" + json_string(p.name) + R"(,"value":)" +
+                    matlaw::format_number(plan.parameters.at(p.name)) + "}";
+           }) +
+      R"(],"outputs":[)" +
+      join(model.outputs(), [](auto const &o) { return json_string(o.name); }) +
+      R"(],"states":[)" +
+      join(model.state_variables(),
+           [&](numsim::codegen::StateVariable const &s) {
+             auto const &initial = std::get<ir::scalar>(s.initial_value)
+                                       .get<numsim::cas::scalar_constant>()
+                                       .value();
+             return R"({"name":)" + json_string(s.name) + R"(,"initial":)" +
+                    matlaw::format_number(std::get<double>(initial.raw())) +
+                    R"(,"committed":)" +
+                    json_string(model.symbols()[s.old_symbol_idx].name) + "}";
+           }) +
+      "]";
+  out += R"(,"equations":[)" +
+         join(model.state_variables(),
+              [&](numsim::codegen::StateVariable const &s) {
+                ir::symbol_id const id{plan.instance, "rate", s.name};
+                auto const &span = law.sources.at(id);
+                return R"({"id":)" +
+                       json_string(plan.instance + ".rate." + s.name) +
+                       R"(,"state":)" + json_string(s.name) + R"(,"scheme":)" +
+                       json_string(plan.equation_schemes.at(s.name)) +
+                       std::format(
+                           R"(,"line":{},"column":{},"end_column":{}}})",
+                           span.begin.line, span.begin.column, span.end.column);
+              }) +
+         "]";
+  out += R"(,"tangent":)";
+  if (tangent)
+    out += R"({"kind":"effective","output":)" + json_string(tangent->output) +
+           R"(,"input":)" + json_string(tangent->direction) + "}";
+  else
+    out += "null";
+  out += R"(,"files":["kernel.h","point.h","manifest.json"]})";
+  return out + "\n";
+}
+
+auto split(std::string const &arg, char separator) {
+  auto const i = arg.find(separator);
+  if (!i || i == std::string::npos || i + 1 == arg.size() ||
+      arg.find(separator, i + 1) != std::string::npos)
+    throw std::invalid_argument("invalid selection " + arg);
+  return std::pair{arg.substr(0, i), arg.substr(i + 1)};
+}
+} // namespace
+
+std::string stateful_capabilities() {
+  return R"({"schema_version":1,"format_version":2,"compiler_version":)" +
+         json_string(NUMSIM_CODEGEN_VERSION) +
+         R"(,"targets":["material-point"],"schemes":["backward-euler","forward-euler"],"default_scheme":"backward-euler","equation_schemes":true,"derivatives":["effective"],"max_tangents":1,"scalar_only":true,"max_states":32,"max_input_bytes":)" +
+         std::to_string(matlaw::limits::input_bytes) + "}\n";
+}
+
+stateful_artifact compile_stateful(std::string_view text,
+                                   std::string const &file,
+                                   std::string const &target,
+                                   stateful_options const &options) {
+  auto law = matlaw::detail::read_stateful_source(text, file);
+  if (!law.ok())
+    return {std::move(law.diagnostics), {}};
+  auto &instance = *law.instance;
+  std::string code = "unsupported-target";
+  try {
+    if (target != "material-point")
+      throw std::invalid_argument(
+          "stateful laws require --target material-point");
+    code = "invalid-integration";
+    auto &integration = instance.integration;
+    if (options.scheme) {
+      if (options.scheme->empty())
+        throw std::invalid_argument("empty integration scheme");
+      integration.scheme = *options.scheme;
+    }
+    for (auto const &selection : options.equations) {
+      auto [name, method] = split(selection, '=');
+      if (!integration.equation_schemes.emplace(name, method).second)
+        throw std::invalid_argument("duplicate selection for " + name);
+    }
+    auto plan = ir::resolve_integration(instance);
+    std::optional<ir::derivative_request> tangent;
+    if (options.tangent) {
+      code = "unsupported-derivative";
+      auto [output, input] = split(*options.tangent, ':');
+      tangent.emplace(instance.id, output, input,
+                      ir::derivative_kind::effective);
+    }
+    auto const source = fingerprint(text);
+    auto const identity = plan.kernel_key(
+        source, "material-point/v1/" NUMSIM_CODEGEN_VERSION "/" +
+                    options.tangent.value_or(""));
+    auto const ns = "matlaw_generated_" + fingerprint(identity).substr(8);
+    auto kernel = stateful_kernel(instance, plan, tangent, ns);
+    code = "unsupported-target";
+    auto adapter = point_adapter(instance, tangent, ns);
+    auto key =
+        fingerprint(identity + fingerprint(kernel) + fingerprint(adapter));
+    auto metadata = manifest(law, plan, source, key, ns, tangent);
+    return {{},
+            {{"kernel.h", std::move(kernel)},
+             {"point.h", std::move(adapter)},
+             {"manifest.json", std::move(metadata)}}};
+  } catch (std::bad_alloc const &) {
+    throw;
+  } catch (std::exception const &e) {
+    return {{{matlaw::severity::error, code, file, 0, 0, e.what()}}, {}};
+  }
+}
+} // namespace numsim_matlaw

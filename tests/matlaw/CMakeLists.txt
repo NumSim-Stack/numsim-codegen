@@ -96,3 +96,43 @@ foreach(_ncg_case IN ITEMS
             -DCASE=${_ncg_case}
             -P ${CMAKE_CURRENT_SOURCE_DIR}/cli_test.cmake)
 endforeach()
+
+add_test(NAME numsim_matlaw_cli_stateful
+    COMMAND ${CMAKE_COMMAND} -DTOOL=$<TARGET_FILE:numsim_matlaw>
+        -DWORK=${CMAKE_CURRENT_BINARY_DIR}/cli
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/stateful_cli.cmake)
+
+# Compile the actual CLI artifacts. The standalone kernels work without a
+# Materials checkout. Exercise the graph adapter in the Materials gate too.
+set(_stateful_dir ${CMAKE_CURRENT_BINARY_DIR}/stateful)
+function(generate_rate_fixture name law)
+    set(dir ${_stateful_dir}/${name})
+    set(input ${CMAKE_CURRENT_SOURCE_DIR}/${law}.matlaw)
+    add_custom_command(
+        OUTPUT ${dir}/kernel.h ${dir}/point.h ${dir}/manifest.json ${dir}/alias.h
+        COMMAND $<TARGET_FILE:numsim_matlaw> --stateful ${input}
+            --out ${dir} --force ${ARGN}
+        COMMAND ${CMAKE_COMMAND} -DDIR=${dir} -DNAME=${name}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/fixture_alias.cmake
+        DEPENDS numsim_matlaw ${input} ${CMAKE_CURRENT_SOURCE_DIR}/fixture_alias.cmake
+        VERBATIM)
+endfunction()
+generate_rate_fixture(be relaxation --tangent stress:strain)
+generate_rate_fixture(slow slow --tangent stress:strain)
+generate_rate_fixture(fe relaxation --scheme forward-euler --tangent stress:strain)
+generate_rate_fixture(mixed mixed --equation r=forward-euler)
+add_executable(stateful_check_driver kernel_driver.cpp
+    ${_stateful_dir}/be/kernel.h ${_stateful_dir}/fe/kernel.h
+    ${_stateful_dir}/mixed/kernel.h ${_stateful_dir}/slow/kernel.h)
+target_include_directories(stateful_check_driver PRIVATE ${_stateful_dir})
+target_link_libraries(stateful_check_driver PRIVATE
+    numsim_codegen_warnings_light GTest::gtest GTest::gtest_main)
+if(_ncg_matlaw_e2e)
+    generate_rate_fixture(retry retry)
+    target_sources(stateful_check_driver PRIVATE point_driver.cpp
+        ${_stateful_dir}/retry/point.h)
+    target_include_directories(stateful_check_driver SYSTEM PRIVATE
+        ${_ncg_materials_inc} ${_ncg_core_inc}
+        ${eigen3_SOURCE_DIR} ${tmech_SOURCE_DIR}/include)
+endif()
+gtest_discover_tests(stateful_check_driver)

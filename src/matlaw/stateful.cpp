@@ -241,19 +241,19 @@ class stateful_reader {
         error("missing-rate", "missing rate for " + name);
       }
     result.instance->integration.source = source;
-    // CAS simplification and differentiation can overflow even with finite
-    // literals. Preflight the default kernel through the normal compiler.
-    at = law_at;
-    (void)physics_ir::resolve_integration(*result.instance)
-        .emit_compute_function();
   }
 
 public:
   explicit stateful_reader(std::string_view filename)
       : out(std::string(filename), result.diagnostics), source(filename) {}
-  stateful_result run(std::string_view text) {
+  stateful_result run(std::string_view text, bool preflight_default) {
     try {
       read(text);
+      if (preflight_default) {
+        at = law_at;
+        (void)physics_ir::resolve_integration(*result.instance)
+            .emit_compute_function();
+      }
       return std::move(result);
     } catch (invalid_statement const &) {
     } catch (std::bad_alloc const &) {
@@ -265,10 +265,14 @@ public:
   }
 };
 } // namespace
+stateful_result read_stateful_source(std::string_view text,
+                                     std::string_view filename) {
+  return stateful_reader(filename).run(text, false);
+}
 } // namespace detail
 
 stateful_result bind_stateful(std::string_view text,
                               std::string_view filename) {
-  return detail::stateful_reader(filename).run(text);
+  return detail::stateful_reader(filename).run(text, true);
 }
 } // namespace numsim::codegen::matlaw

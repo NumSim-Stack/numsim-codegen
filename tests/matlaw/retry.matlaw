@@ -1,0 +1,6 @@
+matlaw 2
+name Retry
+input scalar strain
+state scalar q = 0
+rate(q) = q + strain
+output scalar stress = q

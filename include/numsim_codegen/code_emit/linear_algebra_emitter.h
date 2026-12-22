@@ -70,6 +70,23 @@ public:
       std::vector<std::vector<std::string>> const &jacobian_rhs,
       double tol, std::string const &converged_flag,
       std::string const &iter_var, int max_iter) const = 0;
+
+protected:
+  // Match scalar Newton at the roundoff floor. Require every component
+  // to be below tolerance and unchanged by the proposed correction.
+  static void emit_roundoff_check(std::ostream &os,
+                                  std::vector<std::string> const &unknowns,
+                                  std::string const &dx, double tol,
+                                  std::string const &converged_flag) {
+    os << "    if (";
+    for (std::size_t i = 0; i < unknowns.size(); ++i) {
+      auto const delta = std::format("{}({})", dx, i);
+      os << (i ? " && " : "") << "std::abs(" << delta << ") < "
+         << std::format("{}", tol) << " && " << unknowns[i] << " - "
+         << delta << " == " << unknowns[i];
+    }
+    os << ") {\n      " << converged_flag << " = true;\n      break;\n    }\n";
+  }
 };
 
 // Eigen implementation — fixed-size `Eigen::Matrix<double,N,·>` + partial-pivot
@@ -114,6 +131,7 @@ public:
     // A non-finite residual must FAIL, not converge: `cwiseAbs().maxCoeff()`
     // silently skips a NaN entry (Eigen's default NaN policy), so R = [0, NaN]
     // would read as ‖R‖∞ = 0 < tol and report a bogus convergence.
+    os << "    if (!" << L("J") << ".allFinite()) {\n      break;\n    }\n";
     os << "    if (!" << L("r") << ".allFinite()) {\n      break;\n    }\n";
     // Convergence on the residual ∞-norm (issue #85: record it).
     os << "    if (" << L("r") << ".cwiseAbs().maxCoeff() < "
@@ -131,6 +149,7 @@ public:
     os << "    Eigen::Matrix<double, " << n << ", 1> " << L("dx") << " = "
        << L("J") << ".partialPivLu().solve(" << L("r") << ");\n";
     os << "    if (!" << L("dx") << ".allFinite()) {\n      break;\n    }\n";
+    emit_roundoff_check(os, unknowns, L("dx"), tol, converged_flag);
     for (std::size_t i = 0; i < n; ++i) {
       os << "    " << unknowns[i] << " -= " << L("dx") << "(" << i << ");\n";
     }
@@ -188,6 +207,7 @@ public:
     }
     // A non-finite residual must FAIL, not converge: arma::norm(·, "inf")
     // skips NaN entries (see the Eigen sibling).
+    os << "    if (!" << L("J") << ".is_finite()) {\n      break;\n    }\n";
     os << "    if (!" << L("r") << ".is_finite()) {\n      break;\n    }\n";
     // Convergence on the residual ∞-norm (issue #85: record it).
     os << "    if (arma::norm(" << L("r") << ", \"inf\") < "
@@ -205,6 +225,7 @@ public:
     os << "    arma::vec::fixed<" << n << "> " << L("dx") << ";\n";
     os << "    if (!arma::solve(" << L("dx") << ", " << L("J") << ", " << L("r")
        << ", arma::solve_opts::no_approx)) {\n      break;\n    }\n";
+    emit_roundoff_check(os, unknowns, L("dx"), tol, converged_flag);
     for (std::size_t i = 0; i < n; ++i) {
       os << "    " << unknowns[i] << " -= " << L("dx") << "(" << i << ");\n";
     }

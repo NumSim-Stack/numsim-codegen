@@ -290,6 +290,8 @@ resolved_integration::resolved_integration(material_instance const &i,
     auto const &name = model.state_variables()[eq.state_variable_idx].name;
     if (equation_schemes.at(name) == "forward-euler")
       eq.explicit_step = forward_step(i, eq);
+    else
+      eq.state_increment_residual = true;
   }
 }
 
@@ -309,7 +311,7 @@ ConstitutiveModel const &resolved_integration::passthrough_model() const & {
 }
 
 std::string resolved_integration::canonical_plan() const {
-  std::string key = equation_schemes.empty() ? "local-v1/" : "local-v2/";
+  std::string key = equation_schemes.empty() ? "local-v1/" : "local-v3/";
   for (auto const *s : {&instance, &history, &scheme, &reduction, &constraint})
     append(key, *s);
   if (!equation_schemes.empty()) {

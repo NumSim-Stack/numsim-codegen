@@ -1,0 +1,8 @@
+matlaw 2
+name Relaxation
+input scalar strain unit 1
+parameter scalar tau unit s = 2e12
+parameter scalar E unit Pa = 10
+state scalar q unit 1 = 0.125
+rate(q) = (strain - q)/tau
+output scalar stress unit Pa = E*(strain - q)
