@@ -295,6 +295,36 @@ resolved_integration::resolved_integration(material_instance const &i,
   }
 }
 
+rate_inspection resolved_integration::inspect_rates() const {
+  if (equation_schemes.empty() || !model.update_equations().empty() ||
+      !model.residual_equations().empty())
+    throw std::invalid_argument(
+        instance + ": inspection requires continuous scalar rates");
+  PassContext context{RecipeView{model}, CodeGenContext{}, std::nullopt, {}};
+  PassManager passes;
+  passes.emplace<SymbolValidationPass>();
+  passes.emplace<TensorSpaceConsistencyPass>();
+  passes.emplace<LocalNewtonLoweringPass>();
+  passes.run(context);
+
+  rate_inspection result;
+  for (auto const &segment : context.newton_segments)
+    result.systems.push_back({{segment.state_var_name},
+                              {segment.residual},
+                              {{segment.jacobian}},
+                              segment.tol,
+                              segment.max_iter,
+                              segment.throw_on_failure});
+  for (auto &system : context.newton_systems)
+    result.systems.push_back(std::move(system));
+  for (auto const &eq : model.evolution_equations())
+    if (eq.explicit_step)
+      result.updates.emplace_back(
+          model.state_variables()[eq.state_variable_idx].name,
+          *eq.explicit_step);
+  return result;
+}
+
 std::string resolved_integration::emit_compute_function() const {
   if (!model.update_equations().empty() || !model.residual_equations().empty())
     throw std::invalid_argument(instance +

@@ -5,6 +5,13 @@
 
 namespace numsim::codegen::physics_ir {
 
+// Local systems in emission order. Single-state segments are 1x1 systems.
+// Explicit updates reference committed history and bypass Newton.
+struct rate_inspection {
+  std::vector<NewtonSystem> systems;
+  std::vector<std::pair<std::string, scalar>> updates;
+};
+
 // A snapshot for one binding. The source recipe remains continuous.
 struct resolved_integration {
   const std::string instance, history,
@@ -19,6 +26,7 @@ struct resolved_integration {
   // Self-contained lowering is the plan-aware rate backend. Only unchanged
   // recipes can pass through to a target with its own integration policy.
   [[nodiscard]] std::string emit_compute_function() const;
+  [[nodiscard]] rate_inspection inspect_rates() const;
   [[nodiscard]] ConstitutiveModel const &passthrough_model() const &;
   ConstitutiveModel const &passthrough_model() const && = delete;
 

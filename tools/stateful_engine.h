@@ -6,7 +6,9 @@
 
 namespace numsim_matlaw {
 struct stateful_options {
-  std::optional<std::string> scheme, tangent;
+  bool inspect = false;
+  std::optional<std::string> scheme;
+  std::vector<std::string> tangents;
   std::vector<std::string> equations;
 };
 

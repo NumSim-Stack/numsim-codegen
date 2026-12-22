@@ -1,7 +1,7 @@
 # Continuous scalar laws (MatLaw 2)
 
 The C++ library reads a continuous model and returns a material instance.
-Use `numsim_matlaw --stateful` to check a model or emit C++ headers.
+Use `numsim_matlaw --stateful` to check a model, inspect its equations or emit C++ headers.
 Without this flag the CLI uses the [MatLaw 1](matlaw.md) interface.
 
 ```text
@@ -107,7 +107,7 @@ The manifest records the compiler and format versions, target, namespace,
 ordered inputs, bound parameter values, ordered states with initial values
 and history names, outputs, time-step requirement, optional tangent and
 resolved methods. Equation IDs and byte spans refer to the rate declarations.
-Symbolic residual and Jacobian inspection is tracked separately in #241.
+The [inspection report](#inspect-the-discrete-equations) shares these binding fields.
 
 The source fingerprint covers the exact input bytes. The plan fingerprint
 covers the compiler's canonical resolved plan. The kernel key also includes
@@ -146,3 +146,67 @@ to evaluate, then `accept()` or `reset()`. A failed numerical solve raises
 [the compiled graph test](../tests/matlaw/point_driver.cpp) for wiring and
 replay. Tensor stress control and plasticity models are outside this scalar
 target.
+
+## Inspect the discrete equations
+
+```sh
+numsim_matlaw --stateful relaxation.matlaw --inspect --tangent stress:strain
+numsim_matlaw --stateful tests/matlaw/mixed.matlaw --inspect \
+  --equation r=forward-euler --tangent response:strain
+```
+
+Use `--inspect` on its own in place of `--check` or `--out`. It prints one
+JSON document to stdout and publishes no files. The same execution limits,
+diagnostics and integration selections apply. The capabilities query
+advertises the inspection schema version and tangent request limit.
+
+For the example above, backward Euler solves
+`R = q - q_old - dt*(strain - q)/tau = 0` with Jacobian `1 + dt/tau`.
+Forward Euler returns `q_old + dt*(strain - q_old)/tau` directly. Holding
+history fixed, the stress tangents are `E*tau/(tau+dt)` and `E*(1-dt/tau)`,
+respectively. The report carries the compiler's expressions so clients
+can choose how to render them.
+
+### Reading schema 1
+
+- Check `kind` for `stateful-inspection` and `schema_version` for 1. Match
+  `source_fingerprint` and `plan_fingerprint` to the artifact manifest.
+  For caching include the compiler version, target, schema and ordered
+  tangent requests too. Inspection does not produce an artifact key.
+- `equations` maps each state to its stable rate ID, source span and method.
+  `symbols` gives each declaration's role, name, span and SI dimension
+  exponents in kg, m, s, A, K, mol, cd order. A null dimension is unknown.
+  The generated committed
+  symbols and time step have no source span. Old and trial states share
+  units. The time step `dt` is in seconds.
+- `nodes` is a shared expression graph. Roots and operands are zero-based
+  indices. Operands always precede their users. A `constant` has a numeric
+  `value`, a `symbol` has a `name`, and the operations `neg`, `pow`, `add`
+  and `mul` have an ordered array of indices in `args`. Negation is unary,
+  power takes base then exponent, and addition and multiplication are n-ary.
+  Resolve symbols from inputs, bound parameter values, current state, the
+  committed names in `held_fixed_history`, and `dt`.
+- Each entry of `systems` describes one Newton solve. The ordered
+  `unknowns` index both the `residuals` vector and the columns of the
+  row-major `jacobian`. Entry `[i][j]` differentiates residual i with respect
+  to unknown j. A residual has the units of its state and a Jacobian entry
+  has row units divided by column units. `updates` gives the explicit steps
+  as state names and expression roots with `newton: false`. An all-explicit
+  plan has an empty `systems` array.
+- Repeat `--tangent OUTPUT:INPUT` up to 32 times for inspection. Each block
+  reports an effective derivative with committed history, other inputs,
+  parameters and time step held fixed. Evaluate it at the converged trial.
+  `available` and `proven-zero` carry expression roots. `unavailable` carries
+  a null expression and a reason, for example when implicit coupling is
+  unsupported by the derivative planner. Unknown ports fail the request.
+  Generation still accepts one supported block only.
+- The `assumptions` list records the domain of validity of the scalar
+  `smooth-on-domain` branch. Implicit tangents require a converged state
+  and a nonsingular local Jacobian. Inspection is symbolic and cannot
+  confirm these conditions at runtime. Unsupported switches
+  such as `abs` produce a `nonsmooth-branch` diagnostic. J₂ plasticity and
+  tensor branches await compiler support.
+
+C++ callers can use `resolved_integration::inspect_rates()` to obtain the
+same Newton systems and explicit updates as CAS expressions. Use
+`physics_ir::plan_derivatives` for effective derivative requests.
