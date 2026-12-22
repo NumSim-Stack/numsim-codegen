@@ -565,7 +565,7 @@ Groups are `input` (F), `parameter`, `definition` and `output` (energy).
 Ordered definitions retain the analyzer's scalar, tensor or tensor-to-scalar
 CAS holders. The holders preserve tensor spaces and share the recipe's leaves.
 IDs identify symbols, not revisions. CAS names remain local to each recipe,
-so combining several materials into one expression requires rebinding (#238).
+so use the pointwise derivative planner below to combine bound blocks.
 The generated names stay unchanged.
 
 Source locations are separate from IDs. Text bindings give half-open byte
@@ -582,6 +582,61 @@ adapter checks these declarations without guessing units from parameter
 names or converting values. Incompatible dimensions and unsupported schema
 versions fail binding with `incompatible-units` and `unsupported-schema`.
 MatLaw file versions continue to use the reader's own version check.
+
+### Pointwise material derivatives
+
+Include `<numsim_codegen/physics_ir/derivatives.h>` and link
+`numsim::codegen`. Pass a resolved recipe from `bound_material::lower()` or
+a direct C++ recipe. For example, given the Neo-Hooke fixture's recipe:
+
+```cpp
+namespace ir = numsim::codegen::physics_ir;
+ir::material_instance matrix{"matrix", recipe, {{"deformation_gradient", {"F", 3, 2}}}};
+auto particle = matrix;
+particle.id = "particle";
+particle.parameters["p_mu"] = 8.0;
+std::array bindings{matrix, particle};
+std::array requests{
+    ir::derivative_request{"matrix", "stress", "F", ir::derivative_kind::effective},
+    ir::derivative_request{"particle", "stress", "F", ir::derivative_kind::effective}};
+auto plan = ir::plan_derivatives(bindings, requests);
+```
+
+Instance IDs distinguish recipes even when their display names coincide.
+Map each local input exactly once to an external name and shape (dimension,
+rank, symmetric flag). Scalars use zero dimension and rank. A direction
+names the input axes of a derivative block. Field variations, contractions
+with trial functions and assembly belong to the consumer. Identical external
+names share a CAS input across instances. Within a recipe the mapping must
+be one-to-one. The planner reserves the `material_ir_` symbol prefix.
+
+The planner runs recipe symbol and tensor-space validation and resolves the
+whole request list before differentiation. Blocks preserve request order,
+local input, history, method and derivative kind. Evaluate them with the
+CAS leaves from `plan.inputs` and `plan.state`. State keys include instance ID
+and local symbol name. Supply a history owner for stateful models, the
+converged current values, committed old values and the time step when used.
+Parameter overrides and recipe defaults are constants in these blocks.
+Each call owns its bindings and has no shared derivative cache.
+
+- Instantaneous partials hold all state fixed.
+- Effective derivatives expand ordered post-updates and apply the implicit
+  function theorem to independent scalar solves at a regular converged root,
+  with committed history fixed. Rates use the compiler's backward Euler
+  residual builder. Discrete residuals and explicit update recipes are
+  already resolved and bypass discretization. Scheme selection for authored
+  continuous laws belongs to #240. No branch selection is performed here.
+- A structural zero retains its shape. An invalid request or unavailable
+  derivative throws before returning a plan. Coupled local solves, cyclic
+  updates and mixed rate/residual systems are unsupported. The caller must
+  check convergence, branch validity and numerical nonsingularity at runtime.
+
+The legacy `AlgorithmicTangentPass` resolves a tensor output and a registered
+tensor input, excludes history variables and assigns the consistent tangent
+role used by stress backends. Those checks remain specific to that API.
+Mixed scalar, vector and tensor requests instead use CAS differentiation on
+the registered holders without inserting stress-role outputs in the recipe.
+The Mode B backend retains its own runtime gate for clamped non-root steps.
 
 ## Examples
 

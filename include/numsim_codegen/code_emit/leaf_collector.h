@@ -13,6 +13,7 @@
 #include <numsim_cas/tensor_to_scalar/tensor_to_scalar_if_then_else.h>
 #include <numsim_cas/tensor_to_scalar/tensor_to_scalar_visitor_typedef.h>
 
+#include <functional>
 #include <ranges>
 #include <set>
 #include <string>
@@ -28,6 +29,10 @@ namespace numsim::codegen {
 // as needed.
 class LeafCollector {
 public:
+  LeafCollector() = default;
+  // Optional validation at each distinct tensor leaf, before name deduplication.
+  explicit LeafCollector(std::function<void(cas::tensor const &)> check)
+      : m_check_tensor(std::move(check)) {}
   void
   collect_scalar(cas::expression_holder<cas::scalar_expression> const &expr) {
     if (!expr.is_valid() || !m_visited_scalar.insert(&expr.get()).second) {
@@ -136,6 +141,7 @@ private:
   public:
     explicit TensorV(LeafCollector &p) : m_p(p) {}
     void operator()(cas::tensor const &v) override {
+      if (m_p.m_check_tensor) m_p.m_check_tensor(v);
       m_p.m_tensor_names.insert(v.name());
     }
     void operator()(cas::tensor_zero const &) override {}
@@ -274,6 +280,7 @@ private:
     LeafCollector &m_p;
   };
 
+  std::function<void(cas::tensor const &)> m_check_tensor;
   std::set<std::string> m_scalar_names;
   std::set<std::string> m_tensor_names;
   std::set<void const *> m_visited_scalar;

@@ -1,5 +1,6 @@
 # Tests of the material-law front-end (docs/matlaw.md).
 add_executable(numsim_matlaw_tests
+    MaterialDerivativesTest.cpp
     MatlawDocumentTest.cpp
     MatlawReaderTest.cpp
     MatlawExpressionTest.cpp
