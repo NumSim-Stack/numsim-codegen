@@ -132,9 +132,8 @@ inline auto divide(expression const &lhs, expression const &rhs) -> expression {
 } // namespace effective_detail
 
 // Differentiate the converged discrete update at fixed committed history.
-// EvolutionEquation means backward Euler here; a caller resolving another
-// scheme must first replace the rate by its discrete residual or explicit
-// UpdateEquation. Scalar local solves are supported when independent. Coupled
+// Resolved explicit steps expand before differentiation. Other rates use
+// backward Euler. Scalar local solves are supported when independent. Coupled
 // systems and cyclic/forward post-updates fail closed. As with implicit
 // differentiation generally, the result applies at regular converged roots.
 [[nodiscard]] inline auto
@@ -153,7 +152,13 @@ effective(ConstitutiveModel const &model, expression const &output,
     expression unknown;
   };
   std::vector<solve> solves;
+  std::vector<std::pair<expression, expression>> updates;
   for (auto const &eq : model.evolution_equations()) {
+    if (eq.explicit_step) {
+      updates.emplace_back(state_symbol(model, eq.state_variable_idx),
+                           *eq.explicit_step);
+      continue;
+    }
     auto be = numsim::codegen::detail::build_backward_euler_residual(
         model, eq, "effective derivative");
     solves.push_back({eq.state_variable_idx, be.residual, be.cur_expr});
@@ -174,7 +179,6 @@ effective(ConstitutiveModel const &model, expression const &output,
 
   // Post-updates execute after the solve and in declaration order. Fully expand
   // each formula using earlier updates before differentiating the output.
-  std::vector<std::pair<expression, expression>> updates;
   for (auto const &eq : model.update_equations()) {
     auto formula =
         std::visit([](auto const &v) -> expression { return v; }, eq.update);
@@ -219,21 +223,6 @@ effective(ConstitutiveModel const &model, expression const &output,
   for (auto const &s : solves)
     validate_current(s.residual);
 
-  // Use structural dependencies, including branch conditions, rather than a
-  // zero derivative to recognize coupling (a branch derivative can vanish).
-  for (std::size_t i = 0; i < solves.size(); ++i) {
-    auto const names = leaves(solves[i].residual);
-    for (std::size_t j = 0; j < solves.size(); ++j) {
-      if (i == j)
-        continue;
-      auto const &state = model.state_variables()[solves[j].state];
-      auto const &name = model.symbols()[state.current_symbol_idx].name;
-      if (names.scalar.contains(name))
-        throw std::runtime_error(
-            "effective derivative: coupled local solves are unsupported");
-    }
-  }
-
   auto result = partial(expanded, input);
   auto const output_names = leaves(expanded);
   for (auto const &s : solves) {
@@ -241,6 +230,15 @@ effective(ConstitutiveModel const &model, expression const &output,
     auto const &name = model.symbols()[state.current_symbol_idx].name;
     if (!output_names.scalar.contains(name))
       continue;
+    // Only demanded states need an implicit derivative. A different
+    // component may contain a coupled Newton solve unrelated to this output.
+    auto const dependencies = leaves(s.residual);
+    for (auto const &other : solves) {
+      if (other.state != s.state &&
+          dependencies.scalar.contains(model.state_variables()[other.state].name))
+        throw std::runtime_error(
+            "effective derivative: coupled local solves are unsupported");
+    }
     auto jacobian = partial(s.residual, s.unknown);
     if (proven_zero(jacobian))
       throw std::runtime_error(

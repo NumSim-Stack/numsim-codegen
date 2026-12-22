@@ -122,15 +122,7 @@ derivative_plan plan_derivatives(std::span<material_instance const> instances,
     if (r.kind != derivative_kind::instantaneous &&
         r.kind != derivative_kind::effective)
       reject(r.instance, "unknown derivative kind");
-    // Forward lowering preserves the source outputs in declaration order
-    // and appends the updated state. Instantaneous partials always use the
-    // source.
-    auto const &output =
-        r.kind == derivative_kind::effective
-            ? b.resolved.model
-                  .outputs()[static_cast<std::size_t>(o - outputs.begin())]
-            : *o;
-    demands.push_back({b, r, output.expr, input->second});
+    demands.push_back({b, r, o->expr, input->second});
   }
   for (auto const &[b, r, y, name] : demands) {
     auto const &m = b.instance.model;

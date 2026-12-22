@@ -673,8 +673,35 @@ method is independent of the global field time scheme.
 | Discrete residual or explicit update | Preserve the authored equations. Requesting an Euler scheme is an error. |
 | Stateless MatLaw v1 | No history or solver. Existing target emission is unchanged. |
 
-Forward Euler supports one scalar state with scalar ports and no
-post-updates or stress tangents. Switching expressions are rejected.
+For multiple scalar rates, set the instance default with `scheme` and
+override individual equations by state name. For example, for
+`dx/dt = y`, `dy/dt = 2x` and `dz/dt = -0.7z`:
+
+```cpp
+binding.integration.scheme = "backward-euler";
+binding.integration.equation_schemes["x"] = "forward-euler";
+auto plan = ir::resolve_integration(binding);
+// plan.scheme == "mixed"
+// plan.equation_schemes contains x and y forward, z backward.
+```
+
+The compiler groups rates using the local Newton dependency rule.
+A reference to another **current** state joins the two equations, even for
+a one-way dependency. This rule applies transitively. Reading another
+state's committed history leaves the equations independent. An override
+on any group member selects the entire group. Unknown state names and
+conflicting overrides within a group are errors. Equivalent selections
+resolve to the same per-equation map and cache key.
+
+All groups share the same step size. Forward Euler evaluates every rate
+in a group from the same committed snapshot. Backward Euler uses the
+existing scalar or coupled Newton solve, with shared solver settings.
+A fully explicit plan rejects Newton settings. Effective derivatives use
+the same explicit steps and independent implicit solves. A derivative
+that requires a coupled implicit solve remains unavailable.
+
+Forward Euler supports smooth scalar rates without post-updates.
+Switching expressions in explicit rates are rejected.
 The caller is responsible for a stable time step and valid function
 domains. Set `integration.source` to an equation ID or file location for
 diagnostics. Reduction and constraint choices currently support only
@@ -692,7 +719,7 @@ Instantaneous partials always use the source equations.
 
 Persist `canonical_plan()` alongside the authored source. It includes the
 resolved defaults, input mapping, instance, history owner and requirements,
-method, parameter values and solver settings. Use
+per-equation methods, parameter values and solver settings. Use
 `kernel_key(source_revision, target_revision)` for cache lookup, supplying
 the immutable source fingerprint and target/compiler revision. The key
 uses length-prefixed components and excludes diagnostic locations.

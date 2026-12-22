@@ -136,6 +136,11 @@ public:
     return name;
   }
 
+  // Declare a reserved recipe symbol after the temporaries it depends on.
+  void emit_local(std::string const &name, std::string rhs) {
+    m_statements.push_back({name, std::move(rhs)});
+  }
+
   // Render the accumulated statements as a sequence of `auto tN = ...;` lines.
   [[nodiscard]] auto
   render_statements(std::string const &indent = "  ") const -> std::string {

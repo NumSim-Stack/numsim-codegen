@@ -107,50 +107,72 @@ struct smooth_rate final : cas::scalar_rebuild_visitor {
   void operator()(cas::scalar_ge const &) override { stop(); }
 };
 
-// Lower to an ordinary explicit recipe. The existing validation, CSE and
-// emission passes then produce the same argument order as the local solve.
-ConstitutiveModel forward(material_instance const &i) {
+using methods = std::map<std::string, std::string>;
+
+methods resolve_methods(material_instance const &i,
+                        std::string const &fallback) {
   auto const &m = i.model;
-  if (m.state_variables().size() != 1 || !m.update_equations().empty() ||
-      !m.tangents().empty())
-    reject(i, "forward Euler supports one scalar rate without post-updates or "
-              "stress tangents");
-  auto const &state = m.state_variables().front();
-  auto const &rate = m.evolution_equations().front().rate;
+  auto const &overrides = i.integration.equation_schemes;
+  std::vector<std::string> names;
+  std::vector<std::set<std::string>> leaves;
+  for (auto const &eq : m.evolution_equations()) {
+    names.push_back(m.state_variables()[eq.state_variable_idx].name);
+    LeafCollector collector;
+    collector.collect_scalar(eq.rate);
+    leaves.push_back(collector.scalar_names());
+  }
+  for (auto const &[name, method] : overrides) {
+    if (std::ranges::find(names, name) == names.end())
+      reject(i, "no continuous rate for " + name);
+    if (method != "forward-euler" && method != "backward-euler")
+      reject(i, "unsupported local scheme " + method + " for " + name);
+  }
+  methods result;
+  for (auto const &members : detail::coupled_groups(names, leaves)) {
+    auto selection = overrides.end();
+    for (auto n : members) {
+      auto it = overrides.find(names[n]);
+      if (it == overrides.end())
+        continue;
+      if (selection != overrides.end() && selection->second != it->second)
+        reject(i, "conflicting methods for coupled rates " + selection->first +
+                      " and " + it->first);
+      selection = it;
+    }
+    for (auto n : members)
+      result.emplace(names[n], selection == overrides.end()
+                                   ? fallback
+                                   : selection->second);
+  }
+  return result;
+}
+
+// Substitute all current states before forming the step. Every equation
+// in a forward group sees the same committed snapshot, even in a cycle.
+scalar forward_step(material_instance const &i, EvolutionEquation const &eq) {
+  auto const &m = i.model;
+  auto symbol = [&](std::string const &name) -> scalar {
+    for (auto const &[n, x] : m.scalar_symbol_map())
+      if (n == name)
+        return x;
+    reject(i, "missing scalar " + name);
+  };
+  auto const &state = m.state_variables()[eq.state_variable_idx];
+  auto rate = eq.rate;
   try {
     (void)smooth_rate{}.apply(rate);
   } catch (std::invalid_argument const &e) {
-    reject(i, e.what());
+    reject(i, state.name + ": " + e.what());
   }
-  ConstitutiveModel out(m.name());
-  scalar current, previous, dt;
-  for (auto const &s : m.symbols()) {
-    if (s.kind != SymbolDecl::Kind::Scalar)
-      reject(i, "forward Euler requires scalar ports");
-    if (s.category == SymbolDecl::Category::StateVariableCurrent) {
-      for (auto const &[name, x] : m.scalar_symbol_map())
-        if (name == s.name)
-          current = x;
-    } else if (s.category == SymbolDecl::Category::Parameter) {
-      auto x = out.add_parameter(s.name, s.default_value.value(), s.doc);
-      if (s.is_time_step)
-        dt = x;
-    } else {
-      auto x = out.add_scalar_input(s.name, s.role);
-      if (s.category == SymbolDecl::Category::StateVariableOld)
-        previous = x;
-    }
+  LeafCollector collector;
+  collector.collect_scalar(rate);
+  for (auto const &sv : m.state_variables()) {
+    if (collector.scalar_names().contains(sv.name))
+      rate = cas::substitute(rate, symbol(sv.name),
+                             symbol(m.symbols()[sv.old_symbol_idx].name));
   }
-  auto next = previous + dt * cas::substitute(rate, current, previous);
-  for (auto const &o : m.outputs()) {
-    auto y = std::get_if<scalar>(&o.expr);
-    if (!y)
-      reject(i, "forward Euler requires scalar outputs");
-    out.add_output(o.name, cas::substitute(*y, current, next), o.role);
-  }
-  out.add_output(state.name, next);
-  out.validate();
-  return out;
+  return symbol(m.symbols()[state.old_symbol_idx].name) +
+         symbol(std::string(state_time_step_name)) * rate;
 }
 
 void append(std::string &key, std::string_view s) {
@@ -189,7 +211,18 @@ resolved_integration resolve_integration(material_instance const &i) {
   if (rates && std::ranges::none_of(
                    m.symbols(), [](auto const &s) { return s.is_time_step; }))
     reject(i, "rate requires the registered time step dt");
-  if (o.solver && method != "backward-euler")
+  auto selected = resolve_methods(i, method);
+  if (rates) {
+    method = selected.begin()->second;
+    if (std::ranges::any_of(selected, [&](auto const &entry) {
+          return entry.second != method;
+        }))
+      method = "mixed";
+    if (method != "backward-euler" && !m.update_equations().empty())
+      reject(i, "forward Euler does not support post-update equations");
+  }
+  bool implicit = method == "backward-euler" || method == "mixed";
+  if (o.solver && !implicit)
     reject(i, "Newton options require backward Euler");
   validate_expressions(i);
   m.validate();
@@ -210,7 +243,7 @@ resolved_integration resolve_integration(material_instance const &i) {
   for (auto const &[name, v] : parameters)
     if (!std::isfinite(v))
       reject(i, "nonfinite parameter " + name);
-  if (method == "backward-euler") {
+  if (implicit) {
     auto opts = o.solver.value_or(m.newton_options());
     if (!std::isfinite(opts.tol) || opts.tol <= 0 || opts.max_iter <= 0 ||
         opts.max_iter == std::numeric_limits<int>::max() ||
@@ -221,11 +254,8 @@ resolved_integration resolve_integration(material_instance const &i) {
           "invalid local Newton tolerance, iteration limit or failure policy");
     solver = opts;
   }
-  auto model = method == "forward-euler" ? forward(i) : m;
-  if (solver)
-    model.enable_local_newton(*solver);
   return {i,      std::move(method),     std::move(required_history),
-          solver, std::move(parameters), std::move(model)};
+          solver, std::move(parameters), std::move(selected)};
 }
 
 resolved_integration::resolved_integration(material_instance const &i,
@@ -233,12 +263,23 @@ resolved_integration::resolved_integration(material_instance const &i,
                                            std::vector<std::string> required,
                                            std::optional<NewtonOptions> options,
                                            std::map<std::string, double> values,
-                                           ConstitutiveModel lowered)
+                                           methods selected)
     : instance(i.id), history(i.history), scheme(std::move(method)),
+      equation_schemes(std::move(selected)),
       required_history(std::move(required)), solver(options),
       reduction(i.integration.reduction), constraint(i.integration.constraint),
-      parameters(std::move(values)), inputs(i.inputs),
-      model(std::move(lowered)) {}
+      parameters(std::move(values)), inputs(i.inputs), model(i.model) {
+  if (equation_schemes.empty())
+    return;
+  // The self-contained pipeline owns all state outputs. Explicit states
+  // bypass its Newton segments and retain their original argument positions.
+  model.enable_local_newton(solver.value_or(NewtonOptions{}));
+  for (auto &eq : model.m_evolution_equations) {
+    auto const &name = model.state_variables()[eq.state_variable_idx].name;
+    if (equation_schemes.at(name) == "forward-euler")
+      eq.explicit_step = forward_step(i, eq);
+  }
+}
 
 std::string resolved_integration::emit_compute_function() const {
   if (!model.update_equations().empty() || !model.residual_equations().empty())
@@ -249,16 +290,23 @@ std::string resolved_integration::emit_compute_function() const {
 }
 
 ConstitutiveModel const &resolved_integration::passthrough_model() const & {
-  if (scheme == "forward-euler" || scheme == "backward-euler")
+  if (!equation_schemes.empty())
     throw std::invalid_argument(
         instance + ": rate bindings require the plan-aware compute function");
   return model;
 }
 
 std::string resolved_integration::canonical_plan() const {
-  std::string key = "local-v1/";
+  std::string key = equation_schemes.empty() ? "local-v1/" : "local-v2/";
   for (auto const *s : {&instance, &history, &scheme, &reduction, &constraint})
     append(key, *s);
+  if (!equation_schemes.empty()) {
+    append(key, std::to_string(equation_schemes.size()));
+    for (auto const &[name, method] : equation_schemes) {
+      append(key, name);
+      append(key, method);
+    }
+  }
   append(key, std::to_string(required_history.size()));
   for (auto const &name : required_history)
     append(key, name);
