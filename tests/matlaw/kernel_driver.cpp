@@ -104,3 +104,13 @@ TEST(StatefulGeneratedKernel, LargeTimeScalePreservesTheStateIncrement) {
   EXPECT_NEAR(stress[0], 5., 1e-12);
   EXPECT_NEAR(tangent, 8., 1e-12);
 }
+
+TEST(StatefulGeneratedKernel, StiffRelaxationStopsAtRoundoff) {
+  std::array<double, 1> stress{}, trial{};
+  double tangent{};
+  for (auto dt : {1e7, 1e8, 1e12}) {
+    be::evaluate({0.75}, {0.125}, dt, stress, trial, tangent);
+    EXPECT_NEAR(trial[0], (tau * 0.125 + dt * 0.75) / (tau + dt), 1e-14);
+    EXPECT_NEAR(tangent, stiffness * tau / (tau + dt), 1e-14);
+  }
+}

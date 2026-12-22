@@ -406,7 +406,10 @@ std::optional<int> publish(options const &o, session &run,
     timer->disarm();
   auto const written = numsim_matlaw::write_outputs(o.out_dir, files, o.force);
   if (written.status == numsim_matlaw::write_status::exists) {
-    std::cerr << "numsim_matlaw: " << written.message << "\n";
+    if (o.stateful)
+      run.error("output-exists", written.message);
+    else
+      std::cerr << "numsim_matlaw: " << written.message << "\n";
     return run.finish(exit_usage);
   }
   if (written.status == numsim_matlaw::write_status::failed) {
