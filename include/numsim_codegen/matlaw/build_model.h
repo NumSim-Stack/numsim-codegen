@@ -2,11 +2,14 @@
 #define NUMSIM_CODEGEN_MATLAW_BUILD_MODEL_H
 
 #include <numsim_codegen/matlaw/matlaw.h>
+#include <numsim_codegen/physics_ir/material.h>
 #include <numsim_codegen/recipe.h>
 
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace numsim::codegen::matlaw {
@@ -29,6 +32,51 @@ struct build_result {
   std::vector<diagnostic> diagnostics;
   [[nodiscard]] bool ok() const { return model.has_value(); }
 };
+
+struct material_options {
+  int schema_version = physics_ir::material_definition::schema_version;
+  std::string scope; // empty selects the law name
+  physics_ir::material_units units;
+};
+
+struct source_span {
+  // Half-open byte range. Expression ends are unknown without text.
+  source_position begin, end;
+};
+
+namespace detail {
+class material_builder;
+}
+
+// Keep the recipe registrations together with the exact CAS leaves used by
+// the analyzer. Only a checked binding can be lowered.
+class bound_material {
+public:
+  [[nodiscard]] physics_ir::material_definition const &definition() const {
+    return m_definition;
+  }
+  [[nodiscard]] build_result lower() const;
+
+private:
+  friend class detail::material_builder;
+  explicit bound_material(std::string name) : m_model(std::move(name)) {}
+  ConstitutiveModel m_model;
+  physics_ir::material_definition m_definition;
+  std::string m_filename;
+};
+
+struct material_result {
+  std::optional<bound_material> material;
+  std::vector<diagnostic> diagnostics;
+  std::map<physics_ir::symbol_id, source_span> sources;
+};
+
+[[nodiscard]] material_result
+bind_material(law const &document, material_options const &options = {},
+              std::string_view filename = "<law>");
+[[nodiscard]] material_result
+bind_material(std::string_view text, material_options const &options = {},
+              std::string_view filename = "<input>");
 
 // Turns a law into a recipe: binds F and the parameters, resolves the
 // definitions and derives stress P = dPsi/dF and tangent dP/dF from the energy

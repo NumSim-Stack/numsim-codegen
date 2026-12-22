@@ -177,6 +177,85 @@ TEST(MatlawBuild, TextAndRecipeEmitTheSameMaterial) {
   }
 }
 
+TEST(MatlawBuild, MaterialBindingSurvivesCanonicalRoundTrip) {
+  auto const text = read_file(example_files[0]);
+  auto const first = bind_material(text, {}, "a.matlaw");
+  auto const second =
+      bind_material(write_matlaw(expect_ok(text)), {}, "b.matlaw");
+  ASSERT_TRUE(first.material);
+  ASSERT_TRUE(second.material);
+  auto const &m = first.material->definition();
+  auto const &n = second.material->definition();
+  ASSERT_EQ(m.parameters.size(), 2u);
+  ASSERT_EQ(n.parameters.size(), 2u);
+  EXPECT_EQ(m.parameters[0].id,
+            (physics_ir::symbol_id{"NeoHooke", "parameter", "mu"}));
+  EXPECT_EQ(m.parameters[0].id, n.parameters[0].id);
+  EXPECT_EQ(m.parameters[0].default_value, 4.0);
+  EXPECT_EQ(m.parameters[0].min, 0.0);
+  EXPECT_FALSE(m.parameters[0].max);
+  EXPECT_FALSE(m.parameters[0].units);
+  EXPECT_FALSE(m.units.energy_density);
+  ASSERT_EQ(m.definitions.size(), 3u);
+  EXPECT_EQ(m.definitions[0].id.name, "C");
+  EXPECT_EQ(std::get<physics_ir::tensor>(m.definitions[0].value).get().rank(),
+            2u);
+  EXPECT_EQ(m.energy_density.id, n.energy_density.id);
+  EXPECT_EQ(first.sources.at(m.parameters[0].id).begin.line, 8u);
+  EXPECT_EQ(first.sources.at(m.parameters[0].id).end.column, 13u);
+  auto const span = first.sources.at(m.energy_density.id);
+  EXPECT_NE(span.begin.line, second.sources.at(n.energy_density.id).begin.line);
+  EXPECT_EQ(span.end.column, text.rfind(")") - text.rfind("energy =") + 2);
+  material_options options;
+  options.scope = "matrix";
+  options.units.energy_density = physics_ir::pressure;
+  auto const other = bind_material(text, options);
+  ASSERT_TRUE(other.material);
+  EXPECT_NE(other.material->definition().parameters.at(0).id,
+            m.parameters[0].id);
+  EXPECT_EQ(other.material->definition().units.energy_density,
+            physics_ir::pressure);
+  auto const a = first.material->lower();
+  auto const b = other.material->lower();
+  ASSERT_TRUE(a.ok());
+  ASSERT_TRUE(b.ok());
+  auto const files = NumSimMaterialTarget{}.emit(*a.model);
+  auto const again = NumSimMaterialTarget{}.emit(*b.model);
+  ASSERT_EQ(files.size(), again.size());
+  for (std::size_t i = 0; i < files.size(); ++i)
+    EXPECT_EQ(files[i].contents, again[i].contents);
+}
+
+TEST(MatlawBuild, MaterialBindingRejectsInvalidContractsAtSource) {
+  auto const text = read_file(example_files[0]);
+  auto reject = [&](material_options const &options, std::string_view code,
+                    std::size_t line) {
+    auto const r = bind_material(text, options, "bad.matlaw");
+    EXPECT_FALSE(r.material);
+    EXPECT_TRUE(r.sources.empty());
+    ASSERT_FALSE(r.diagnostics.empty());
+    auto const &d = r.diagnostics.front();
+    EXPECT_EQ(d.file, "bad.matlaw");
+    EXPECT_EQ(d.line, line);
+    EXPECT_EQ(d.code, code);
+  };
+  material_options options;
+  options.schema_version = 2;
+  reject(options, "unsupported-schema", 5);
+  options = {};
+  options.units.deformation_gradient = physics_ir::pressure;
+  reject(options, "incompatible-units", 6);
+  options = {};
+  options.units.tangent = physics_ir::dimensionless;
+  reject(options, "incompatible-units", 15);
+  auto const bad = with_body("energy = tr(F) + missing\n");
+  auto const parsed = parse_matlaw(bad);
+  auto const bound = bind_material(bad);
+  EXPECT_FALSE(bound.material);
+  EXPECT_EQ(diagnostics_to_json(parsed.diagnostics),
+            diagnostics_to_json(bound.diagnostics));
+}
+
 TEST(MatlawBuild, GenerationIsDeterministic) {
   for (auto const *file : example_files) {
     SCOPED_TRACE(file);

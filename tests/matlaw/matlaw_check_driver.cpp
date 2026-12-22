@@ -261,19 +261,25 @@ TEST(MatlawEndToEnd, NeoHookeFromTextMatchesTheHandWrittenMaterial) {
   ref.ctx.create<nm::neo_hooke<policy>>(p);
   ref.ctx.finalize();
 
-  T worst_stress = 0, worst_tangent = 0;
-  for (const tensor2 &F : admissible_gradients(25)) {
+  // Include the stress-free identity explicitly: relative stress error is
+  // undefined there. Component checks also pin every first-Piola/tangent entry.
+  auto gradients = admissible_gradients(25);
+  gradients.insert(gradients.begin(), tensor2{tmech::eye<T, 3, 2>()});
+  for (std::size_t sample = 0; sample < gradients.size(); ++sample) {
+    SCOPED_TRACE(sample);
+    const auto &F = gradients[sample];
     text.evaluate(F);
     ref.evaluate(F);
-    worst_stress =
-        std::max(worst_stress, relative_error(text.stress(), ref.stress()));
-    worst_tangent =
-        std::max(worst_tangent, relative_error(text.tangent(), ref.tangent()));
+    EXPECT_NEAR(text.energy(), neo_hooke_energy(F), 1e-10);
+    const auto P = text.stress(), reference_P = ref.stress();
+    const auto A = text.tangent(), reference_A = ref.tangent();
+    for (std::size_t i = 0; i < P.size(); ++i)
+      EXPECT_NEAR(P.raw_data()[i], reference_P.raw_data()[i],
+                  1e-10 * (1 + std::abs(reference_P.raw_data()[i]))) << i;
+    for (std::size_t i = 0; i < A.size(); ++i)
+      EXPECT_NEAR(A.raw_data()[i], reference_A.raw_data()[i],
+                  1e-10 * (1 + std::abs(reference_A.raw_data()[i]))) << i;
   }
-  std::cout << "  max relative deviation: stress " << worst_stress
-            << ", tangent " << worst_tangent << "\n";
-  EXPECT_LT(worst_stress, 1e-10);
-  EXPECT_LT(worst_tangent, 1e-10);
 }
 
 TEST(MatlawEndToEnd, InvertedAndSingularDeformationsRequestCutback) {
