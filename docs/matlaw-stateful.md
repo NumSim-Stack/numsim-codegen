@@ -46,8 +46,8 @@ the time step and decides when to commit the returned values.
   states are finite numeric literals. Give every state exactly one rate.
 - Use distinct identifiers of up to 64 characters beginning with a letter.
   C++ keywords, generated storage names and the names `dt`, `rate` and
-  `old` are reserved. To avoid standard macros, avoid names starting with
-  a capital and underscore or containing no lowercase letters. A single
+  `old` are reserved. To avoid standard macros, include a lowercase
+  letter before the first underscore or the end of the name. A single
   capital optionally followed by digits (such as `E` or `E1`) is allowed.
 - Expressions can use declared inputs, parameters, states, numeric literals,
   parentheses, unary minus, `+`, `-`, `*`, `/` and `old(state)`. Output names

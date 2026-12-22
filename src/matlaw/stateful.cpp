@@ -56,18 +56,20 @@ class stateful_reader {
         !is_alpha(name.front()) || name.back() == '_' || name.contains("__") ||
         !SymbolValidationPass::is_valid_cxx_identifier(name))
       error("invalid-name", "expected a valid scalar law identifier");
-    if (name == "dt" || name == "old" || name == "rate" ||
+    // Exclude macro-style names (ERANGE, M_PIf, SYS_read) while allowing
+    // indexed scalar symbols such as E1. Eigen pulls in system headers.
+    auto const prefix = std::string_view(name).substr(0, name.find('_'));
+    bool const macro =
+        prefix.find_first_of("abcdefghijklmnopqrstuvwxyz") ==
+            std::string_view::npos &&
+        !std::ranges::all_of(std::string_view(name).substr(1), is_digit);
+    if (macro || name == "dt" || name == "old" || name == "rate" ||
         name.starts_with("material_ir_") || name.ends_with("_old") ||
         name.ends_with("_out") || name.ends_with("_residual") ||
         name.ends_with("_jacobian") || name == "std" || name == "Eigen" ||
         name == "math_errhandling" || name == "errno" || name == "stdin" ||
         name == "stdout" || name == "stderr" || name == "linux" ||
-        name == "unix" || name == "assert" ||
-        // Reserve macro-style names across platforms, allowing E and E1.
-        (name.size() > 1 && name[0] <= 'Z' && name[1] == '_') ||
-        (!std::ranges::all_of(std::string_view(name).substr(1), is_digit) &&
-         std::ranges::none_of(name,
-                              [](char ch) { return ch >= 'a' && ch <= 'z'; })))
+        name == "unix" || name == "assert")
       error("reserved-name", "reserved identifier " + name);
     c.skip_space();
     return name;
