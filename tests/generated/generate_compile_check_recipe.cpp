@@ -16,8 +16,10 @@
 //   9. T2sOutputCheck      — tensor_to_scalar OUTPUT (scalar-from-tensor, #142)
 //  10. ReservedNamesCheck  — user symbols named t0/t1/T0/T1 vs generated
 //                            temporaries + template parameters (#8)
+//  11. BindingDecayCheck — two integration methods for one scalar rate
 
 #include <numsim_codegen/numsim_codegen.h>
+#include <numsim_codegen/physics_ir/integration.h>
 
 #include <numsim_cas/scalar/scalar_operators.h>
 #include <numsim_cas/scalar/scalar_std.h>
@@ -33,6 +35,7 @@
 
 #include <fstream>
 #include <iostream>
+#include <string>
 
 namespace {
 
@@ -56,12 +59,12 @@ auto write_single_file(numsim::codegen::ConstitutiveModel const &model,
 } // namespace
 
 int main(int argc, char *argv[]) {
-  if (argc < 10) {
+  if (argc < 12) {
     std::cerr << "usage: " << argv[0]
               << " <CompileCheck.h> <HardeningCheck.h> <NewtonCheck.h>"
                  " <AutocatalyticCheck.h> <CoupledCheck.h> <PiecewiseCheck.h>"
                  " <PiecewiseT2sCheck.h> <TangentCheck.h> <T2sOutputCheck.h>"
-                 " <ReservedNamesCheck.h>\n";
+                 " <ReservedNamesCheck.h> <BindingDecayCheck.h>\n";
     return 1;
   }
 
@@ -266,6 +269,35 @@ int main(int argc, char *argv[]) {
     model.add_output("y", t0 * t1 + sin(t0));
     model.add_output("T1", (t0 + t1) * T0);
     if (int rc = write_single_file(model, argv[10]); rc != 0) return rc;
+  }
+
+  // #240: two bindings share one rate law, with parameter-before-state
+  // registration and no auxiliary outputs to mask a missing state update.
+  {
+    using namespace numsim::codegen::physics_ir;
+    ConstitutiveModel model("BindingDecayCheck");
+    auto k = model.add_parameter("k", 1.0);
+    auto x = model.add_scalar_state_variable(
+        "x", make_expression<scalar_constant>(1.0));
+    model.add_scalar_evolution_equation(x, -k * x.current);
+    material_instance a{"a", model, {}, "point"};
+    auto b = a;
+    b.id = "b";
+    b.integration.scheme = "forward-euler";
+    auto implicit = resolve_integration(a);
+    auto explicit_step = resolve_integration(b);
+    auto const implicit_source = implicit.emit_compute_function();
+    auto const explicit_source = explicit_step.emit_compute_function();
+    if (explicit_step.solver.has_value() ||
+        explicit_source.find("for (") != std::string::npos ||
+        explicit_source.find("while (") != std::string::npos) {
+      std::cerr << "forward Euler must emit a direct update without Newton\n";
+      return 1;
+    }
+    std::ofstream out(argv[11]);
+    if (!out) return 1;
+    out << "#pragma once\n#include <cmath>\n#include <limits>\nnamespace binding_backward {\n" << implicit_source << "\n}\n"
+        << "namespace binding_forward {\n" << explicit_source << "\n}\n";
   }
 
   return 0;

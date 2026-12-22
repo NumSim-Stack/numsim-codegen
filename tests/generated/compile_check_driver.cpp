@@ -15,6 +15,7 @@
 #include "PiecewiseT2sCheck.h"
 #include "T2sOutputCheck.h"
 #include "ReservedNamesCheck.h"
+#include "BindingDecayCheck.h"
 #include "TangentCheck.h"
 #include "numerical_tangent_verifier.h"
 #include <array>
@@ -528,5 +529,27 @@ TEST(CompileCheckGenerated, TangentVerifierRejectsWrongTangent) {
     auto const r = verifier.verify(stress_only, eps, wrong);
     EXPECT_FALSE(r.passed);
     EXPECT_EQ(r.worst_index, (std::array<std::size_t, 4>{{0, 1, 0, 1}}));
+  }
+}
+
+// #240: each binding resolves the same continuous law independently.
+TEST(CompileCheckGenerated, BindingIntegrationDecayHistory) {
+  double const k = 1.7;
+  double const dt = 0.08;
+  double backward = 2.3;
+  double forward = backward;
+  double backward_expected = backward;
+  double forward_expected = forward;
+  for (int step = 0; step < 6; ++step) {
+    double backward_out = std::numeric_limits<double>::quiet_NaN();
+    double forward_out = std::numeric_limits<double>::quiet_NaN();
+    binding_backward::BindingDecayCheck_compute(k, backward, dt, backward_out);
+    binding_forward::BindingDecayCheck_compute(k, forward, dt, forward_out);
+    backward_expected /= 1.0 + k * dt;
+    forward_expected *= 1.0 - k * dt;
+    ASSERT_NEAR(backward_out, backward_expected, 1e-12);
+    ASSERT_NEAR(forward_out, forward_expected, 1e-12);
+    backward = backward_out;
+    forward = forward_out;
   }
 }

@@ -622,10 +622,9 @@ Each call owns its bindings and has no shared derivative cache.
 - Instantaneous partials hold all state fixed.
 - Effective derivatives expand ordered post-updates and apply the implicit
   function theorem to independent scalar solves at a regular converged root,
-  with committed history fixed. Rates use the compiler's backward Euler
-  residual builder. Discrete residuals and explicit update recipes are
-  already resolved and bypass discretization. Scheme selection for authored
-  continuous laws belongs to #240. No branch selection is performed here.
+  with committed history fixed. Rates follow the selected local
+  method below. Discrete residuals and explicit update recipes bypass
+  discretization. No branch selection is performed here.
 - A structural zero retains its shape. An invalid request or unavailable
   derivative throws before returning a plan. Coupled local solves, cyclic
   updates and mixed rate/residual systems are unsupported. The caller must
@@ -637,6 +636,68 @@ role used by stress backends. Those checks remain specific to that API.
 Mixed scalar, vector and tensor requests instead use CAS differentiation on
 the registered holders without inserting stress-role outputs in the recipe.
 The Mode B backend retains its own runtime gate for clamped non-root steps.
+
+### Local time integration
+
+For a new stateful C++ recipe, declare the continuous rate once with
+`add_scalar_evolution_equation`. Choose how to advance it on each
+`material_instance`. Include `<numsim_codegen/physics_ir/integration.h>`
+and link `numsim::codegen`.
+
+```cpp
+namespace ir = numsim::codegen::physics_ir;
+numsim::codegen::ConstitutiveModel law("Decay");
+auto k = law.add_parameter("k", 1.7);
+auto x = law.add_scalar_state_variable(
+    "x", numsim::cas::make_expression<numsim::cas::scalar_constant>(1.0));
+law.add_scalar_evolution_equation(x, -k * x.current);
+
+ir::material_instance a{"matrix", law, {}, "point-0"};
+auto b = a;
+b.id = "particle";
+b.integration.scheme = "forward-euler";
+auto implicit_step = ir::resolve_integration(a);
+auto explicit_step = ir::resolve_integration(b);
+auto code = explicit_step.emit_compute_function();
+```
+
+Both kernels take `k, x_old, dt, x_out`. The caller supplies parameter values
+from the snapshot, committed history and a positive time step. Compile
+different bindings of the same law in separate namespaces. The local
+method is independent of the global field time scheme.
+
+| Authored equations | Resolved behavior |
+| --- | --- |
+| Continuous scalar rate | Backward Euler by default. The existing Newton pass solves the implicit residual. For decay the result is `x_old / (1 + k*dt)`. |
+| Smooth scalar rate with `forward-euler` | Substitute committed state into the rate, advance explicitly and evaluate outputs at the new state. Decay gives `(1 - k*dt)*x_old`. No Newton loop. |
+| Discrete residual or explicit update | Preserve the authored equations. Requesting an Euler scheme is an error. |
+| Stateless MatLaw v1 | No history or solver. Existing target emission is unchanged. |
+
+Forward Euler supports one scalar state with scalar ports and no
+post-updates or stress tangents. Switching expressions are rejected.
+The caller is responsible for a stable time step and valid function
+domains. Set `integration.source` to an equation ID or file location for
+diagnostics. Reduction and constraint choices currently support only
+`none`. Radial return is a separate reduction. Existing J₂ recipes keep
+their discrete residuals, active branch logic and graph solver.
+
+Use `emit_compute_function()` for self-contained Euler kernels. Discrete
+residuals and post-updates require their existing backend. Only unchanged
+recipes expose `passthrough_model()`. This prevents a target that owns its
+own time integration from silently replacing a selected method or solver.
+For backward Euler, `integration.solver` overrides the recipe's Newton
+settings (default absolute tolerance 1e-10, 50 iterations, NaN on failure).
+The derivative planner uses the same resolution for effective blocks.
+Instantaneous partials always use the source equations.
+
+Persist `canonical_plan()` alongside the authored source. It includes the
+resolved defaults, input mapping, instance, history owner and requirements,
+method, parameter values and solver settings. Use
+`kernel_key(source_revision, target_revision)` for cache lookup, supplying
+the immutable source fingerprint and target/compiler revision. The key
+uses length-prefixed components and excludes diagnostic locations.
+Changing the local scheme leaves the source untouched and selects a
+different key. Codegen does not own a persistent kernel cache.
 
 ## Examples
 

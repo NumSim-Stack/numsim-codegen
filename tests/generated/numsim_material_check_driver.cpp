@@ -1091,6 +1091,8 @@ TEST(NumSimMaterialEndToEnd, J2PathDependentRetainsPlasticStrainOnUnload) {
     peak_epsp = ctx.get<tensor2>("J2", "eps_p")(0, 0);
   }
   ASSERT_GT(peak_epsp, T{1e-3}) << "should have accumulated plastic strain";
+  const auto peak_epsp_tensor = ctx.get<tensor2>("J2", "eps_p");
+  const T peak_alpha = ctx.get<T>("J2", "alpha");
   const T peak_sig = read_tensor(ctx, "J2", "stress")(0, 0);
 
   // Unload elastically to a lower strain (still above the reverse-yield point).
@@ -1099,20 +1101,25 @@ TEST(NumSimMaterialEndToEnd, J2PathDependentRetainsPlasticStrainOnUnload) {
   const T unl_epsp = ctx.get<tensor2>("J2", "eps_p")(0, 0);
   const T unl_sig = read_tensor(ctx, "J2", "stress")(0, 0);
 
+  EXPECT_NEAR(ctx.get<T>("J2", "alpha"), peak_alpha, 1e-12);
+  const auto unloaded_epsp = ctx.get<tensor2>("J2", "eps_p");
+  for (std::size_t k = 0; k < unloaded_epsp.size(); ++k)
+    EXPECT_NEAR(unloaded_epsp.raw_data()[k], peak_epsp_tensor.raw_data()[k], 1e-12);
+  EXPECT_LT(tangent_rel_error(ctx, "J2"), 1e-6);
+
   // εᵖ is RETAINED (elastic unloading — no plastic flow), stress drops.
   EXPECT_NEAR(unl_epsp, peak_epsp, 1e-12)
       << "plastic strain must be retained on elastic unloading";
   EXPECT_LT(unl_sig, peak_sig) << "stress must decrease on unload";
-  // Elastic unload slope: Δσ = 2G·Δε on the driven component's deviatoric part.
-  // (σ00 vs ε00 slope ~ 2G·2/3.) Just assert it moved a lot (elastic, steep).
-  EXPECT_GT(peak_sig - unl_sig, T{0.5}) << "unload must be elastic (steep)";
+  // Exact deviatoric elastic unload slope: Δσ00 = 2G·(2/3)·Δε00.
+  EXPECT_NEAR(peak_sig - unl_sig, T{160} * T{2} / T{3} * T{0.010}, 1e-12);
 }
 
 // FD-verify the consistent tangent of the path-dependent material — the FD
 // samples must revert BOTH histories (α AND εᵖ) so each perturbation is taken at
 // fixed history, matching the analytical tangent (which holds εᵖ_old fixed).
-// The load is solidly plastic (increment ≫ ε_yield); the elastic branch is covered by
-// J2ElasticStepTangentMatchesNumericalDiff.
+// Mixed axial/shear loading changes the flow direction while staying plastic;
+// the unload test above checks the elastic branch at nonzero committed history.
 TEST(NumSimMaterialEndToEnd, J2PathDependentTangentMatchesNumericalDiff) {
   ctx_type ctx;
   param_type p;
@@ -1133,12 +1140,54 @@ TEST(NumSimMaterialEndToEnd, J2PathDependentTangentMatchesNumericalDiff) {
   ctx.create<J2PathDep>(p);
   ctx.finalize();
 
+  auto* alpha_history = dynamic_cast<
+      numsim_core::history_property<T, numsim::materials::property_traits>*>(
+      ctx.find_property("J2", "alpha"));
+  auto* epsp_history = dynamic_cast<
+      numsim_core::history_property<tensor2, numsim::materials::property_traits>*>(
+      ctx.find_property("J2", "eps_p"));
+  ASSERT_NE(alpha_history, nullptr);
+  ASSERT_NE(epsp_history, nullptr);
+  auto& strain = ctx.get_mutable<tensor2>("stepper", "strain");
+  const std::unordered_set<const numsim::materials::property_base*> exclude{
+      ctx.find_property("stepper", "strain")};
   T max_rel = 0;
   for (int i = 0; i < 6; ++i) {
-    ctx.update();
-    ASSERT_GT(ctx.get<T>("J2", "alpha"), T{0}) << "step " << i << ": expected plastic";
+    SCOPED_TRACE(i);
+    const T old_alpha = alpha_history->old_value();
+    const tensor2 old_epsp = epsp_history->old_value();
+    // Rotate the trial flow direction after the initial axial plastic step.
+    strain = tensor2{};
+    strain(0, 0) = T{0.01} * T(i + 1);
+    strain(0, 1) = strain(1, 0) = T{0.003} * T(i * i);
+    ctx.update_property("J2", "stress", exclude);
+    const T alpha = ctx.get<T>("J2", "alpha");
+    const tensor2 epsp = ctx.get<tensor2>("J2", "eps_p");
+    ASSERT_GT(alpha, old_alpha) << "expected active return";
+    const auto stress = read_tensor(ctx, "J2", "stress");
+    T stress_norm_squared = 0;
+    for (std::size_t k = 0; k < stress.size(); ++k)
+      stress_norm_squared += stress.raw_data()[k] * stress.raw_data()[k];
+    EXPECT_NEAR(std::sqrt(stress_norm_squared), T{1} + T{10} * alpha, 1e-11);
+    if (i > 0) { EXPECT_GT(epsp(0, 1), old_epsp(0, 1)); }
     max_rel = std::max(max_rel, tangent_rel_error(ctx, "J2"));
+
+    // Trial solves and FD perturbations must leave BOTH committed histories intact.
+    EXPECT_EQ(alpha_history->old_value(), old_alpha);
+    EXPECT_NEAR(alpha_history->new_value(), alpha, 1e-12);
+    for (std::size_t k = 0; k < old_epsp.size(); ++k) {
+      EXPECT_EQ(epsp_history->old_value().raw_data()[k], old_epsp.raw_data()[k]);
+      EXPECT_NEAR(epsp_history->new_value().raw_data()[k], epsp.raw_data()[k], 1e-12);
+    }
+    ctx.revert();
+    EXPECT_EQ(alpha_history->new_value(), old_alpha);
+    for (std::size_t k = 0; k < old_epsp.size(); ++k)
+      EXPECT_EQ(epsp_history->new_value().raw_data()[k], old_epsp.raw_data()[k]);
+    ctx.update_property("J2", "stress", exclude);
     ctx.commit();
+    EXPECT_NEAR(alpha_history->old_value(), alpha, 1e-12);
+    for (std::size_t k = 0; k < epsp.size(); ++k)
+      EXPECT_NEAR(epsp_history->old_value().raw_data()[k], epsp.raw_data()[k], 1e-12);
   }
   EXPECT_LT(max_rel, 1e-6) << "path-dependent J2 tangent disagrees with FD";
 }

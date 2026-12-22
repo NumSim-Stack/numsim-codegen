@@ -176,6 +176,7 @@ target_compile_features(numsim_codegen_headers INTERFACE cxx_std_23)
 
 add_library(numsim_codegen STATIC
     src/derivatives.cpp
+    src/integration.cpp
     src/targets/standalone_cxx.cpp
     src/targets/moose_material.cpp
     src/targets/numsim_material.cpp
