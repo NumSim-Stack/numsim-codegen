@@ -1,5 +1,5 @@
 // Statement-level reader of a material-law document.
-#include "detail.h"
+#include "statement.h"
 
 #include <charconv>
 #include <cmath>
@@ -10,82 +10,30 @@ namespace numsim::codegen::matlaw {
 
 namespace detail {
 
-namespace {
-
-// One logical statement: its bytes and where each came from.
-struct statement {
-  std::string text;
-  origin where;
-  [[nodiscard]] bool blank() const {
-    for (char const c : text)
-      if (!is_space(c)) return false;
-    return true;
+bool read_number(sink &out, cursor &c, double &value) {
+  c.skip_space();
+  auto const at = c.position();
+  std::string const token = c.chunk();
+  if (!is_number_syntax(token)) {
+    out.error("invalid-number", at,
+                token.empty() ? std::string("expected a number")
+                              : "'" + token + "' is not a number");
+    return false;
   }
-};
-
-// Cursor over a statement.
-class cursor {
-public:
-  explicit cursor(statement const &s) : m_s(s) {}
-
-  void skip_space() {
-    while (m_i < m_s.text.size() && is_space(m_s.text[m_i])) ++m_i;
+  std::string_view digits = token;
+  if (digits.front() == '+') digits.remove_prefix(1);
+  auto const r =
+      std::from_chars(digits.data(), digits.data() + digits.size(), value);
+  if (r.ec != std::errc{} || r.ptr != digits.data() + digits.size() ||
+      !std::isfinite(value)) {
+    out.error("invalid-number", at,
+                "'" + token + "' is outside the range of a double");
+    return false;
   }
-  [[nodiscard]] bool at_end() const { return m_i >= m_s.text.size(); }
-  [[nodiscard]] char peek() const { return m_s.text[m_i]; }
-  void advance() { ++m_i; }
-  [[nodiscard]] std::size_t offset() const { return m_i; }
-
-  // Position of the current byte; one past the last byte at the end.
-  [[nodiscard]] source_position position() const { return position(m_i); }
-  [[nodiscard]] source_position position(std::size_t i) const {
-    if (m_s.where.empty()) return {};
-    if (i < m_s.where.size()) return m_s.where[i];
-    auto p = m_s.where.back();
-    ++p.column;
-    return p;
-  }
-
-  [[nodiscard]] std::string word() {
-    std::size_t const begin = m_i;
-    while (!at_end() && is_word(peek())) ++m_i;
-    return m_s.text.substr(begin, m_i - begin);
-  }
-
-  // The bytes up to the next space.
-  [[nodiscard]] std::string chunk() {
-    std::size_t const begin = m_i;
-    while (!at_end() && !is_space(peek())) ++m_i;
-    return m_s.text.substr(begin, m_i - begin);
-  }
-
-  [[nodiscard]] statement const &source() const { return m_s; }
-
-private:
-  statement const &m_s;
-  std::size_t m_i = 0;
-};
-
-// digits [. digits] | . digits, optional exponent, optional sign in front.
-bool is_number_syntax(std::string_view s) {
-  std::size_t i = 0;
-  if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
-  std::size_t digits = 0;
-  while (i < s.size() && is_digit(s[i])) ++i, ++digits;
-  if (i < s.size() && s[i] == '.') {
-    ++i;
-    while (i < s.size() && is_digit(s[i])) ++i, ++digits;
-  }
-  if (digits == 0) return false;
-  if (i < s.size() && (s[i] == 'e' || s[i] == 'E')) {
-    ++i;
-    if (i < s.size() && (s[i] == '+' || s[i] == '-')) ++i;
-    std::size_t exponent_digits = 0;
-    while (i < s.size() && is_digit(s[i])) ++i, ++exponent_digits;
-    if (exponent_digits == 0) return false;
-  }
-  return i == s.size();
+  return true;
 }
+
+namespace {
 
 class reader {
 public:
@@ -345,34 +293,11 @@ private:
     return true;
   }
 
-  bool read_number(cursor &c, double &value) {
-    c.skip_space();
-    auto const at = c.position();
-    std::string const token = c.chunk();
-    if (!is_number_syntax(token)) {
-      m_out.error("invalid-number", at,
-                  token.empty() ? std::string("expected a number")
-                                : "'" + token + "' is not a number");
-      return false;
-    }
-    std::string_view digits = token;
-    if (digits.front() == '+') digits.remove_prefix(1);
-    auto const r =
-        std::from_chars(digits.data(), digits.data() + digits.size(), value);
-    if (r.ec != std::errc{} || r.ptr != digits.data() + digits.size() ||
-        !std::isfinite(value)) {
-      m_out.error("invalid-number", at,
-                  "'" + token + "' is outside the range of a double");
-      return false;
-    }
-    return true;
-  }
-
   void read_parameter(cursor &c, source_position start) {
     if (!in_order(1, start, "parameter")) return;
     parameter p;
     if (!read_name_and_equals(c, "parameter", p.name, p.position)) return;
-    if (!read_number(c, p.default_value)) return;
+    if (!read_number(m_out, c, p.default_value)) return;
     bool has_doc = false;
     for (;;) {
       c.skip_space();
@@ -387,7 +312,7 @@ private:
           return;
         }
         double value = 0.0;
-        if (!read_number(c, value)) return;
+        if (!read_number(m_out, c, value)) return;
         slot = value;
       } else if (attribute == "doc") {
         if (has_doc) {

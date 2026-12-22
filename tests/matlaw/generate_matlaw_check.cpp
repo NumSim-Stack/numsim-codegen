@@ -2,7 +2,8 @@
 // material of every law given, and the compressible Neo-Hooke energy of
 // examples/matlaw/neo_hooke.matlaw written as a C++ recipe. The driver
 // compiles and compares them.
-#include <numsim_codegen/matlaw/build_model.h>
+#include "stateful_examples.h"
+#include <numsim_codegen/matlaw/stateful.h>
 #include <numsim_codegen/numsim_codegen.h>
 
 #include <numsim_cas/scalar/scalar_operators.h>
@@ -55,6 +56,27 @@ int main(int argc, char **argv) {
     auto const built = matlaw::build_model(*parsed.document, argv[i]);
     if (!built.ok() || !write_header(*built.model, directory)) return 1;
   }
+
+  std::ofstream rates(directory + "/ScalarRates.h");
+  auto emit = [&](std::string_view label, std::string_view source,
+                  std::string const &explicit_state) {
+    auto parsed = matlaw::bind_stateful(source);
+    if (!parsed.ok()) {
+      for (auto const &d : parsed.diagnostics)
+        std::cerr << matlaw::format_diagnostic(d) << "\n";
+      return false;
+    }
+    if (!explicit_state.empty())
+      parsed.instance->integration.equation_schemes[explicit_state] = "forward-euler";
+    rates << "namespace " << label << " {\n"
+          << physics_ir::resolve_integration(*parsed.instance).emit_compute_function()
+          << "\n}\n";
+    return static_cast<bool>(rates);
+  };
+  if (!emit("implicit_rate", matlaw::test::relaxation, "") ||
+      !emit("explicit_rate", matlaw::test::relaxation, "q") ||
+      !emit("mixed_rates", matlaw::test::coupled, "r"))
+    return 1;
 
   ConstitutiveModel model("NeoHookeRecipe");
   auto mu = model.add_parameter("mu", 4.0);

@@ -1,5 +1,7 @@
 # Material-law documents (`.matlaw`), format version 1
 
+For continuous scalar state equations see [MatLaw 2](matlaw-stateful.md).
+
 A material-law document states a hyperelastic law as text: its parameters and
 its strain-energy density as a function of the deformation gradient.
 `numsim_matlaw` reads it, derives stress and tangent symbolically and writes a
