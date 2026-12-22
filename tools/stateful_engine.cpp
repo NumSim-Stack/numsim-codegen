@@ -1,6 +1,8 @@
 #include "stateful_engine.h"
 
 #include "detail.h"
+#include "graph_adapter.h"
+#include "graph_equations.h"
 #include "inspection.h"
 #include "point_adapter.h"
 #include "stateful_kernel.h"
@@ -29,12 +31,16 @@ std::string fingerprint(std::string_view text) {
 
 std::string binding_fields(matlaw::stateful_result const &law,
                            ir::resolved_integration const &plan,
-                           std::string const &source, std::string_view ns = {},
+                           std::string const &source, std::string_view target,
+                           std::string_view ns = {},
                            std::string_view key = {}) {
   auto const &model = law.instance->model;
   std::string out =
-      R"({"ok":true,"schema_version":1,"format_version":2,"target":"material-point","compiler_version":)" +
+      R"({"ok":true,"schema_version":1,"format_version":2,"target":)" +
+      json_string(target) + R"(,"compiler_version":)" +
       json_string(NUMSIM_CODEGEN_VERSION);
+  if (target == "material-graph")
+    out += R"(,"derivative_provider":"materials")";
   if (!ns.empty())
     out += R"(,"namespace":)" + json_string(ns);
   out += R"(,"law":)" + json_string(plan.instance) +
@@ -95,16 +101,19 @@ std::string binding_fields(matlaw::stateful_result const &law,
 std::string manifest(matlaw::stateful_result const &law,
                      ir::resolved_integration const &plan,
                      std::string const &source, std::string const &key,
-                     std::string const &ns,
+                     std::string const &ns, std::string const &target,
                      std::optional<ir::derivative_request> const &tangent) {
-  auto out = binding_fields(law, plan, source, ns, key);
+  auto out = binding_fields(law, plan, source, target, ns, key);
   out += R"(,"tangent":)";
   if (tangent)
     out += R"({"kind":"effective","output":)" + json_string(tangent->output) +
            R"(,"input":)" + json_string(tangent->direction) + "}";
   else
     out += "null";
-  out += R"(,"files":["kernel.h","point.h","manifest.json"]})";
+  if (target == "material-graph")
+    out += R"(,"files":["equations.h","point.h","manifest.json"]})";
+  else
+    out += R"(,"files":["kernel.h","point.h","manifest.json"]})";
   return out + "\n";
 }
 
@@ -120,7 +129,7 @@ auto split(std::string const &arg, char separator) {
 std::string stateful_capabilities() {
   return R"({"schema_version":1,"format_version":2,"compiler_version":)" +
          json_string(NUMSIM_CODEGEN_VERSION) +
-         R"(,"targets":["material-point"],"schemes":["backward-euler","forward-euler"],"default_scheme":"backward-euler","equation_schemes":true,"derivatives":["effective"],"max_tangents":1,"inspection":{"schema_version":1,"max_tangents":32},"scalar_only":true,"max_states":32,"max_input_bytes":)" +
+         R"(,"targets":["material-point","material-graph"],"schemes":["backward-euler","forward-euler"],"default_scheme":"backward-euler","equation_schemes":true,"derivatives":["effective"],"max_tangents":1,"inspection":{"schema_version":1,"max_tangents":32},"scalar_only":true,"max_states":32,"max_input_bytes":)" +
          std::to_string(matlaw::limits::input_bytes) + "}\n";
 }
 
@@ -134,9 +143,10 @@ stateful_artifact compile_stateful(std::string_view text,
   auto &instance = *law.instance;
   std::string code = "unsupported-target";
   try {
-    if (target != "material-point")
+    bool const graph = target == "material-graph";
+    if (!graph && target != "material-point")
       throw std::invalid_argument(
-          "stateful laws require --target material-point");
+          "stateful laws require --target material-point or material-graph");
     code = "invalid-integration";
     auto &integration = instance.integration;
     if (options.scheme) {
@@ -165,7 +175,7 @@ stateful_artifact compile_stateful(std::string_view text,
     }
     if (options.inspect) {
       code = "inspection-failed";
-      auto json = binding_fields(law, plan, source) +
+      auto json = binding_fields(law, plan, source, target) +
                   inspection_fields(law, plan, requests) + "}\n";
       return {{}, {{"inspection.json", std::move(json)}}};
     }
@@ -175,17 +185,25 @@ stateful_artifact compile_stateful(std::string_view text,
     else
       code = "invalid-integration";
     auto const identity = plan.kernel_key(
-        source, "material-point/v1/" NUMSIM_CODEGEN_VERSION "/" +
+        source, target + "/v1/" NUMSIM_CODEGEN_VERSION "/" +
                     (tangent ? options.tangents.front() : std::string{}));
     auto const ns = "matlaw_generated_" + fingerprint(identity).substr(8);
-    auto kernel = stateful_kernel(instance, plan, tangent, ns);
-    code = "unsupported-target";
-    auto adapter = point_adapter(instance, tangent, ns);
+    std::string kernel, adapter;
+    if (graph) {
+      auto const rates = plan.inspect_rates();
+      kernel = graph_equations(instance, plan, rates, ns);
+      code = "unsupported-target";
+      adapter = graph_adapter(instance, rates, ns);
+    } else {
+      kernel = stateful_kernel(instance, plan, tangent, ns);
+      code = "unsupported-target";
+      adapter = point_adapter(instance, tangent, ns);
+    }
     auto key =
         fingerprint(identity + fingerprint(kernel) + fingerprint(adapter));
-    auto metadata = manifest(law, plan, source, key, ns, tangent);
+    auto metadata = manifest(law, plan, source, key, ns, target, tangent);
     return {{},
-            {{"kernel.h", std::move(kernel)},
+            {{graph ? "equations.h" : "kernel.h", std::move(kernel)},
              {"point.h", std::move(adapter)},
              {"manifest.json", std::move(metadata)}}};
   } catch (std::bad_alloc const &) {

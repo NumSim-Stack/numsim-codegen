@@ -23,11 +23,11 @@ double initial_value(numsim::codegen::StateVariable const &state) {
 
 } // namespace
 
-std::string point_adapter(
+void detail::point_constructor_prefix(
+    std::ostream &h,
     numsim::codegen::physics_ir::material_instance const &instance,
-    std::optional<numsim::codegen::physics_ir::derivative_request> const
-        &tangent,
-    std::string const &ns) {
+    std::string const &ns, std::string_view equations_header,
+    std::string_view extra_includes) {
   auto const inputs = instance.model.inputs();
   auto const outputs = instance.model.outputs();
   auto const states = instance.model.state_variables();
@@ -36,19 +36,20 @@ std::string point_adapter(
       inputs, [&](auto const &input) { return input.name == time_name; }))
     time_name += '_';
 
-  std::ostringstream h;
   h << R"(#pragma once
 
 #include <array>
 #include <cstddef>
 #include <string>
 #include <utility>
-
+)" << extra_includes
+    << R"(
 #include <numsim-materials/core/errors.h>
 #include <numsim-materials/core/material_base.h>
 #include <numsim-materials/core/parameter_helpers.h>
 
-#include "kernel.h"
+#include ")"
+    << equations_header << R"("
 
 namespace )"
     << ns << R"( {
@@ -92,6 +93,45 @@ public:
       << "] = &base::template add_history_output<value_type>(\""
       << states[i].name << "\", static_cast<value_type>(" << literal << "));\n";
   }
+}
+
+void detail::point_source_helpers(std::ostream &h) {
+  h << R"(
+  numsim::materials::connection_source source(std::string const &key) const {
+    return numsim::materials::connection_source::parse(
+        base::template get_parameter<std::string>(key));
+  }
+
+  auto &scalar_input(std::string const &key) {
+    auto from = source(key);
+    return base::template add_input<value_type>(std::move(from.material),
+                                                 std::move(from.property));
+  }
+)";
+}
+
+void detail::point_properties(
+    std::ostream &h,
+    numsim::codegen::physics_ir::material_instance const &instance) {
+  h << "  numsim::materials::input_history<value_type> const &time_;\n"
+    << "  std::array<numsim::materials::input_property<value_type> const *, "
+    << instance.model.inputs().size() << "> inputs_{};\n"
+    << "  std::array<value_type *, " << instance.model.outputs().size()
+    << "> outputs_{};\n"
+    << "  std::array<numsim::materials::history_property<value_type> *, "
+    << instance.model.state_variables().size() << "> states_{};\n";
+}
+
+std::string point_adapter(
+    numsim::codegen::physics_ir::material_instance const &instance,
+    std::optional<numsim::codegen::physics_ir::derivative_request> const
+        &tangent,
+    std::string const &ns) {
+  auto const inputs = instance.model.inputs();
+  auto const outputs = instance.model.outputs();
+  auto const states = instance.model.state_variables();
+  std::ostringstream h;
+  detail::point_constructor_prefix(h, instance, ns, "kernel.h");
   h << R"(    auto callback = base::add_callback(&material::compute, outputs_, states_);
     callback.reads(inputs_, time_);
 )";
@@ -111,22 +151,9 @@ public:
     h << "    callback.partials(" << output_ref << ", " << input_ref << ");\n";
   }
 
-  h << R"(  }
-
-private:
-  numsim::materials::connection_source source(std::string const &key) const {
-    return numsim::materials::connection_source::parse(
-        base::template get_parameter<std::string>(key));
-  }
-
-  auto &scalar_input(std::string const &key) {
-    auto from = source(key);
-    return base::template add_input<value_type>(std::move(from.material),
-                                                 std::move(from.property));
-  }
-
-  void compute() {
-)";
+  h << "  }\n\nprivate:";
+  detail::point_source_helpers(h);
+  h << "\n  void compute() {\n";
   h << "    std::array<double, " << inputs.size() << "> inputs{};\n"
     << "    std::array<double, " << states.size() << "> committed{}, trial{};\n"
     << "    std::array<double, " << outputs.size() << "> outputs{};\n";
@@ -154,15 +181,8 @@ private:
       << "))\n"
       << "      base::partial(" << output_ref << ", " << input_ref
       << ") = static_cast<value_type>(tangent);\n";
-  h << R"(  }
-
-  numsim::materials::input_history<value_type> const &time_;
-)";
-  h << "  std::array<numsim::materials::input_property<value_type> const *, "
-    << inputs.size() << "> inputs_{};\n"
-    << "  std::array<value_type *, " << outputs.size() << "> outputs_{};\n"
-    << "  std::array<numsim::materials::history_property<value_type> *, "
-    << states.size() << "> states_{};\n";
+  h << "  }\n\n";
+  detail::point_properties(h, instance);
   h << R"(};
 
 } // namespace )"

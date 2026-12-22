@@ -91,18 +91,64 @@ numsim_matlaw --stateful tests/matlaw/mixed.matlaw --check \
   current-state dependency group. In the mixed example, q and r use forward
   Euler and s uses backward Euler.
 - `--tangent OUTPUT:INPUT` requests one effective scalar derivative at fixed
-  committed history. The derivative planner rejects unavailable blocks,
-  including unsupported coupled solves. Omitting it leaves the derivative
+  committed history. On the default `material-point` target the derivative planner
+  rejects unavailable blocks, including unsupported coupled solves. Omitting it leaves the derivative
   unregistered. No alternative method or target is selected on failure.
 - Pass `-` for stdin. The CLI shares v1's input, watchdog, memory and
   per-file output limits, exit codes, structured diagnostics and `--force`
   publication rules. Use a separate diagnostics path outside the artifacts.
   A nonzero exit indicates failure. Treat stdout as a result only on success.
 
+### Solving inside NumSim Materials
+
+```sh
+numsim_matlaw --stateful tests/matlaw/coupled.matlaw --target material-graph \
+  --tangent stress:strain --out build/coupled
+```
+
+Choose `material-graph` to let the Materials property engine solve for state
+and differentiate through the converged system. The generated `point.h` has
+the same material class and input bindings as the default target. It registers
+each implicit group's unknowns, residuals, tolerance and iteration budget with
+Materials. Explicit equations update directly from committed history. The
+generated `equations.h` contains the local values and CAS partials. It has no
+Newton loop. Both targets use the same resolved integration plan.
+
+For a residual R(q, e) and stress S(q, e), the graph solves R = 0 and obtains
+dq/de from R_q dq/de = −R_e. It then accumulates S_e + S_q dq/de and any
+downstream derivatives. Old state and the time increment are fixed. To request
+this derivative, register it before evaluating the material point, for example
+`point.derivative<double>("law::stress", "strain")`. The graph declares
+available local partials and marks proven zeros as independent. A missing
+Newton Jacobian entry prevents generation. Other unavailable partials stay
+undeclared so Materials can reject requests on those paths while retaining
+unrelated outputs. The optional CLI tangent names the requested block in
+the manifest. Materials checks its availability when the host requests it.
+The manifest identifies this provider with `"derivative_provider":"materials"`.
+Inspection describes symbolic expressions available at compile time. A coupled
+effective tangent can be unavailable symbolically and still be computable
+by the Materials graph.
+
+The two solvers can make different cutback decisions near roundoff. Materials
+requires a converged residual. The standalone solver can also stop when the
+Newton correction is below tolerance and too small to change the state.
+For example, the relaxation fixture with a time step of 1e12 can require
+substeps in Materials. The adapter preserves the configured residual tolerance.
+
+For an implicit state `q`, read `law::residual_q` after evaluation. Generated
+residual names append underscores as needed to avoid collisions. An implicit
+model also publishes the sum of Newton updates as `law::iterations` unless
+the law already uses that name. Read it with `property_columns` or map it to
+`point.iterations` in `material_report --history` (Materials #335 or later).
+The host retains responsibility for committing
+or rejecting a trial, retrying failed steps and restoring checkpoints.
+See the [compiled graph examples](../tests/matlaw/graph_driver.cpp).
+
 ### Artifact contract, schema 1
 
 Successful check and generation print the same JSON manifest to stdout.
-Generation also saves it as `manifest.json` beside `kernel.h` and `point.h`.
+Generation saves it as `manifest.json` beside `point.h` and either `kernel.h`
+(default) or `equations.h` (Materials graph).
 The manifest records the compiler and format versions, target, namespace,
 ordered inputs, bound parameter values, ordered states with initial values
 and history names, outputs, time-step requirement, optional tangent and

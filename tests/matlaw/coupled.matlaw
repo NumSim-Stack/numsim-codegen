@@ -1,0 +1,10 @@
+matlaw 2
+name CoupledRelaxation
+input scalar strain unit 1
+parameter scalar tau unit s = 2
+parameter scalar E unit Pa = 10
+state scalar q unit 1 = 0.125
+state scalar r unit 1 = 0.25
+rate(q) = (strain - q + 0.5*r)/tau
+rate(r) = (q*q - r)/tau
+output scalar stress unit Pa = E*(strain - q - 0.25*r)

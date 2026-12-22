@@ -106,10 +106,14 @@ add_test(NAME numsim_matlaw_cli_stateful
 # Materials checkout. Exercise the graph adapter in the Materials gate too.
 set(_stateful_dir ${CMAKE_CURRENT_BINARY_DIR}/stateful)
 function(generate_rate_fixture name law)
+    set(header kernel.h)
+    if("material-graph" IN_LIST ARGN)
+        set(header equations.h)
+    endif()
     set(dir ${_stateful_dir}/${name})
     set(input ${CMAKE_CURRENT_SOURCE_DIR}/${law}.matlaw)
     add_custom_command(
-        OUTPUT ${dir}/kernel.h ${dir}/point.h ${dir}/manifest.json ${dir}/alias.h
+        OUTPUT ${dir}/${header} ${dir}/point.h ${dir}/manifest.json ${dir}/alias.h
         COMMAND $<TARGET_FILE:numsim_matlaw> --stateful ${input}
             --out ${dir} --force ${ARGN}
         COMMAND ${CMAKE_COMMAND} -DDIR=${dir} -DNAME=${name}
@@ -129,7 +133,18 @@ target_link_libraries(stateful_check_driver PRIVATE
     numsim_codegen_warnings_light GTest::gtest GTest::gtest_main)
 if(_ncg_matlaw_e2e)
     generate_rate_fixture(retry retry)
-    target_sources(stateful_check_driver PRIVATE point_driver.cpp
+    generate_rate_fixture(coupled coupled)
+    generate_rate_fixture(graph_be relaxation --target material-graph --tangent stress:strain)
+    generate_rate_fixture(graph_fe relaxation --target material-graph --scheme forward-euler --tangent stress:strain)
+    generate_rate_fixture(graph_extreme extreme --target material-graph --tangent good:strain)
+    generate_rate_fixture(graph_retry retry --target material-graph --tangent stress:strain)
+    generate_rate_fixture(graph_coupled coupled --target material-graph --tangent stress:strain)
+    generate_rate_fixture(graph_mixed mixed --target material-graph --equation r=forward-euler --tangent response:strain)
+    target_sources(stateful_check_driver PRIVATE point_driver.cpp graph_driver.cpp graph_equations_test.cpp
+        ${_stateful_dir}/coupled/kernel.h
+        ${_stateful_dir}/graph_be/point.h ${_stateful_dir}/graph_fe/point.h
+        ${_stateful_dir}/graph_retry/point.h ${_stateful_dir}/graph_coupled/point.h
+        ${_stateful_dir}/graph_mixed/point.h ${_stateful_dir}/graph_extreme/point.h
         ${_stateful_dir}/retry/point.h)
     target_include_directories(stateful_check_driver SYSTEM PRIVATE
         ${_ncg_materials_inc} ${_ncg_core_inc}
