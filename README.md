@@ -51,15 +51,21 @@ tensors) with exact tangents including eigenvalue coalescence; an
 end-to-end gate that runs generated materials through the real
 numsim-materials solver.
 
-Generated spectral materials use tmech directly for ascending symmetric
-eigendecomposition and confluent divided differences. They need tmech and the
-standard library at run time, with no numsim-codegen or numsim-cas runtime
-headers. Regenerate previously emitted spectral sources to replace calls to the
-removed Codegen runtime helpers. The CAS retains symbolic nodes and its
-evaluation cache; tmech owns the shared numerical algorithms and coincidence
-convention. Use the supported
-tmech dependency revision when compiling generated materials: individual
-eigenvectors and projectors at repeated eigenvalues are basis-dependent,
+Generated isotropic values use tmech’s existing
+`isotropic_tensor_function(pairs, isotropic_log{})` API (likewise `exp` and
+`sqrt`). Values and derivatives of every order share one mutable native
+wrapper per function and argument, using `.derivative<N>()` and materializing
+each resulting tensor. All functions and explicit spectral nodes over the same
+argument share one ascending symmetric eigendecomposition. No symbolic
+projector or divided-difference expansion is emitted for these operations.
+Explicit scalar confluent divided differences call tmech with its existing
+`isotropic_log{}`, `isotropic_exp{}`, and `isotropic_sqrt{}` function objects. Generated code needs only tmech and the
+standard library at run time. Regenerate previously emitted spectral sources
+to adopt this lowering. tmech owns the numerical algorithms: native tensor
+derivatives and low-order DDs use the same stable kernels near repeated
+eigenvalues, while built-in higher orders use clustered Taylor expansions.
+Use the supported tmech dependency revision when compiling generated materials:
+individual eigenvectors and projectors at repeated eigenvalues are basis-dependent,
 while isotropic values and tangents are basis-invariant.
 
 The shared runtime also adopts tmech's corrected 2D repeated-eigenvalue solver.

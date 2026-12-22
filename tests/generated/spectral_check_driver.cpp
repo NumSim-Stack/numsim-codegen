@@ -128,3 +128,108 @@ TEST(SpectralE2E,
     }
   }
 }
+
+TEST(SpectralE2E, NestedNativePrimalsOwnTheirStorageAndSymmetrizeInput) {
+  const tmech::tensor<double, 3, 2> A{4., 1.7, .4, .3, 3., .2, -.4, -.2, 2.};
+  EXPECT_TRUE(tmech::almost_equal(spectral_check::nested_3(A),
+                                 tmech::eval(tmech::sym(A)), 1e-12));
+  const tmech::tensor<double, 2, 2> B{4., 1.7, .3, 3.};
+  EXPECT_TRUE(tmech::almost_equal(spectral_check::nested_2(B),
+                                 tmech::eval(tmech::sym(B)), 1e-12));
+}
+
+// 100-decimal Hermite references for a=double(2-h), b=double(2+h):
+// [f;a,a,b,b] = (f'(a)+f'(b)-2*(f(b)-f(a))/(b-a))/(b-a)^2.
+// This formula is evaluated at high precision to avoid cancellation in the
+// reference, independently of tmech's clustered Taylor implementation.
+TEST(SpectralE2E, GeneratedThirdDividedDifferencesStayAccurateNearCoalescence) {
+  struct Reference {
+    double h, log_value, exp_value, sqrt_value;
+  };
+  const Reference references[] = {
+      {0.001, 0.041666679166670016, 1.2315094729727145, 0.01104854587290922},
+      {0.0001, 0.041666666791666661, 1.2315093510532846, 0.011048543480208492},
+      {1e-05, 0.041666666667916664, 1.2315093498340901, 0.011048543456281493},
+      {1e-06, 0.041666666666679161, 1.2315093498218983, 0.011048543456042221},
+      {1e-07, 0.041666666666666796, 1.2315093498217762, 0.01104854345603983},
+      {1e-08, 0.041666666666666671, 1.2315093498217751, 0.011048543456039806},
+  };
+  for (auto const &r : references) {
+    const tmech::tensor<double, 2, 2> A{2 - r.h, 0., 0., 2 + r.h};
+    EXPECT_NEAR(spectral_check::hencky_log_2_dd3(A)[1], r.log_value,
+                2e-14 * std::abs(r.log_value)) << "h=" << r.h;
+    EXPECT_NEAR(spectral_check::hencky_exp_2_dd3(A)[1], r.exp_value,
+                2e-14 * std::abs(r.exp_value)) << "h=" << r.h;
+    EXPECT_NEAR(spectral_check::hencky_sqrt_2_dd3(A)[1], r.sqrt_value,
+                2e-14 * std::abs(r.sqrt_value)) << "h=" << r.h;
+  }
+}
+
+TEST(SpectralE2E, GeneratedExponentialDifferencesStayAccurateNearZero) {
+  // 100-decimal references at the exact binary64 input nodes.
+  const tmech::tensor<double, 3, 2> A{0., 0., 0., 0., 1e-9, 0., 0., 0., 2e-9};
+  EXPECT_NEAR(spectral_check::hencky_exp_3_dd2(A), 0.50000000050000004, 1e-14);
+  const tmech::tensor<double, 2, 2> B{0., 0., 0., 2e-9};
+  EXPECT_NEAR(spectral_check::hencky_exp_2_dd3(B)[1], 0.16666666683333334, 1e-14);
+}
+
+namespace {
+template <std::size_t Rank, typename Derivative, typename Previous>
+void check_higher_finite_differences(Derivative derivative, Previous previous) {
+  for (auto const &A : {tmech::tensor<double, 2, 2>{4., .7, .3, 3.},
+                        tmech::tensor<double, 2, 2>{2., 0., 0., 2.},
+                        tmech::tensor<double, 2, 2>{2., 0., 0., 2. + 1e-9}}) {
+    auto const result = derivative(A);
+    constexpr double step = 2e-5;
+    for (std::size_t component = 0; component < 4; ++component) {
+      auto plus = A, minus = A;
+      plus.raw_data()[component] += step;
+      minus.raw_data()[component] -= step;
+      auto const vp = previous(plus), vm = previous(minus);
+      for (std::size_t i = 0; i < tmech::tensor<double, 2, Rank - 2>::size();
+           ++i) {
+        double const fd = (vp.raw_data()[i] - vm.raw_data()[i]) / (2 * step);
+        EXPECT_NEAR(result.raw_data()[4 * i + component], fd,
+                    2e-6 * std::max(1.0, std::abs(fd)))
+            << "rank=" << Rank << " component=" << component << " output=" << i;
+      }
+    }
+  }
+}
+} // namespace
+
+TEST(SpectralE2E, GeneratedHigherDerivativesMatchFiniteDifferences) {
+  auto log_first = [](auto const &A) {
+    tmech::tensor<double, 2, 2> value;
+    tmech::tensor<double, 2, 4> tangent;
+    spectral_check::hencky_log_2(A, value, tangent);
+    return tangent;
+  };
+  auto exp_first = [](auto const &A) {
+    tmech::tensor<double, 2, 2> value;
+    tmech::tensor<double, 2, 4> tangent;
+    spectral_check::hencky_exp_2(A, value, tangent);
+    return tangent;
+  };
+  auto sqrt_first = [](auto const &A) {
+    tmech::tensor<double, 2, 2> value;
+    tmech::tensor<double, 2, 4> tangent;
+    spectral_check::hencky_sqrt_2(A, value, tangent);
+    return tangent;
+  };
+  check_higher_finite_differences<6>(spectral_check::log_d2_dim2, log_first);
+  check_higher_finite_differences<6>(spectral_check::exp_d2_dim2, exp_first);
+  check_higher_finite_differences<6>(spectral_check::sqrt_d2_dim2, sqrt_first);
+  check_higher_finite_differences<8>(spectral_check::log_d3_dim2,
+                                     spectral_check::log_d2_dim2);
+  check_higher_finite_differences<8>(spectral_check::exp_d3_dim2,
+                                     spectral_check::exp_d2_dim2);
+  check_higher_finite_differences<8>(spectral_check::sqrt_d3_dim2,
+                                     spectral_check::sqrt_d2_dim2);
+  check_higher_finite_differences<10>(spectral_check::fourth_log,
+                                      spectral_check::log_d3_dim2);
+  check_higher_finite_differences<10>(spectral_check::fourth_exp,
+                                      spectral_check::exp_d3_dim2);
+  check_higher_finite_differences<10>(spectral_check::fourth_sqrt,
+                                      spectral_check::sqrt_d3_dim2);
+}
