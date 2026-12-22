@@ -47,6 +47,8 @@ TEST(StatefulReader, InvalidDocumentsNeverReturnPartialBindings) {
         "rate(x) = x / 1e-310",
         "rate(x) = (1e308 * x) * 1e308",
         "rate(x) = 1e308 * x * x",
+        "input scalar E2BIG\nrate(x) = E2BIG-x",
+        "input scalar M_PIf\nrate(x) = M_PIf-x",
         "input scalar ERANGE\nrate(x) = ERANGE-x",
         "input scalar M_PI\nrate(x) = M_PI-x",
         "input scalar HUGE_VAL\nrate(x) = HUGE_VAL-x",

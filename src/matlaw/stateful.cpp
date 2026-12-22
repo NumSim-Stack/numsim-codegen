@@ -64,7 +64,8 @@ class stateful_reader {
         name == "stdout" || name == "stderr" || name == "linux" ||
         name == "unix" || name == "assert" ||
         // Reserve macro-style names across platforms, allowing E and E1.
-        (name.size() > 1 && !is_digit(name[1]) &&
+        (name.size() > 1 && name[0] <= 'Z' && name[1] == '_') ||
+        (!std::ranges::all_of(std::string_view(name).substr(1), is_digit) &&
          std::ranges::none_of(name,
                               [](char ch) { return ch >= 'a' && ch <= 'z'; })))
       error("reserved-name", "reserved identifier " + name);
