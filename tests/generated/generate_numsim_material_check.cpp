@@ -15,6 +15,7 @@
 //                                          cas::diff, not a trivial constant.
 //                                          α(1) = 0.5 for K = -1, α(0) = 1.
 #include <numsim_codegen/numsim_codegen.h>
+#include <numsim_codegen/physics_ir/integration.h>
 
 #include <numsim_cas/scalar/scalar_operators.h>
 #include <numsim_cas/scalar/scalar_std.h>
@@ -50,6 +51,30 @@ bool write_header(ConstitutiveModel const& model, char const* path) {
   std::cerr << "NumSimMaterialTarget emitted no header for " << model.name()
             << "\n";
   return false;
+}
+
+// Exercise the real graph solver on authored steps without adding an Euler step.
+bool write_discrete(ConstitutiveModel const& model, char const* path) {
+  using namespace numsim::codegen::physics_ir;
+  material_instance discrete{model.name(), model,
+                             {{"strain", {"strain", 3, 2, true}}}, "point"};
+  auto const direct = resolve_integration(discrete);
+  if (direct.scheme != "discrete-residual" || direct.solver ||
+      !direct.equation_schemes.empty()) {
+    std::cerr << "expected an authored discrete residual\n";
+    return false;
+  }
+  for (auto const *method : {"backward-euler", "forward-euler"}) {
+    discrete.integration.scheme = method;
+    try {
+      (void)resolve_integration(discrete);
+      std::cerr << "accepted a second integration of a discrete residual\n";
+      return false;
+    } catch (std::invalid_argument const &) {
+      // Expected: the selected scheme is incompatible with a discrete step.
+    }
+  }
+  return write_header(direct.passthrough_model(), path);
 }
 
 } // namespace
@@ -279,11 +304,11 @@ int main(int argc, char** argv) {
   if (!write_header(nonlinear, argv[2])) return 1;
   if (!write_header(viscoelastic, argv[3])) return 1;
   if (!write_header(returnmap, argv[4])) return 1;
-  if (!write_header(returnmap_cubic, argv[5])) return 1;
+  if (!write_discrete(returnmap_cubic, argv[5])) return 1;
   if (!write_header(j2, argv[6])) return 1;
   if (!write_header(j2voce, argv[7])) return 1;
   if (!write_header(j2swift, argv[8])) return 1;
-  if (!write_header(j2pd, argv[9])) return 1;
+  if (!write_discrete(j2pd, argv[9])) return 1;
   if (!write_header(j2d, argv[10])) return 1;
   if (!write_header(returnmap_identity, argv[11])) return 1;
   return 0;
