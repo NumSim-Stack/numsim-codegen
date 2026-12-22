@@ -217,10 +217,14 @@ inline constexpr std::string_view state_time_step_name = "dt";
 // `state_variable_idx` is an index into `m_state_variables` (not a
 // pointer or reference) — mirrors the index-based PR #58 design that
 // survives vector growth from future mutating passes.
+namespace physics_ir { struct resolved_integration; }
+
 struct EvolutionEquation {
   std::size_t state_variable_idx;
   cas::expression_holder<cas::scalar_expression> rate;
   std::string doc;
+  // Set only on a resolved copy. The authored rate remains unchanged.
+  std::optional<cas::expression_holder<cas::scalar_expression>> explicit_step{};
 };
 
 // Phase D strain-coupled (verified-reachable 2026-06-15): an IMPLICIT evolution.
@@ -1302,6 +1306,8 @@ public:
   }
 
 private:
+  friend struct physics_ir::resolved_integration;
+
   // ─── Test-only friends ──────────────────────────────────────────
   //
   // PR #66 round-2 review #5: grants negative-path tests in `tests/`
@@ -2384,6 +2390,12 @@ inline auto render_compute_function(
        << ";\n";
   }
 
+  for (auto const &eq : model.evolution_equations()) {
+    if (eq.explicit_step) {
+      auto const &name = model.state_variables()[eq.state_variable_idx].name;
+      os << "  " << name << "_out = " << name << ";\n";
+    }
+  }
   // Write converged state-variable values back to their out-params.
   for (auto const &seg : newton) {
     os << "  " << seg.state_var_name << "_out = " << seg.state_var_name

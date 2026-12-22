@@ -14,6 +14,45 @@
 
 namespace numsim::codegen {
 
+namespace detail {
+
+// Group coupled equations by representative, preserving the union-find root
+// order and increasing member order used by local Newton lowering.
+inline std::vector<std::vector<std::size_t>>
+coupled_groups(std::vector<std::string> const &names,
+               std::vector<std::set<std::string>> const &leaves) {
+  std::size_t const n = names.size();
+  std::vector<std::size_t> parent(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    parent[i] = i;
+  }
+  auto find = [&](std::size_t a) {
+    while (parent[a] != a) {
+      parent[a] = parent[parent[a]]; // path halving
+      a = parent[a];
+    }
+    return a;
+  };
+  for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t j = 0; j < n; ++j) {
+      if (i != j && leaves[i].contains(names[j])) {
+        parent[find(i)] = find(j);
+      }
+    }
+  }
+  // Group by representative. `comps[root]` collects members in increasing-index
+  // order; iterating comps in index order keeps uncoupled equations in
+  // evolution-equation order (so the single-scalar emit stays byte-identical).
+  std::vector<std::vector<std::size_t>> comps(n);
+  for (std::size_t i = 0; i < n; ++i) {
+    comps[find(i)].push_back(i);
+  }
+
+  return comps;
+}
+
+} // namespace detail
+
 // ─── Pass run() definitions ──────────────────────────────────────────
 //
 // These live after the ConstitutiveModel class so that the pass bodies can
@@ -461,23 +500,18 @@ inline void LocalNewtonLoweringPass::run(PassContext &pctx) {
   auto const opts = model.newton_options();
   auto const &equations = model.evolution_equations();
   auto const &svs = model.state_variables();
-  std::size_t const n = equations.size();
-  if (n == 0) {
-    return;
-  }
-
-  // Build each equation's backward-Euler residual once, recording its unknown
-  // (current state-variable symbol) name + its scalar handle (the
-  // differentiation variable).
-  std::vector<std::string> names(n);
+  // Explicit equations already have a step evaluated at committed history.
+  // Only implicit unknowns enter the residual/Jacobian and dense solve.
+  std::vector<std::string> names;
   std::vector<detail::BackwardEulerResidual> be;
-  be.reserve(n);
-  for (std::size_t i = 0; i < n; ++i) {
-    auto const &sv = svs[equations[i].state_variable_idx];
-    names[i] = model.symbols()[sv.current_symbol_idx].name;
+  for (auto const &eq : equations) {
+    if (eq.explicit_step) continue;
+    auto const &sv = svs[eq.state_variable_idx];
+    names.push_back(model.symbols()[sv.current_symbol_idx].name);
     be.push_back(detail::build_backward_euler_residual(
-        model, equations[i], "LocalNewtonLoweringPass"));
+        model, eq, "LocalNewtonLoweringPass"));
   }
+  auto const n = be.size();
 
   // Coupling: equations i and j are coupled if R_i references x_j (or vice
   // versa). A coupled group cannot be solved independently — it becomes one
@@ -497,31 +531,7 @@ inline void LocalNewtonLoweringPass::run(PassContext &pctx) {
     lc.collect_scalar(be[i].residual);
     leaves[i] = lc.scalar_names();
   }
-  std::vector<std::size_t> parent(n);
-  for (std::size_t i = 0; i < n; ++i) {
-    parent[i] = i;
-  }
-  auto find = [&](std::size_t a) {
-    while (parent[a] != a) {
-      parent[a] = parent[parent[a]]; // path halving
-      a = parent[a];
-    }
-    return a;
-  };
-  for (std::size_t i = 0; i < n; ++i) {
-    for (std::size_t j = 0; j < n; ++j) {
-      if (i != j && leaves[i].contains(names[j])) {
-        parent[find(i)] = find(j);
-      }
-    }
-  }
-  // Group by representative. `comps[root]` collects members in increasing-index
-  // order; iterating comps in index order keeps uncoupled equations in
-  // evolution-equation order (so the single-scalar emit stays byte-identical).
-  std::vector<std::vector<std::size_t>> comps(n);
-  for (std::size_t i = 0; i < n; ++i) {
-    comps[find(i)].push_back(i);
-  }
+  auto const comps = detail::coupled_groups(names, leaves);
 
   for (auto const &members : comps) {
     if (members.empty()) {
@@ -630,6 +640,15 @@ inline void CodeEmitPass::run(PassContext &pctx) {
   // system's loop-local statements.
   if (!pctx.newton_segments.empty() || !pctx.newton_systems.empty()) {
     ctx.reset();
+  }
+
+  // Explicit steps read only committed state, so order is immaterial.
+  // Declare the new state before rendering any dependent output.
+  for (auto const &eq : model.evolution_equations()) {
+    if (eq.explicit_step) {
+      auto const &state = model.state_variables()[eq.state_variable_idx];
+      ctx.emit_local(state.name, pipeline.scalar().apply(*eq.explicit_step));
+    }
   }
 
   std::vector<std::string> output_rhs;

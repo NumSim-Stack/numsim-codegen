@@ -23,6 +23,8 @@ struct integration_options {
   std::string reduction = "none";
   std::string constraint = "none";
   std::string source{}; // optional file:line or editor equation ID
+  // A state name selects its entire current-state dependency component.
+  std::map<std::string, std::string> equation_schemes{};
 };
 
 struct material_instance {

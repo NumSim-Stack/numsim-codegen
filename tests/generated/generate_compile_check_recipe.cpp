@@ -296,8 +296,32 @@ int main(int argc, char *argv[]) {
     }
     std::ofstream out(argv[11]);
     if (!out) return 1;
-    out << "#pragma once\n#include <cmath>\n#include <limits>\nnamespace binding_backward {\n" << implicit_source << "\n}\n"
+    out << "#pragma once\n#include <cmath>\n#include <limits>\n#include <Eigen/Dense>\nnamespace binding_backward {\n" << implicit_source << "\n}\n"
         << "namespace binding_forward {\n" << explicit_source << "\n}\n";
+
+    // #245: one override selects the whole coupled component; the other
+    // component keeps backward Euler. Keep declaration orders distinct.
+    ConstitutiveModel mixed("BindingMixedCheck");
+    auto mx = mixed.add_scalar_state_variable(
+        "x", make_expression<scalar_constant>(1.0));
+    auto my = mixed.add_scalar_state_variable(
+        "y", make_expression<scalar_constant>(0.3));
+    auto mz = mixed.add_scalar_state_variable(
+        "z", make_expression<scalar_constant>(2.0));
+    mixed.add_output("observed", mx.current + 3.0 * my.current + 5.0 * mz.current);
+    mixed.add_scalar_evolution_equation(mz, -0.7 * mz.current);
+    mixed.add_scalar_evolution_equation(my, 2.0 * mx.current);
+    mixed.add_scalar_evolution_equation(mx, my.current);
+    material_instance coupled_implicit{"coupled_implicit", mixed, {}, "point"};
+    coupled_implicit.integration.equation_schemes["z"] = "forward-euler";
+    auto coupled_explicit = coupled_implicit;
+    coupled_explicit.id = "coupled_explicit";
+    coupled_explicit.integration.equation_schemes.clear();
+    coupled_explicit.integration.equation_schemes["x"] = "forward-euler";
+    out << "namespace binding_coupled_implicit {\n"
+        << resolve_integration(coupled_implicit).emit_compute_function() << "\n}\n"
+        << "namespace binding_coupled_explicit {\n"
+        << resolve_integration(coupled_explicit).emit_compute_function() << "\n}\n";
   }
 
   return 0;

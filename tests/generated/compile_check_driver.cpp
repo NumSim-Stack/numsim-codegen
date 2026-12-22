@@ -553,3 +553,45 @@ TEST(CompileCheckGenerated, BindingIntegrationDecayHistory) {
     forward = forward_out;
   }
 }
+
+// #245: mixed methods preserve authored history/output ordering and use
+// simultaneous old-state values for both equations in an explicit component.
+TEST(CompileCheckGenerated, BindingMixedComponentHistories) {
+  for (bool const explicit_coupled : {false, true}) {
+    SCOPED_TRACE(explicit_coupled);
+    double x = 1.0, y = 0.3, z = 2.0;
+    double x_ref = x, y_ref = y, z_ref = z;
+    double const dt = 0.08;
+    for (int step = 0; step < 6; ++step) {
+      SCOPED_TRACE(step);
+      double observed = std::numeric_limits<double>::quiet_NaN();
+      double xo = observed, yo = observed, zo = observed;
+      // History: x,y,z (state registration); outputs: observed,z,y,x
+      // (output followed by evolution declaration order).
+      if (explicit_coupled)
+        binding_coupled_explicit::BindingMixedCheck_compute(
+            x, y, z, dt, observed, zo, yo, xo);
+      else
+        binding_coupled_implicit::BindingMixedCheck_compute(
+            x, y, z, dt, observed, zo, yo, xo);
+      double const old_x = x_ref, old_y = y_ref;
+      if (explicit_coupled) {
+        x_ref = old_x + dt * old_y;
+        y_ref = old_y + 2.0 * dt * old_x;
+        z_ref /= 1.0 + 0.7 * dt;
+      } else {
+        double const det = 1.0 - 2.0 * dt * dt;
+        x_ref = (old_x + dt * old_y) / det;
+        y_ref = (old_y + 2.0 * dt * old_x) / det;
+        z_ref *= 1.0 - 0.7 * dt;
+      }
+      ASSERT_NEAR(xo, x_ref, 1e-10);
+      ASSERT_NEAR(yo, y_ref, 1e-10);
+      ASSERT_NEAR(zo, z_ref, 1e-10);
+      ASSERT_NEAR(observed, x_ref + 3.0 * y_ref + 5.0 * z_ref, 1e-10);
+      x = xo;
+      y = yo;
+      z = zo;
+    }
+  }
+}

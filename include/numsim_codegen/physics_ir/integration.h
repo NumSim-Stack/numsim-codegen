@@ -7,7 +7,9 @@ namespace numsim::codegen::physics_ir {
 
 // A snapshot for one binding. The source recipe remains continuous.
 struct resolved_integration {
-  const std::string instance, history, scheme;
+  const std::string instance, history,
+      scheme; // "mixed" for heterogeneous rates
+  const std::map<std::string, std::string> equation_schemes;
   const std::vector<std::string> required_history;
   const std::optional<NewtonOptions> solver;
   const std::string reduction, constraint;
@@ -31,7 +33,8 @@ private:
                                           std::span<derivative_request const>);
   resolved_integration(material_instance const &, std::string,
                        std::vector<std::string>, std::optional<NewtonOptions>,
-                       std::map<std::string, double>, ConstitutiveModel);
+                       std::map<std::string, double>,
+                       std::map<std::string, std::string>);
   ConstitutiveModel model;
 };
 
