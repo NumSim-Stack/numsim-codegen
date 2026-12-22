@@ -1,6 +1,8 @@
 # Tests of the material-law front-end (docs/matlaw.md).
 add_executable(numsim_matlaw_tests
     IntegrationPlanTest.cpp
+    StatefulParityTest.cpp
+    StatefulReaderTest.cpp
     MaterialDerivativesTest.cpp
     MatlawDocumentTest.cpp
     MatlawReaderTest.cpp
@@ -41,6 +43,7 @@ if(_ncg_matlaw_e2e)
         ${_ncg_matlaw_out}/matlaw_Yeoh.h
         ${_ncg_matlaw_out}/matlaw_AllFunctions.h
         ${_ncg_matlaw_out}/matlaw_double.h
+        ${_ncg_matlaw_out}/ScalarRates.h
         ${_ncg_matlaw_out}/NeoHookeRecipe.h)
     add_custom_command(
         OUTPUT ${_ncg_matlaw_headers}

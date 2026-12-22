@@ -209,6 +209,8 @@ if(NUMSIM_CODEGEN_BUILD_MATLAW)
     add_library(numsim_codegen_matlaw STATIC
         src/matlaw/text.cpp
         src/matlaw/reader.cpp
+        src/matlaw/stateful.cpp
+        src/matlaw/rate_expression.cpp
         src/matlaw/expression.cpp
         src/matlaw/analysis.cpp
         src/matlaw/typing.cpp

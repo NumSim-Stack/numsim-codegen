@@ -34,6 +34,7 @@
 #include "matlaw_MooneyRivlin.h"
 #include "matlaw_NeoHooke.h"
 #include "NeoHookeRecipe.h"
+#include "ScalarRates.h"
 #include "matlaw_Yeoh.h"
 #include "matlaw_double.h"
 
@@ -396,4 +397,30 @@ TEST(MatlawCompiled, ExportedEnergyUsesParameterOverrides) {
     g.evaluate(F);
     EXPECT_NEAR(g.energy(), 2 * neo_hooke_energy(F), 1e-10);
   }
+}
+
+// Compile the v2 kernels and advance from the same starting state.
+TEST(MatlawEndToEnd, ContinuousRatesFollowTheSelectedPlan) {
+  constexpr double tau = 2., modulus = 10., dt = 0.5;
+  for (bool implicit : {false, true}) {
+    auto step = implicit ? implicit_rate::Relaxation_compute
+                         : explicit_rate::Relaxation_compute;
+    double q = 0.125;
+    for (double strain : {0.75, 0.75, -0.5, 0.}) {
+      double stress{}, next{};
+      step(strain, tau, modulus, q, dt, stress, next);
+      double const expected = q + dt * (strain - q) / (implicit ? tau + dt : tau);
+      ASSERT_NEAR(next, expected, 1e-12);
+      EXPECT_NEAR(stress, modulus * (strain - expected), 1e-12);
+      q = next;
+    }
+  }
+
+  // q and r advance simultaneously. The independent implicit s reads old(q).
+  double response{}, q{}, r{}, s{};
+  mixed_rates::Coupled_compute(0.75, tau, 0.25, 0.1, 0.2, dt, response, q, r, s);
+  EXPECT_NEAR(q, 0.375, 1e-12);
+  EXPECT_NEAR(r, 0.1375, 1e-12);
+  EXPECT_NEAR(s, 0.21, 1e-12);
+  EXPECT_NEAR(response, 0.7225, 1e-12);
 }
