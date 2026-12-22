@@ -9,6 +9,14 @@
 #include <string_view>
 #include <vector>
 
+namespace numsim::codegen::matlaw {
+struct stateful_result;
+namespace detail {
+// The CLI resolves and preflights its selected plan after parsing.
+stateful_result read_stateful_source(std::string_view text, std::string_view filename);
+}
+}
+
 namespace numsim::codegen::matlaw::detail {
 
 // Collects diagnostics for one document.

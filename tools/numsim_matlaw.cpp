@@ -8,6 +8,7 @@
 #include "detail.h"
 #include "output.h"
 #include "run_limits.h"
+#include "stateful_engine.h"
 
 #include <numsim_codegen/matlaw/build_model.h>
 #include <numsim_codegen/matlaw/matlaw.h>
@@ -60,6 +61,11 @@ constexpr char const *usage_text =
     "  numsim_matlaw LAW.matlaw --check [--max-output-bytes N] [common options]\n"
     "  numsim_matlaw LAW.matlaw --print-canonical [common options]\n"
     "  numsim_matlaw --describe\n"
+    "  numsim_matlaw --stateful --describe\n"
+    "  numsim_matlaw --stateful LAW.matlaw (--check | --out DIR)\n"
+    "                [--target material-point] [--scheme METHOD]\n"
+    "                [--equation STATE=METHOD]... [--tangent OUTPUT:INPUT]\n"
+    "                [--max-output-bytes N] [--force] [common options]\n"
     "  numsim_matlaw --help | --version\n"
     "\n"
     "common options: [--diagnostics-json FILE] [--time-limit SECONDS]\n"
@@ -77,6 +83,9 @@ struct options {
   std::size_t max_output_bytes = default_max_output_bytes;
   double time_limit = default_time_limit;
   unsigned long memory_limit_mb = default_memory_limit_mb;
+  bool stateful = false;
+  unsigned targets = 0;
+  numsim_matlaw::stateful_options binding;
   bool has_law = false;
   bool has_out = false;
   bool force = false;
@@ -121,7 +130,17 @@ std::optional<std::string> parse_arguments(int argc, char **argv, options &o) {
       o.print_canonical = true;
     } else if (arg == "--force") {
       o.force = true;
+    } else if (arg == "--stateful") {
+      o.stateful = true;
+    } else if (arg == "--scheme" || arg == "--tangent") {
+      auto &opt = arg == "--scheme" ? o.binding.scheme : o.binding.tangent;
+      if (opt || !value(opt.emplace()))
+        return std::string(arg) + " needs exactly one value";
+    } else if (arg == "--equation") {
+      if (!value(o.binding.equations.emplace_back()))
+        return "--equation needs STATE=METHOD";
     } else if (arg == "--target") {
+      ++o.targets;
       if (!value(o.target)) return "--target needs a value";
     } else if (arg == "--out") {
       if (!value(o.out_dir)) return "--out needs a value";
@@ -379,11 +398,12 @@ std::optional<int> generate(matlaw::law const &law, options const &o,
   return std::nullopt;
 }
 
-int write(matlaw::law const &law, options const &o, session &run,
-          std::vector<output_file> const &files,
-          numsim_matlaw::watchdog *timer) {
+std::optional<int> publish(options const &o, session &run,
+                           std::vector<output_file> const &files,
+                           numsim_matlaw::watchdog *timer) {
   // From here on files appear; the time limit covers what came before.
-  if (timer != nullptr) timer->disarm();
+  if (timer != nullptr)
+    timer->disarm();
   auto const written = numsim_matlaw::write_outputs(o.out_dir, files, o.force);
   if (written.status == numsim_matlaw::write_status::exists) {
     std::cerr << "numsim_matlaw: " << written.message << "\n";
@@ -394,6 +414,13 @@ int write(matlaw::law const &law, options const &o, session &run,
     return run.finish(exit_internal);
   }
 
+  return std::nullopt;
+}
+
+int write(matlaw::law const &law, options const &o, session &run,
+          std::vector<output_file> const &files,
+          numsim_matlaw::watchdog *timer) {
+  if (auto failed = publish(o, run, files, timer)) return *failed;
   std::string const stem = matlaw::model_name(law.name);
   std::string report = "{\"ok\": true, \"law\": " + json_string(law.name) +
                        ", \"target\": " + json_string(o.target) +
@@ -404,6 +431,34 @@ int write(matlaw::law const &law, options const &o, session &run,
   int const code = run.finish(exit_ok);
   if (code == exit_ok) std::cout << report;
   return code;
+}
+
+// Diagnostics are written independently, even on timeout. Keep that file
+// separate from both the input and the complete generated bundle.
+bool diagnostics_conflict(options const &o) {
+  if (o.diagnostics_json.empty())
+    return false;
+  auto const path = fs::absolute(o.diagnostics_json);
+  if (fs::is_symlink(path))
+    return true;
+  auto const aliases = [&](fs::path const &other) {
+    std::error_code ec;
+    if (fs::equivalent(path, other, ec))
+      return true;
+    auto a = fs::weakly_canonical(path).generic_string();
+    auto b = fs::weakly_canonical(fs::absolute(other)).generic_string();
+    auto fold = [](char c) {
+      return c >= 'A' && c <= 'Z' ? static_cast<char>(c + ('a' - 'A')) : c;
+    };
+    return std::ranges::equal(a, b, {}, fold, fold);
+  };
+  if (o.law_path != "-" && aliases(o.law_path))
+    return true;
+  if (o.has_out)
+    for (auto file : {"kernel.h", "point.h", "manifest.json"})
+      if (aliases(fs::path(o.out_dir) / file))
+        return true;
+  return false;
 }
 
 int run(int argc, char **argv) {
@@ -419,10 +474,21 @@ int run(int argc, char **argv) {
               << matlaw::format_version << ")\n";
     return exit_ok;
   }
+  bool const has_binding =
+      o.binding.scheme || o.binding.tangent || !o.binding.equations.empty();
+  if (has_binding && !o.stateful)
+    return usage_error("integration and tangent options require --stateful");
+  if (o.stateful && o.targets > 1)
+    return usage_error("multiple targets");
+  if (o.stateful && !o.targets)
+    o.target = "material-point";
   if (o.describe) {
     if (o.has_law || o.has_out || o.check || o.print_canonical)
       return usage_error("--describe takes no other argument");
-    std::cout << describe_json();
+    if (o.stateful && (has_binding || o.targets || o.force))
+      return usage_error("--stateful --describe takes no binding options");
+    std::cout << (o.stateful ? numsim_matlaw::stateful_capabilities()
+                             : describe_json());
     return exit_ok;
   }
   if (!o.has_law) return usage_error("no law file given");
@@ -433,11 +499,17 @@ int run(int argc, char **argv) {
     return usage_error("--out, --check and --print-canonical exclude each "
                        "other");
   if (o.force && !o.has_out) return usage_error("--force needs --out");
-  if (std::find(supported_targets.begin(), supported_targets.end(), o.target) ==
-      supported_targets.end())
+  if (o.stateful && o.print_canonical)
+    return usage_error("--stateful requires --check or --out");
+  if (!o.stateful &&
+      std::find(supported_targets.begin(), supported_targets.end(), o.target) ==
+          supported_targets.end())
     return usage_error("unknown target '" + o.target + "'");
-  if (o.has_out && o.out_dir.empty()) return usage_error("--out is empty");
+  if (o.has_out && o.out_dir.empty())
+    return usage_error("--out is empty");
 
+  if (o.stateful && diagnostics_conflict(o))
+    return usage_error("use a separate, non-symlink diagnostics file");
   std::string text;
   if (!read_input(o.law_path, text))
     return usage_error("cannot read '" + o.law_path + "'");
@@ -452,6 +524,31 @@ int run(int argc, char **argv) {
   session run(o);
   run.watch(timer ? &*timer : nullptr);
   try {
+    if (o.stateful) {
+      auto artifact = numsim_matlaw::compile_stateful(text, o.law_path,
+                                                      o.target, o.binding);
+      for (auto &d : artifact.diagnostics)
+        run.add(std::move(d));
+      if (artifact.files.empty())
+        return run.finish(exit_invalid_law);
+      for (auto const &f : artifact.files) {
+        if (o.max_output_bytes && f.contents.size() > o.max_output_bytes) {
+          run.error("output-too-large",
+                    f.relative.string() + " exceeds --max-output-bytes");
+          return run.finish(exit_invalid_law);
+        }
+      }
+      // Finish the diagnostics sink before publishing a successful bundle.
+      // A publication failure can still replace it with an error report.
+      if (auto code = run.finish(exit_ok); code != exit_ok)
+        return code;
+      if (o.has_out) {
+        if (auto failed = publish(o, run, artifact.files, nullptr))
+          return *failed;
+      }
+      std::cout << artifact.files.back().contents;
+      return exit_ok;
+    }
     auto const parsed = matlaw::parse_matlaw(text, o.law_path);
     for (auto const &d : parsed.diagnostics) run.add(d);
     if (!parsed.ok()) return run.finish(exit_invalid_law);
