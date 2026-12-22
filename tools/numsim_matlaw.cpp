@@ -62,7 +62,7 @@ constexpr char const *usage_text =
     "  numsim_matlaw LAW.matlaw --print-canonical [common options]\n"
     "  numsim_matlaw --describe\n"
     "  numsim_matlaw --stateful --describe\n"
-    "  numsim_matlaw --stateful LAW.matlaw (--check | --out DIR)\n"
+    "  numsim_matlaw --stateful LAW.matlaw (--check | --inspect | --out DIR)\n"
     "                [--target material-point] [--scheme METHOD]\n"
     "                [--equation STATE=METHOD]... [--tangent OUTPUT:INPUT]\n"
     "                [--max-output-bytes N] [--force] [common options]\n"
@@ -132,8 +132,13 @@ std::optional<std::string> parse_arguments(int argc, char **argv, options &o) {
       o.force = true;
     } else if (arg == "--stateful") {
       o.stateful = true;
-    } else if (arg == "--scheme" || arg == "--tangent") {
-      auto &opt = arg == "--scheme" ? o.binding.scheme : o.binding.tangent;
+    } else if (arg == "--inspect") {
+      o.binding.inspect = true;
+    } else if (arg == "--tangent") {
+      if (!value(o.binding.tangents.emplace_back()))
+        return "--tangent needs OUTPUT:INPUT";
+    } else if (arg == "--scheme") {
+      auto &opt = o.binding.scheme;
       if (opt || !value(opt.emplace()))
         return std::string(arg) + " needs exactly one value";
     } else if (arg == "--equation") {
@@ -477,8 +482,14 @@ int run(int argc, char **argv) {
               << matlaw::format_version << ")\n";
     return exit_ok;
   }
-  bool const has_binding =
-      o.binding.scheme || o.binding.tangent || !o.binding.equations.empty();
+  bool const has_binding = o.binding.scheme || !o.binding.tangents.empty() ||
+                           !o.binding.equations.empty();
+  if (o.binding.inspect &&
+      (!o.stateful || o.describe || o.has_out || o.check || o.print_canonical))
+    return usage_error(
+        "--inspect requires --stateful and a law as its only mode");
+  if (!o.binding.inspect && o.binding.tangents.size() > 1)
+    return usage_error("multiple tangents require --inspect");
   if (has_binding && !o.stateful)
     return usage_error("integration and tangent options require --stateful");
   if (o.stateful && o.targets > 1)
@@ -495,7 +506,8 @@ int run(int argc, char **argv) {
     return exit_ok;
   }
   if (!o.has_law) return usage_error("no law file given");
-  int const modes = int(o.check) + int(o.print_canonical) + int(o.has_out);
+  int const modes = int(o.check) + int(o.print_canonical) + int(o.has_out) +
+                    int(o.binding.inspect);
   if (modes == 0)
     return usage_error("one of --out, --check or --print-canonical is needed");
   if (modes > 1)

@@ -24,6 +24,10 @@ std::optional<lex_error> check_rate_syntax(std::string_view text,
     if (t.what != token::kind::identifier || i + 1 == tokens.size() ||
         !is_punct(text, tokens[i + 1], '('))
       continue;
+    if (word == "abs" || word == "sign" || word == "max" || word == "min" ||
+        word == "if_then_else")
+      return lex_error{t.begin, "nonsmooth-branch",
+                       "MatLaw 2 requires smooth scalar expressions"};
     if (word != "old")
       return lex_error{t.begin, "unsupported-function",
                        "only old(state) may be called in a scalar expression"};

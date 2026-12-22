@@ -136,3 +136,13 @@ if(_ncg_matlaw_e2e)
         ${eigen3_SOURCE_DIR} ${tmech_SOURCE_DIR}/include)
 endif()
 gtest_discover_tests(stateful_check_driver)
+
+if(NUMSIM_PYTHON3)
+    add_executable(inspection_probe inspection_probe.cpp)
+    add_dependencies(inspection_probe stateful_check_driver)
+    target_include_directories(inspection_probe PRIVATE ${_stateful_dir})
+    target_link_libraries(inspection_probe PRIVATE numsim_codegen_warnings_light)
+    add_test(NAME numsim_matlaw_inspection
+        COMMAND ${NUMSIM_PYTHON3} -I ${CMAKE_CURRENT_SOURCE_DIR}/verify_inspection.py
+            $<TARGET_FILE:numsim_matlaw> $<TARGET_FILE:inspection_probe>)
+endif()

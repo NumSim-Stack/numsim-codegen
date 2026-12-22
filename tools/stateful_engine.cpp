@@ -1,6 +1,7 @@
 #include "stateful_engine.h"
 
 #include "detail.h"
+#include "inspection.h"
 #include "point_adapter.h"
 #include "stateful_kernel.h"
 #include <numsim_codegen/matlaw/stateful.h>
@@ -26,34 +27,23 @@ std::string fingerprint(std::string_view text) {
   return std::format("fnv1a64:{:016x}", hash);
 }
 
-template <typename Range, typename Render>
-std::string join(Range const &items, Render render) {
-  std::string result;
-  for (auto const &item : items) {
-    auto field = render(item);
-    if (field.empty())
-      continue;
-    if (!result.empty())
-      result += ',';
-    result += field;
-  }
-  return result;
-}
-
-std::string manifest(matlaw::stateful_result const &law,
-                     ir::resolved_integration const &plan,
-                     std::string const &source, std::string const &key,
-                     std::string const &ns,
-                     std::optional<ir::derivative_request> const &tangent) {
+std::string binding_fields(matlaw::stateful_result const &law,
+                           ir::resolved_integration const &plan,
+                           std::string const &source, std::string_view ns = {},
+                           std::string_view key = {}) {
   auto const &model = law.instance->model;
   std::string out =
       R"({"ok":true,"schema_version":1,"format_version":2,"target":"material-point","compiler_version":)" +
       json_string(NUMSIM_CODEGEN_VERSION);
-  out += R"(,"namespace":)" + json_string(ns) + R"(,"law":)" +
-         json_string(plan.instance) + R"(,"source_fingerprint":)" +
-         json_string(source) + R"(,"plan_fingerprint":)" +
-         json_string(fingerprint(plan.canonical_plan())) + R"(,"kernel_key":)" +
-         json_string(key) + R"(,"scheme":)" + json_string(plan.scheme) +
+  if (!ns.empty())
+    out += R"(,"namespace":)" + json_string(ns);
+  out += R"(,"law":)" + json_string(plan.instance) +
+         R"(,"source_fingerprint":)" + json_string(source) +
+         R"(,"plan_fingerprint":)" +
+         json_string(fingerprint(plan.canonical_plan()));
+  if (!key.empty())
+    out += R"(,"kernel_key":)" + json_string(key);
+  out += R"(,"scheme":)" + json_string(plan.scheme) +
          R"(,"equation_schemes":{)" +
          join(plan.equation_schemes,
               [](auto const &e) {
@@ -99,6 +89,15 @@ std::string manifest(matlaw::stateful_result const &law,
                            span.begin.line, span.begin.column, span.end.column);
               }) +
          "]";
+  return out;
+}
+
+std::string manifest(matlaw::stateful_result const &law,
+                     ir::resolved_integration const &plan,
+                     std::string const &source, std::string const &key,
+                     std::string const &ns,
+                     std::optional<ir::derivative_request> const &tangent) {
+  auto out = binding_fields(law, plan, source, ns, key);
   out += R"(,"tangent":)";
   if (tangent)
     out += R"({"kind":"effective","output":)" + json_string(tangent->output) +
@@ -121,7 +120,7 @@ auto split(std::string const &arg, char separator) {
 std::string stateful_capabilities() {
   return R"({"schema_version":1,"format_version":2,"compiler_version":)" +
          json_string(NUMSIM_CODEGEN_VERSION) +
-         R"(,"targets":["material-point"],"schemes":["backward-euler","forward-euler"],"default_scheme":"backward-euler","equation_schemes":true,"derivatives":["effective"],"max_tangents":1,"scalar_only":true,"max_states":32,"max_input_bytes":)" +
+         R"(,"targets":["material-point"],"schemes":["backward-euler","forward-euler"],"default_scheme":"backward-euler","equation_schemes":true,"derivatives":["effective"],"max_tangents":1,"inspection":{"schema_version":1,"max_tangents":32},"scalar_only":true,"max_states":32,"max_input_bytes":)" +
          std::to_string(matlaw::limits::input_bytes) + "}\n";
 }
 
@@ -151,17 +150,33 @@ stateful_artifact compile_stateful(std::string_view text,
         throw std::invalid_argument("duplicate selection for " + name);
     }
     auto plan = ir::resolve_integration(instance);
-    std::optional<ir::derivative_request> tangent;
-    if (options.tangent) {
-      code = "unsupported-derivative";
-      auto [output, input] = split(*options.tangent, ':');
-      tangent.emplace(instance.id, output, input,
-                      ir::derivative_kind::effective);
-    }
     auto const source = fingerprint(text);
+    code = "unsupported-derivative";
+    std::vector<ir::derivative_request> requests;
+    if (options.tangents.size() > (options.inspect ? 32u : 1u))
+      throw std::invalid_argument("too many tangent requests");
+    for (auto const &selection : options.tangents) {
+      auto [output, input] = split(selection, ':');
+      if (!law.units.contains({instance.id, "output", output}) ||
+          !law.units.contains({instance.id, "input", input}))
+        throw std::invalid_argument("unknown output or input in " + selection);
+      requests.emplace_back(instance.id, output, input,
+                            ir::derivative_kind::effective);
+    }
+    if (options.inspect) {
+      code = "inspection-failed";
+      auto json = binding_fields(law, plan, source) +
+                  inspection_fields(law, plan, requests) + "}\n";
+      return {{}, {{"inspection.json", std::move(json)}}};
+    }
+    std::optional<ir::derivative_request> tangent;
+    if (!requests.empty())
+      tangent = requests.front();
+    else
+      code = "invalid-integration";
     auto const identity = plan.kernel_key(
         source, "material-point/v1/" NUMSIM_CODEGEN_VERSION "/" +
-                    options.tangent.value_or(""));
+                    (tangent ? options.tangents.front() : std::string{}));
     auto const ns = "matlaw_generated_" + fingerprint(identity).substr(8);
     auto kernel = stateful_kernel(instance, plan, tangent, ns);
     code = "unsupported-target";
