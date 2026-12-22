@@ -236,3 +236,12 @@ expect_json("${out}" "material-graph" target)
 expect_json("${out}" "r" systems 0 unknowns 1)
 expect_failure("unsupported-derivative" "${relaxation}" --target material-graph --out refused --tangent bad:strain)
 run(1 "${relaxation}" --target material-graph --out graph --force --diagnostics-json graph/equations.h)
+
+# A reused directory may contain extra files. Only package manifest entries.
+file(WRITE "${dir}/graph/kernel.h" "unmanaged")
+run(0 "${relaxation}" --target material-graph --out graph --force --tangent stress:strain)
+file(READ "${dir}/graph/kernel.h" unrelated)
+file(READ "${dir}/graph/manifest.json" published)
+if(NOT unrelated STREQUAL "unmanaged" OR NOT published STREQUAL graph)
+    message(FATAL_ERROR "Forced publication changed unrelated files or the graph manifest")
+endif()

@@ -149,6 +149,11 @@ See the [compiled graph examples](../tests/matlaw/graph_driver.cpp).
 Successful check and generation print the same JSON manifest to stdout.
 Generation saves it as `manifest.json` beside `point.h` and either `kernel.h`
 (default) or `equations.h` (Materials graph).
+Use a separate output directory per target. With `--force`, the publisher
+replaces only files in the new bundle. A header from another target can
+remain in a reused directory. Use the manifest’s `files` list when packaging
+the result.
+
 The manifest records the compiler and format versions, target, namespace,
 ordered inputs, bound parameter values, ordered states with initial values
 and history names, outputs, time-step requirement, optional tangent and
