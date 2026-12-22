@@ -17,12 +17,21 @@ struct input_direction {
   bool operator==(input_direction const &) const = default;
 };
 
+struct integration_options {
+  std::string scheme{}; // empty resolves from the authored equation kind
+  std::optional<NewtonOptions> solver{};
+  std::string reduction = "none";
+  std::string constraint = "none";
+  std::string source{}; // optional file:line or editor equation ID
+};
+
 struct material_instance {
   std::string id;
   ConstitutiveModel model;
   std::map<std::string, input_direction> inputs;
   std::string history{};
   std::map<std::string, double> parameters{};
+  integration_options integration{};
 };
 
 enum class derivative_kind { instantaneous, effective };

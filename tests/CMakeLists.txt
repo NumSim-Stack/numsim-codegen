@@ -85,6 +85,8 @@ set(GENERATED_T2S_OUTPUT_HEADER
 # T0/T1 template parameters) — compiling this header IS the regression gate.
 set(GENERATED_RESERVED_HEADER
     ${CMAKE_CURRENT_BINARY_DIR}/generated/ReservedNamesCheck.h)
+set(GENERATED_BINDING_HEADER
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/BindingDecayCheck.h)
 
 add_custom_command(
     OUTPUT ${GENERATED_HEADER} ${GENERATED_HARDENING_HEADER}
@@ -92,7 +94,7 @@ add_custom_command(
            ${GENERATED_COUPLED_HEADER} ${GENERATED_PIECEWISE_HEADER}
            ${GENERATED_PIECEWISE_T2S_HEADER} ${GENERATED_TANGENT_HEADER}
            ${GENERATED_T2S_OUTPUT_HEADER}
-           ${GENERATED_RESERVED_HEADER}
+           ${GENERATED_RESERVED_HEADER} ${GENERATED_BINDING_HEADER}
     COMMAND ${CMAKE_COMMAND} -E make_directory
             ${CMAKE_CURRENT_BINARY_DIR}/generated
     COMMAND $<TARGET_FILE:generate_compile_check_recipe>
@@ -101,7 +103,7 @@ add_custom_command(
             ${GENERATED_COUPLED_HEADER} ${GENERATED_PIECEWISE_HEADER}
             ${GENERATED_PIECEWISE_T2S_HEADER} ${GENERATED_TANGENT_HEADER}
             ${GENERATED_T2S_OUTPUT_HEADER}
-            ${GENERATED_RESERVED_HEADER}
+            ${GENERATED_RESERVED_HEADER} ${GENERATED_BINDING_HEADER}
     DEPENDS generate_compile_check_recipe
     COMMENT "Generating compile-check headers via numsim-codegen"
     VERBATIM)
@@ -129,7 +131,7 @@ add_executable(compile_check_driver
     ${GENERATED_PIECEWISE_T2S_HEADER}
     ${GENERATED_TANGENT_HEADER}
     ${GENERATED_T2S_OUTPUT_HEADER}
-    ${GENERATED_RESERVED_HEADER})
+    ${GENERATED_RESERVED_HEADER} ${GENERATED_BINDING_HEADER})
 target_include_directories(compile_check_driver
     PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated ${eigen3_SOURCE_DIR}
             ${CMAKE_CURRENT_SOURCE_DIR}/support)
