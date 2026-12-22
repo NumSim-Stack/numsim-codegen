@@ -18,6 +18,8 @@
 //                            temporaries + template parameters (#8)
 //  11. BindingDecayCheck — two integration methods for one scalar rate
 
+#include "scalar_history_fixture.h"
+
 #include <numsim_codegen/numsim_codegen.h>
 #include <numsim_codegen/physics_ir/integration.h>
 
@@ -322,6 +324,13 @@ int main(int argc, char *argv[]) {
         << resolve_integration(coupled_implicit).emit_compute_function() << "\n}\n"
         << "namespace binding_coupled_explicit {\n"
         << resolve_integration(coupled_explicit).emit_compute_function() << "\n}\n";
+
+    for (auto const *method : {"backward-euler", "forward-euler"}) {
+      auto plan = resolve_integration(
+          scalar_history_fixture::rate_binding("solid", method));
+      out << "namespace scalar_history_" << (plan.solver ? "backward" : "forward")
+          << " {\n" << plan.emit_compute_function() << "\n}\n";
+    }
   }
 
   return 0;

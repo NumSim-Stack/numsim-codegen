@@ -726,6 +726,34 @@ uses length-prefixed components and excludes diagnostic locations.
 Changing the local scheme leaves the source untouched and selects a
 different key. Codegen does not own a persistent kernel cache.
 
+### Trial state, acceptance and restart
+
+For a standalone kernel, the caller owns the committed history for each
+material instance and material point. The binding's history identifier names
+that storage. It does not allocate or share a buffer.
+
+1. Read the last accepted values in `required_history` order. Pass them and a
+   positive `dt` to the kernel and write all outputs to separate trial storage.
+   Keep the same committed values for every iteration, retry and tangent
+   perturbation of this step.
+2. Invalidate the previous candidate for that point before evaluation. Discard
+   a rejected trial, a thrown solve or any nonfinite result. A failed trial
+   must never leave an older candidate eligible for acceptance.
+3. Accept at most once. Match the instance, point, kernel key and current trial
+   generation before advancing committed history. Advance the generation on
+   edits and resets too, even when switching back to a previously used scheme.
+   A cache key identifies code, not a particular evaluation.
+4. Checkpoint accepted values, binding options, source and target revisions
+   and the resolved plan identity. Reconstruct the binding, resolve it again
+   and compare keys before continuing. Start without pending candidates and
+   prevent reuse of trial identities from before the restart.
+
+For an effective tangent check, rerun the entire step at both perturbed
+inputs from the same committed state and time step. Compare the response
+difference quotient with the planned derivative at the unperturbed solution.
+Do not advance history between these evaluations. A backend with its own
+commit and revert operations retains ownership of those operations.
+
 ## Examples
 
 `examples/matlaw/` holds the three laws below. When numsim-materials is at

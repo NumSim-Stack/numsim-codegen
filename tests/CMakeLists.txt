@@ -139,7 +139,19 @@ target_link_libraries(compile_check_driver
     PRIVATE numsim::codegen numsim_codegen_warnings_light
             GTest::gtest GTest::gtest_main)
 
+# Both drivers consume BindingDecayCheck.h from the same generator rule.
+add_custom_target(compile_check_generated DEPENDS ${GENERATED_BINDING_HEADER})
+add_dependencies(compile_check_driver compile_check_generated)
 gtest_discover_tests(compile_check_driver)
+
+add_executable(scalar_history_driver generated/scalar_history_driver.cpp)
+target_include_directories(scalar_history_driver PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated)
+target_include_directories(scalar_history_driver SYSTEM PRIVATE ${eigen3_SOURCE_DIR})
+target_link_libraries(scalar_history_driver
+    PRIVATE numsim::codegen numsim_codegen_warnings
+            GTest::gtest GTest::gtest_main)
+add_dependencies(scalar_history_driver compile_check_generated)
+gtest_discover_tests(scalar_history_driver)
 
 # ─── Spectral lowering end-to-end gate (#105, slice 5) ───────────────────────
 # Generate log(A) and its tangent d log(A)/dA as tmech-only C++, then compile
