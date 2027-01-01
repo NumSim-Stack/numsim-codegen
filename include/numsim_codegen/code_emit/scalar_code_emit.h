@@ -103,8 +103,14 @@ public:
             os << "(" << val.num << ".0 / " << val.den << ".0)";
             return {os.str(), true};
           } else {
-            reject_nonfinite(static_cast<double>(val), "double");
-            auto s = std::format("{}", static_cast<double>(val));
+            double const number = [&] {
+              if constexpr (std::is_same_v<V, tenscas::big_exact>)
+                return val.to_double();
+              else
+                return static_cast<double>(val);
+            }();
+            reject_nonfinite(number, "double");
+            auto s = std::format("{}", number);
             if (s.find('.') == std::string::npos &&
                 s.find('e') == std::string::npos &&
                 s.find('E') == std::string::npos) {
@@ -197,6 +203,22 @@ public:
 
   void operator()(tenscas::scalar_atan const &v) override {
     m_result = register_temp("std::atan(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::scalar_asinh const &v) override {
+    m_result = register_temp("std::asinh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::scalar_acosh const &v) override {
+    m_result = register_temp("std::acosh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::scalar_atanh const &v) override {
+    m_result = register_temp("std::atanh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::scalar_hypot1 const &v) override {
+    m_result = register_temp("std::hypot(" + apply(v.expr()) + ", 1.0)");
   }
 
   // ─── Binary nodes ────────────────────────────────────────────────

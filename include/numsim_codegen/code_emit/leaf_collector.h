@@ -125,6 +125,10 @@ private:
     NCG_UNARY_S(scalar_asin)
     NCG_UNARY_S(scalar_acos)
     NCG_UNARY_S(scalar_atan)
+    NCG_UNARY_S(scalar_asinh)
+    NCG_UNARY_S(scalar_acosh)
+    NCG_UNARY_S(scalar_atanh)
+    NCG_UNARY_S(scalar_hypot1)
     NCG_UNARY_S(scalar_sqrt)
     NCG_UNARY_S(scalar_log)
     NCG_UNARY_S(scalar_exp)
@@ -195,6 +199,13 @@ private:
       m_p.collect_tensor(v.expr_then());
       m_p.collect_tensor(v.expr_else());
     }
+    void operator()(tenscas::tensor_cof const &v) override {
+      m_p.collect_tensor(v.expr());
+    }
+    void operator()(tenscas::tensor_spectral_guard const &v) override {
+      m_p.collect_tensor(v.expr_lhs());
+      m_p.collect_tensor(v.expr_rhs());
+    }
     // Spectral nodes (#325/#326): the only leaf is the tensor argument.
     void operator()(tenscas::tensor_eigenprojection const &v) override {
       m_p.collect_tensor(v.expr());
@@ -256,6 +267,27 @@ private:
       m_p.collect_t2s(v.expr());
     }
     void operator()(tenscas::tensor_to_scalar_sqrt const &v) override {
+      m_p.collect_t2s(v.expr());
+    }
+    void operator()(tenscas::tensor_to_scalar_asinh const &v) override {
+      m_p.collect_t2s(v.expr());
+    }
+    void operator()(tenscas::tensor_to_scalar_acosh const &v) override {
+      m_p.collect_t2s(v.expr());
+    }
+    void operator()(tenscas::tensor_to_scalar_atanh const &v) override {
+      m_p.collect_t2s(v.expr());
+    }
+    void operator()(tenscas::tensor_to_scalar_sinh const &v) override {
+      m_p.collect_t2s(v.expr());
+    }
+    void operator()(tenscas::tensor_to_scalar_cosh const &v) override {
+      m_p.collect_t2s(v.expr());
+    }
+    void operator()(tenscas::tensor_to_scalar_tanh const &v) override {
+      m_p.collect_t2s(v.expr());
+    }
+    void operator()(tenscas::tensor_to_scalar_hypot1 const &v) override {
       m_p.collect_t2s(v.expr());
     }
     void operator()(tenscas::tensor_inner_product_to_scalar const &v) override {

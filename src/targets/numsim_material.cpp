@@ -1093,7 +1093,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   h << "#include <tmech/tmech.h>\n";
   h << "#include <stdexcept>\n";
   h << "#include \"numsim-materials/core/errors.h\"\n";
-  h << "#include <algorithm>\n#include <cmath>\n#include <utility>\n\n";
+  h << "#include <algorithm>\n#include <cmath>\n#include <limits>\n#include <utility>\n\n";
   constants.emit_prologue(h);
   h << "namespace numsim::materials::generated {\n\n";
   emit_class_preamble(h, cls);
@@ -1444,7 +1444,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   h << "#include \"" << contract::material_base_include << "\"\n";
   h << "#include <tmech/tmech.h>\n";
   h << "#include \"numsim-materials/core/errors.h\"\n";
-  h << "#include <algorithm>\n#include <cmath>\n#include <utility>\n\n";
+  h << "#include <algorithm>\n#include <cmath>\n#include <limits>\n#include <utility>\n\n";
   constants.emit_prologue(h);
   h << "namespace numsim::materials::generated {\n\n";
   emit_class_preamble(h, cls);
@@ -1813,7 +1813,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   h << "#include \"" << contract::material_base_include << "\"\n";
   if (has_tensor) h << "#include <tmech/tmech.h>\n";
   h << "#include \"numsim-materials/core/errors.h\"\n";
-  h << "#include <algorithm>\n#include <cmath>\n#include <utility>\n\n";
+  h << "#include <algorithm>\n#include <cmath>\n#include <limits>\n#include <utility>\n\n";
   constants.emit_prologue(h);
   h << "namespace numsim::materials::generated {\n\n";
   emit_class_preamble(h, cls);

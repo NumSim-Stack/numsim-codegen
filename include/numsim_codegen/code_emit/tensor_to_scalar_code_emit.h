@@ -243,6 +243,34 @@ public:
     m_result = register_temp("std::sqrt(" + apply(v.expr()) + ")");
   }
 
+  void operator()(tenscas::tensor_to_scalar_asinh const &v) override {
+    m_result = register_temp("std::asinh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::tensor_to_scalar_acosh const &v) override {
+    m_result = register_temp("std::acosh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::tensor_to_scalar_atanh const &v) override {
+    m_result = register_temp("std::atanh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::tensor_to_scalar_sinh const &v) override {
+    m_result = register_temp("std::sinh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::tensor_to_scalar_cosh const &v) override {
+    m_result = register_temp("std::cosh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::tensor_to_scalar_tanh const &v) override {
+    m_result = register_temp("std::tanh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::tensor_to_scalar_hypot1 const &v) override {
+    m_result = register_temp("std::hypot(" + apply(v.expr()) + ", 1.0)");
+  }
+
   // Full contraction of two tensors to a scalar, as the TensCAS evaluator
   // computes it: equal sequences are A_ij B_ij, {1,2}/{2,1} is A_ij B_ji.
   void operator()(tenscas::tensor_inner_product_to_scalar const &v) override {

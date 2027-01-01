@@ -32,6 +32,18 @@ TEST(ScalarCodeEmit, ScalarZeroEmitsLiteralWithoutTemporary) {
   EXPECT_EQ(ctx.temporary_count(), 0u);
 }
 
+TEST(ScalarCodeEmit, ArbitraryPrecisionConstantEmitsDoubleLiteral) {
+  auto const two_to_62 = tenscas::scalar_number{std::int64_t{1} << 62};
+  auto const exact = two_to_62 + two_to_62;
+  ASSERT_TRUE(std::holds_alternative<tenscas::big_exact>(exact.raw()));
+
+  CodeGenContext ctx;
+  ScalarCodeEmit emit(ctx);
+  auto const literal =
+      emit.apply(tenscas::make_expression<tenscas::scalar_constant>(exact));
+  EXPECT_DOUBLE_EQ(std::stod(literal), std::ldexp(1.0, 63));
+}
+
 TEST(ScalarCodeEmit, ScalarOneEmitsLiteralWithoutTemporary) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);

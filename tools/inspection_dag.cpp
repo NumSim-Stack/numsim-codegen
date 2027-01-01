@@ -37,8 +37,8 @@ double real_value(tenscas::scalar_number const &value) {
           // Use the same double conversion as the generated kernel.
           return static_cast<double>(number.num) /
                  static_cast<double>(number.den);
-        } else if constexpr (std::is_same_v<number_type, double>) {
-          return number;
+        } else if constexpr (std::is_same_v<number_type, tenscas::big_exact>) {
+          return number.to_double();
         } else {
           return static_cast<double>(number);
         }
