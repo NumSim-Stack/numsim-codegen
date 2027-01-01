@@ -98,13 +98,19 @@ public:
             return {std::format("std::complex<double>({}, {})", val.real(),
                                 val.imag()),
                     true};
-          } else if constexpr (std::is_same_v<V, tenscas::rational_t>) {
-            std::ostringstream os;
-            os << "(" << val.num << ".0 / " << val.den << ".0)";
-            return {os.str(), true};
           } else {
+            if constexpr (std::is_same_v<V, tenscas::rational_t>) {
+              // Keep the readable quotient when both literals are exact. For
+              // larger operands the quotient would round up to three times.
+              constexpr std::int64_t exact_limit = std::int64_t{1} << 53;
+              if (val.num >= -exact_limit && val.num <= exact_limit &&
+                  val.den <= exact_limit) {
+                return {std::format("({}.0 / {}.0)", val.num, val.den), true};
+              }
+            }
             double const number = [&] {
-              if constexpr (std::is_same_v<V, tenscas::big_exact>)
+              if constexpr (std::is_same_v<V, tenscas::rational_t> ||
+                            std::is_same_v<V, tenscas::big_exact>)
                 return val.to_double();
               else
                 return static_cast<double>(val);

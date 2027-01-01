@@ -60,6 +60,20 @@ TEST(ScalarCodeEmit, ArbitraryPrecisionConstantEmitsDoubleLiteral) {
   EXPECT_DOUBLE_EQ(std::stod(literal), std::ldexp(1.0, 63));
 }
 
+TEST(ScalarCodeEmit, RoundsWideRationalOnce) {
+  auto const ratio = tenscas::rational_t{
+      5403089853090128513LL, 7057914012089522560LL};
+  CodeGenContext ctx;
+  ScalarCodeEmit emit(ctx);
+  auto const literal =
+      emit.apply(tenscas::make_expression<tenscas::scalar_constant>(ratio));
+  EXPECT_EQ(std::stod(literal), ratio.to_double());
+
+  auto const small = tenscas::rational_t{1, 3};
+  EXPECT_EQ(emit.apply(tenscas::make_expression<tenscas::scalar_constant>(small)),
+            "(1.0 / 3.0)");
+}
+
 TEST(ScalarCodeEmit, ScalarOneEmitsLiteralWithoutTemporary) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);

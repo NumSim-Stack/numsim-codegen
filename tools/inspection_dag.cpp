@@ -33,11 +33,8 @@ double real_value(tenscas::scalar_number const &value) {
         using number_type = std::decay_t<decltype(number)>;
         if constexpr (std::is_same_v<number_type, std::complex<double>>) {
           throw std::invalid_argument("inspection requires real constants");
-        } else if constexpr (std::is_same_v<number_type, tenscas::rational_t>) {
-          // Use the same double conversion as the generated kernel.
-          return static_cast<double>(number.num) /
-                 static_cast<double>(number.den);
-        } else if constexpr (std::is_same_v<number_type, tenscas::big_exact>) {
+        } else if constexpr (std::is_same_v<number_type, tenscas::rational_t> ||
+                             std::is_same_v<number_type, tenscas::big_exact>) {
           return number.to_double();
         } else {
           return static_cast<double>(number);

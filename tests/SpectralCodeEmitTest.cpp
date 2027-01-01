@@ -130,7 +130,7 @@ TEST(SpectralCodeEmit, DividedDifferenceEmitsHelperCall) {
   auto r = f.ctx.render_statements();
   EXPECT_EQ(count(r, ".decompose_ascending()"), 1u) << r;
   EXPECT_NE(r.find("tmech::confluent_divided_difference("
-                   "tmech::isotropic_function_kind::log, "
+                   "tmech::isotropic_log{}, "
                    "std::array<double, 2>{"),
             std::string::npos)
       << r;
@@ -146,7 +146,7 @@ TEST(SpectralCodeEmit, DividedDifferenceConfluentIndices) {
       f.A, tenscas::isotropic_kind::sqrt, std::vector<std::size_t>{1, 1, 2});
   f.t2s.apply(dd);
   auto r = f.ctx.render_statements();
-  EXPECT_NE(r.find("isotropic_function_kind::sqrt"), std::string::npos) << r;
+  EXPECT_NE(r.find("tmech::isotropic_sqrt{}"), std::string::npos) << r;
   EXPECT_NE(r.find("std::array<double, 3>{"), std::string::npos) << r;
 }
 
@@ -198,27 +198,26 @@ TEST(SpectralRuntime, IsotropicLogExpRoundTrips) {
 // ─── Shared divided-difference API ──
 TEST(SpectralRuntime, DividedDifferenceValues) {
   using tmech::confluent_divided_difference;
-  using tmech::isotropic_function_kind;
   // Distinct pair: (log b − log a)/(b − a).
-  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::log,
+  EXPECT_NEAR(confluent_divided_difference(tmech::isotropic_log{},
                                            std::array{2.0, 5.0}),
               (std::log(5.0) - std::log(2.0)) / (5.0 - 2.0), 1e-12);
   // Coincident pair → f'(λ): log'(2) = 1/2.
-  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::log,
+  EXPECT_NEAR(confluent_divided_difference(tmech::isotropic_log{},
                                            std::array{2.0, 2.0}),
               0.5, 1e-12);
   // Triple coincident → f''(λ)/2!: log''(2)/2 = (−1/4)/2 = −1/8.
-  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::log,
+  EXPECT_NEAR(confluent_divided_difference(tmech::isotropic_log{},
                                            std::array{2.0, 2.0, 2.0}),
               -0.125, 1e-12);
   // exp is its own derivative at all orders → [exp;x,x] = exp(x).
-  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::exp,
+  EXPECT_NEAR(confluent_divided_difference(tmech::isotropic_exp{},
                                            std::array{1.5, 1.5}),
               std::exp(1.5), 1e-12);
   // Order-independence (helper sorts): [f;a,b] == [f;b,a].
-  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::sqrt,
+  EXPECT_NEAR(confluent_divided_difference(tmech::isotropic_sqrt{},
                                            std::array{4.0, 9.0}),
-              confluent_divided_difference(isotropic_function_kind::sqrt,
+              confluent_divided_difference(tmech::isotropic_sqrt{},
                                            std::array{9.0, 4.0}),
               1e-15);
 }

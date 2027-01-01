@@ -72,4 +72,13 @@ TEST(HenckyE2E, FiniteAtCoalescedEigenvalues) {
   expect_finite(T2{1, 0, 0, 0, 1, 0, 0, 0, 1}); // {1,1,1} = C=I
 }
 
+TEST(HenckyE2E, TangentIsUndefinedOutsideLogDomain) {
+  T2 const C{-1, 0, 0, 0, 2, 0, 0, 0, 3};
+  T2 sig;
+  T4 dsig;
+  HenckyHyperelastic_compute(kLambda, kMu, C, sig, dsig);
+  for (int i = 0; i < 81; ++i)
+    EXPECT_TRUE(std::isnan(dsig.raw_data()[i])) << "tangent[" << i << "]";
+}
+
 } // namespace
