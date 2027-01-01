@@ -758,6 +758,12 @@ TEST(TensorCodeEmit, SpectralGuardVisitsBothOperandsAndEmitsCofactor) {
   EXPECT_NE(code.find("tmech::cof(A)"), std::string::npos);
   EXPECT_NE(code.find("eigenvalues"), std::string::npos);
   EXPECT_NE(code.find("quiet_NaN()"), std::string::npos);
+
+  // The cofactor declared inside the guarded lambda is out of scope here.
+  auto const before = ctx.temporary_count();
+  pipeline.tensor().apply(cofactor);
+  ASSERT_EQ(ctx.temporary_count(), before + 1);
+  EXPECT_EQ(ctx.statements().back().rhs, "tmech::cof(A)");
 }
 
 TEST(TensorToScalarCodeEmit, HypotAndHyperbolicVisitTensorLeaf) {

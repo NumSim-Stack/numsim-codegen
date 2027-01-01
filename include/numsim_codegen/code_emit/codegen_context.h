@@ -13,6 +13,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace numsim::codegen {
@@ -149,6 +150,34 @@ public:
       os << indent << "auto " << s.lhs << " = " << s.rhs << ";\n";
     }
     return os.str();
+  }
+
+  // Capture an expression that runs inside a conditional block. Existing
+  // outer temporaries remain available, but new ones cannot escape the block.
+  template <typename Emit>
+  auto capture_expression(Emit &&emit) -> std::pair<std::string, std::string> {
+    auto outer_values = m_value_table;
+    auto outer_shared = m_shared_table;
+    auto const first = m_statements.size();
+    auto restore = [&] {
+      m_statements.resize(first);
+      m_value_table.swap(outer_values);
+      m_shared_table.swap(outer_shared);
+    };
+    try {
+      auto value = emit();
+      std::ostringstream statements;
+      for (std::size_t i = first; i < m_statements.size(); ++i) {
+        auto const &s = m_statements[i];
+        statements << "    auto " << s.lhs << " = " << s.rhs << ";\n";
+      }
+      auto code = std::move(statements).str();
+      restore();
+      return {std::move(code), std::move(value)};
+    } catch (...) {
+      restore();
+      throw;
+    }
   }
 
   [[nodiscard]] auto statements() const -> std::vector<Statement> const & {

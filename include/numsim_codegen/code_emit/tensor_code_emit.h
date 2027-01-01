@@ -504,19 +504,33 @@ public:
 
   void operator()(tenscas::tensor_spectral_guard const &v) override {
     auto const decomp = decomposition_of(v.expr_rhs());
-    auto const value = apply(v.expr_lhs());
+    auto const [statements, value] =
+        m_ctx.capture_expression([&] { return apply(v.expr_lhs()); });
     auto const type = "tmech::tensor<double, " + std::to_string(v.dim()) +
                       ", " + std::to_string(v.rank()) + ">";
-    // TensCAS's default numeric policy fills the derivative with NaN if
-    // any eigenvalue is outside its domain or at a pole.
-    auto const invalid = v.kind() == tenscas::isotropic_kind::exp
-                             ? "std::isnan(eigenvalue)"
-                             : "!(eigenvalue > 0.0)";
+    // A logarithm at the first positive subnormal is adjacent to its pole.
+    std::string invalid;
+    switch (v.kind()) {
+    case tenscas::isotropic_kind::log:
+      invalid = "!(eigenvalue > std::numeric_limits<double>::denorm_min())";
+      break;
+    case tenscas::isotropic_kind::sqrt:
+      invalid = "!(eigenvalue > 0.0)";
+      break;
+    case tenscas::isotropic_kind::exp:
+      invalid = "std::isnan(eigenvalue)";
+      break;
+    }
     m_result = register_temp(
-        "[&] { for (double eigenvalue : " + decomp + ".eigenvalues) { if (" +
-        invalid + ") { " + type +
-        " invalid; invalid.fill(std::numeric_limits<double>::quiet_NaN()); "
-        "return invalid; } } return " + type + "(" + value + "); }()");
+        "[&] {\n"
+        "    for (double eigenvalue : " + decomp + ".eigenvalues) {\n"
+        "      if (" + invalid + ") {\n"
+        "        " + type + " undefined;\n"
+        "        undefined.fill(std::numeric_limits<double>::quiet_NaN());\n"
+        "        return undefined;\n"
+        "      }\n"
+        "    }\n" + statements +
+        "    return " + type + "(" + value + ");\n  }()");
   }
 
   // ─── Spectral nodes (#325/#326) ──────────────────────────────────

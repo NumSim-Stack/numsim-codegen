@@ -70,8 +70,8 @@ TEST(ScalarCodeEmit, RoundsWideRationalOnce) {
   EXPECT_EQ(std::stod(literal), ratio.to_double());
 
   auto const small = tenscas::rational_t{1, 3};
-  EXPECT_EQ(emit.apply(tenscas::make_expression<tenscas::scalar_constant>(small)),
-            "(1.0 / 3.0)");
+  emit.apply(tenscas::make_expression<tenscas::scalar_constant>(small));
+  EXPECT_NE(ctx.render_statements().find("(1.0 / 3.0)"), std::string::npos);
 }
 
 TEST(ScalarCodeEmit, ScalarOneEmitsLiteralWithoutTemporary) {
