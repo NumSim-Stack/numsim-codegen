@@ -165,7 +165,10 @@ private:
       m_p.collect_scalar(v.expr_lhs());
       m_p.collect_tensor(v.expr_rhs());
     }
-    void operator()(tenscas::tensor_mul const &) override {}
+    void operator()(tenscas::tensor_mul const &v) override {
+      for (auto const &child : v.data())
+        m_p.collect_tensor(child);
+    }
     void operator()(tenscas::tensor_pow const &v) override {
       m_p.collect_tensor(v.expr_lhs());
       m_p.collect_scalar(v.expr_rhs());
@@ -181,7 +184,10 @@ private:
       m_p.collect_tensor(v.expr_lhs());
       m_p.collect_tensor(v.expr_rhs());
     }
-    void operator()(tenscas::simple_outer_product const &) override {}
+    void operator()(tenscas::simple_outer_product const &v) override {
+      for (auto const &child : v.data())
+        m_p.collect_tensor(child);
+    }
     void operator()(tenscas::tensor_inv const &v) override {
       m_p.collect_tensor(v.expr());
     }

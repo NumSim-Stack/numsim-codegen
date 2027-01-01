@@ -432,9 +432,34 @@ public:
           "static-exponent unrolling — not implemented in this phase.",
           v.rank()));
     }
-    auto base = apply(v.expr_lhs());
-    auto exp = m_scalar.apply(v.expr_rhs());
-    m_result = register_temp("tmech::pow(" + base + ", " + exp + ")");
+    auto const base = apply(v.expr_lhs());
+    auto const exponent = m_scalar.apply(v.expr_rhs());
+    auto const dim = std::to_string(v.dim());
+    auto const type = "tmech::tensor<double, " + dim + ", 2>";
+    // tmech accepts an integral exponent, and its power wrapper expects a
+    // positive count. Handle zero and negative powers before calling it.
+    m_result = register_temp(
+        "[](auto const &base, double exponent) {\n"
+        "    if (exponent != std::round(exponent) || exponent < -1e6 || "
+        "exponent > 1e6)\n"
+        "      throw std::domain_error(\"tensor_pow: exponent must evaluate "
+        "to a moderate integer\");\n"
+        "    const int power = static_cast<int>(exponent);\n"
+        "    const " + type + " matrix(base);\n"
+        "    if (power < 0)\n"
+        "      return " + type + "(tmech::pow(tmech::inv(matrix), -power));\n"
+        "    if (power > 0)\n"
+        "      return " + type + "(tmech::pow(matrix, power));\n"
+        "    for (std::size_t i = 0; i < " + std::to_string(v.dim() * v.dim()) +
+        "; ++i) {\n"
+        "      if (std::isnan(matrix.raw_data()[i])) {\n"
+        "        " + type + " undefined;\n"
+        "        undefined.fill(std::numeric_limits<double>::quiet_NaN());\n"
+        "        return undefined;\n"
+        "      }\n"
+        "    }\n"
+        "    return " + type + "(tmech::eye<double, " + dim + ", 2>{});\n"
+        "  }(" + base + ", " + exponent + ")");
   }
 
   // permute_indices_wrapper → tmech::basis_change<sequence<...>>(A).

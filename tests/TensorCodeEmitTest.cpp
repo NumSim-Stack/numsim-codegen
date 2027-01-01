@@ -371,7 +371,11 @@ TEST(TensorCodeEmit, SimpleOuterProductTwoChildrenChains) {
   tenscas::simple_outer_product sop(3, 4);
   sop.push_back(A);
   sop.push_back(B);
-  emit.apply(tenscas::make_expression<tenscas::simple_outer_product>(std::move(sop)));
+  auto expr = tenscas::make_expression<tenscas::simple_outer_product>(std::move(sop));
+  LeafCollector leaves;
+  leaves.collect_tensor(expr);
+  EXPECT_EQ(leaves.tensor_names(), (std::set<std::string>{"A", "B"}));
+  emit.apply(expr);
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::otimes(A, B)"), std::string::npos)
       << "got: " << rendered;
@@ -545,7 +549,11 @@ TEST(TensorCodeEmit, TensorMulTwoChildrenSingleContraction) {
   tenscas::tensor_mul m(3, 2);
   m.push_back(A);
   m.push_back(B);
-  emit.apply(tenscas::make_expression<tenscas::tensor_mul>(std::move(m)));
+  auto expr = tenscas::make_expression<tenscas::tensor_mul>(std::move(m));
+  LeafCollector leaves;
+  leaves.collect_tensor(expr);
+  EXPECT_EQ(leaves.tensor_names(), (std::set<std::string>{"A", "B"}));
+  emit.apply(expr);
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::inner_product<tmech::sequence<2>, "
                           "tmech::sequence<1>>(A, B)"),
@@ -598,7 +606,7 @@ TEST(TensorCodeEmit, TensorPowRank2EmitsTmechPow) {
 
   emit.apply(tenscas::make_expression<tenscas::tensor_pow>(A, two));
   auto rendered = ctx.render_statements();
-  EXPECT_NE(rendered.find("tmech::pow(A,"), std::string::npos)
+  EXPECT_NE(rendered.find("tmech::pow(matrix, power)"), std::string::npos)
       << "got: " << rendered;
 }
 
