@@ -606,7 +606,7 @@ TEST(TensorCodeEmit, TensorPowRank2EmitsTmechPow) {
 
   emit.apply(tenscas::make_expression<tenscas::tensor_pow>(A, two));
   auto rendered = ctx.render_statements();
-  EXPECT_NE(rendered.find("tmech::pow(matrix, power)"), std::string::npos)
+  EXPECT_NE(rendered.find("tmech::pow(matrix, std::abs(power))"), std::string::npos)
       << "got: " << rendered;
 }
 
