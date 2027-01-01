@@ -146,7 +146,9 @@ TEST(MatlawValues, DerivativesHaveFiniteConstants) {
             "non-finite-constant"},
            {"energy = tr(F) + pow(tr(identity_tensor(3, 2)) - 5, det(F))\n",
             "non-finite-constant"},
-           {"energy = 1e308*dot(F)\n", "non-finite-constant"}}) {
+           {"energy = 1e308*dot(F)\n", "non-finite-constant"},
+           {"energy = tr(F)^1e200 + exp(1e200*tr(F)) + 1e308*det(F)^3\n",
+            "non-finite-constant"}}) {
     SCOPED_TRACE(body);
     auto const r = parse_matlaw(with_body(std::string(body)), "doc.matlaw");
     ASSERT_TRUE(r.ok());
@@ -227,7 +229,9 @@ TEST(MatlawValues, WhatPassesHasFiniteNumbers) {
         "energy = tr(F) + log(tr(identity_tensor(3, 2)) - 2)\n",
         "energy = tr(F)*tr(identity_tensor(3, 2))^600\n",
         "parameter p = 1\nenergy = tr(F)/p + asin(p/2)*det(F)\n",
-        "energy = tr(F)^1e200 + exp(1e200*tr(F)) + 1e308*det(F)^3\n",
+        // The large primal terms can overflow for some inputs, but the
+        // coefficients folded into their derivatives must remain finite.
+        "energy = tr(F)^1e150 + exp(1e150*tr(F)) + 1e300*det(F)^3\n",
         // At the larger probes the power swallows the small term.
         "let q0 = 2 - pow(2*det(F), 6) - (3 - tr(F))\n"
         "let q1 = dot_product(F, [1, 2], sym(F), [2, 1]) - q0\n"

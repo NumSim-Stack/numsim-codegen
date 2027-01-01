@@ -216,6 +216,10 @@ struct value_check::walker {
         for (auto const &child : v.symbol_map() | std::views::values)
           add(child);
       }
+      if constexpr (std::is_same_v<Node, tenscas::tensor_mul> ||
+                    std::is_same_v<Node, tenscas::simple_outer_product>) {
+        for (auto const &child : v.data()) add(child);
+      }
       if constexpr (requires { v.expr(); }) add(v.expr());
       if constexpr (requires {
                       v.expr_lhs();
