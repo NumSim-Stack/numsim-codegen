@@ -2,7 +2,7 @@
 // and consistent tangent numerically. dstress/dC : δC is checked against
 // central finite differences of stress(C) where eigenvalues are DISTINCT (FD is
 // unreliable at exact coalescence — log(C±tδC) carries an ill-conditioned
-// E_i−E_j term, the cas #329 lesson), and finiteness is asserted at exact
+// E_i−E_j term, the TensCAS#329 lesson), and finiteness is asserted at exact
 // degeneracy (where the divided-difference guard must take the analytic-limit
 // branch; correctness there is validated against the evaluator in the spectral
 // e2e). The material is emitted by generate_hencky_check at build time.

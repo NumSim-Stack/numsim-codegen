@@ -1,4 +1,4 @@
-// The types of the expressions of a material law: what the numsim-cas parser
+// The types of the expressions of a material law: what the TensCAS parser
 // makes of them, the energy, and expressions that are zero.
 #include "matlaw_test.h"
 
@@ -22,7 +22,7 @@ law expect_ok(std::string const &text) {
 } // namespace
 
 TEST(MatlawTyping, TypeErrorsKeepTheirPosition) {
-  // Errors of the numsim-cas parser, mapped to the document.
+  // Errors of the TensCAS parser, mapped to the document.
   expect_error(with_body("energy = tr(F, F)\n"), "invalid-expression", 4, 10);
   expect_error(with_body("energy = tr(F) + sin(det(F))\n"), "invalid-expression",
                4, 18);

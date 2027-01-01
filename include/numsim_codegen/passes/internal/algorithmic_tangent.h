@@ -8,7 +8,7 @@
 //
 //     dσ/dε = ∂σ/∂ε  +  ∂σ/∂x · dx/dε ,     dx/dε = −(∂R/∂x)⁻¹ · ∂R/∂ε
 //
-// Three of the four derivatives are already supported by numsim-cas:
+// Three of the four derivatives are already supported by TensCAS:
 //   * ∂σ/∂ε   — diff(tensor, tensor)   → rank-4   ✅
 //   * ∂R/∂x   — diff(scalar, scalar)   → scalar   ✅ (today's local Jacobian)
 //   * ∂R/∂ε   — for a STRAIN-COUPLED residual (t2s-typed) diff(t2s, tensor)
@@ -17,13 +17,13 @@
 //               sub-expression — any strain dependence promotes it to t2s).
 //
 // The one genuine gap is ∂σ/∂x — differentiating a tensor expression w.r.t. a
-// SCALAR variable — which numsim-cas does not yet provide
+// SCALAR variable — which TensCAS does not yet provide
 // (`tensor_differentiation` assumes a tensor arg and drops the scalar-
-// coefficient product-rule term). Tracked upstream as numsim-cas#275.
+// coefficient product-rule term). Tracked upstream as TensCAS#275.
 //
 // `diff_tensor_wrt_scalar` is the single seam through which that derivative is
-// taken. It self-detects the cas#275 overload from the pin (see the
-// __has_include below) and collapses to a one-line `cas::diff`; absent the
+// taken. It self-detects the TensCAS#275 overload from the pin (see the
+// __has_include below) and collapses to a one-line `tenscas::diff`; absent the
 // overload it throws with a precise diagnostic.
 //
 // NOTE: this term only fires for a strain-coupled (t2s) residual. With the
@@ -32,9 +32,9 @@
 // exercised directly by unit tests and by the macro-guarded correction block in
 // AlgorithmicTangentPass::run, ready to flip on.
 
-#include <numsim_cas/core/diff.h>
-#include <numsim_cas/scalar/scalar_expression.h>
-#include <numsim_cas/tensor/tensor_expression.h>
+#include <numsim_tenscas/core/diff.h>
+#include <numsim_tenscas/scalar/scalar_expression.h>
+#include <numsim_tenscas/tensor/tensor_expression.h>
 
 #include <stdexcept>
 
@@ -43,10 +43,10 @@ namespace numsim::codegen::detail {
 // Both parameters are [[maybe_unused]]: the capability-detection #else branch
 // below throws without touching them.
 [[nodiscard]] inline auto diff_tensor_wrt_scalar(
-    [[maybe_unused]] cas::expression_holder<cas::tensor_expression> const &expr,
-    [[maybe_unused]] cas::expression_holder<cas::scalar_expression> const &arg)
-    -> cas::expression_holder<cas::tensor_expression> {
-// Capability detection. The cas#275 overload — diff(tensor, scalar) — ships as
+    [[maybe_unused]] tenscas::expression_holder<tenscas::tensor_expression> const &expr,
+    [[maybe_unused]] tenscas::expression_holder<tenscas::scalar_expression> const &arg)
+    -> tenscas::expression_holder<tenscas::tensor_expression> {
+// Capability detection. The TensCAS#275 overload — diff(tensor, scalar) — ships as
 // the `tensor_differentiation_wrt_scalar` visitor header; detect its PRESENCE
 // directly rather than relying on an externally-defined compile macro. This
 // keeps `diff_tensor_wrt_scalar` a SINGLE inline definition across every TU
@@ -54,12 +54,12 @@ namespace numsim::codegen::detail {
 // which would otherwise be an ODR hazard. `NUMSIM_CODEGEN_HAVE_DIFF_TENSOR_WRT_SCALAR`
 // is kept only as an explicit override/escape hatch.
 #if defined(NUMSIM_CODEGEN_HAVE_DIFF_TENSOR_WRT_SCALAR) ||                       \
-    __has_include(<numsim_cas/tensor/visitors/tensor_differentiation_wrt_scalar.h>)
-  return cas::diff(expr, arg);
+    __has_include(<numsim_tenscas/tensor/visitors/tensor_differentiation_wrt_scalar.h>)
+  return tenscas::diff(expr, arg);
 #else
   throw std::runtime_error(
       "AlgorithmicTangentPass: ∂(tensor)/∂(scalar) is not yet "
-      "available — blocked on numsim-cas#275 (add "
+      "available — blocked on TensCAS#275 (add "
       "diff(tensor_expression, scalar_expression)). This is the implicit "
       "correction term ∂σ/∂x of the consistent tangent for a "
       "strain-coupled internal variable. Define "

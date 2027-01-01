@@ -19,7 +19,7 @@
 //
 // SCOPE — why S is written in CLOSED FORM here, not derived from ψ.
 // For St. Venant–Kirchhoff the 2nd-PK stress has the exact closed form above, so
-// the recipe states S directly and the tangent is `cas::diff(tensor, tensor)`.
+// the recipe states S directly and the tangent is `tenscas::diff(tensor, tensor)`.
 // The general hyperelastic route S = ∂ψ/∂E (differentiate a scalar potential
 // w.r.t. a tensor) needs `diff(tensor_to_scalar, tensor)`, which is the deferred
 // material-compiler capability (#108) and the differentiation-seam feature (#111
@@ -29,19 +29,19 @@
 
 #include <numsim_codegen/recipe.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/identity_tensor.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/identity_tensor.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
 
 #include <cstddef>
 
 namespace numsim::codegen::examples {
 
 inline ConstitutiveModel make_stvenant_kirchhoff() {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
 
   ConstitutiveModel model("StVenantKirchhoff");
 

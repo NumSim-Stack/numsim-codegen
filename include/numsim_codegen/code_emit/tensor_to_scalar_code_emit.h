@@ -5,13 +5,13 @@
 #include <numsim_codegen/code_emit/scalar_code_emit.h>
 #include <numsim_codegen/code_emit/tensor_code_emit.h>
 
-#include <numsim_cas/tensor_to_scalar/operators/tensor_to_scalar_add.h>
-#include <numsim_cas/tensor_to_scalar/operators/tensor_to_scalar_mul.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_definitions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_divided_difference.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_eigenvalue.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_if_then_else.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_visitor_typedef.h>
+#include <numsim_tenscas/tensor_to_scalar/operators/tensor_to_scalar_add.h>
+#include <numsim_tenscas/tensor_to_scalar/operators/tensor_to_scalar_mul.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_definitions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_divided_difference.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_eigenvalue.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_if_then_else.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_visitor_typedef.h>
 
 #include <algorithm>
 #include <ranges>
@@ -27,14 +27,14 @@ namespace numsim::codegen {
 // Phase A MVP scope: trace, det, dot, norm, the t2s arithmetic combinators
 // (add, mul, negative, pow), exp/log/sqrt, scalar_wrapper.
 class TensorToScalarCodeEmit final
-    : public cas::tensor_to_scalar_visitor_const_t {
+    : public tenscas::tensor_to_scalar_visitor_const_t {
 public:
   TensorToScalarCodeEmit(CodeGenContext &ctx, ScalarCodeEmit &scalar,
                          TensorCodeEmit &tensor)
       : m_ctx(ctx), m_scalar(scalar), m_tensor(tensor) {}
 
   auto
-  apply(cas::expression_holder<cas::tensor_to_scalar_expression> const &expr)
+  apply(tenscas::expression_holder<tenscas::tensor_to_scalar_expression> const &expr)
       -> std::string {
     if (!expr.is_valid()) {
       return "0.0";
@@ -51,22 +51,22 @@ public:
       return hit->text;
     }
     auto const reads = m_ctx.variable_reads();
-    expr.template get<cas::tensor_to_scalar_visitable_t>().accept(*this);
+    expr.template get<tenscas::tensor_to_scalar_visitable_t>().accept(*this);
     m_ctx.remember_value(expr, m_result, m_ctx.variable_reads() == reads);
     return m_result;
   }
 
   // ─── Leaf nodes ──────────────────────────────────────────────────
 
-  void operator()(cas::tensor_to_scalar_zero const &) override {
+  void operator()(tenscas::tensor_to_scalar_zero const &) override {
     m_result = "0.0";
   }
 
-  void operator()(cas::tensor_to_scalar_one const &) override {
+  void operator()(tenscas::tensor_to_scalar_one const &) override {
     m_result = "1.0";
   }
 
-  void operator()(cas::tensor_to_scalar_scalar_wrapper const &v) override {
+  void operator()(tenscas::tensor_to_scalar_scalar_wrapper const &v) override {
     m_result = m_scalar.apply(v.expr());
   }
 
@@ -77,7 +77,7 @@ public:
   // Shares the EAGER-BRANCH limitation of tensor_if_then_else / the scalar
   // ternary: both branches' temporaries are emitted into the flat preamble and
   // always evaluated; the ternary only selects the result.
-  void operator()(cas::tensor_to_scalar_if_then_else const &v) override {
+  void operator()(tenscas::tensor_to_scalar_if_then_else const &v) override {
     auto cond = apply(v.expr_cond());
     auto then_branch = apply(v.expr_then());
     auto else_branch = apply(v.expr_else());
@@ -88,22 +88,22 @@ public:
 
   // ─── Tensor reductions ───────────────────────────────────────────
 
-  void operator()(cas::tensor_trace const &v) override {
+  void operator()(tenscas::tensor_trace const &v) override {
     auto inner = m_tensor.apply(v.expr());
     m_result = register_temp("tmech::trace(" + inner + ")");
   }
 
-  void operator()(cas::tensor_det const &v) override {
+  void operator()(tenscas::tensor_det const &v) override {
     auto inner = m_tensor.apply(v.expr());
     m_result = register_temp("tmech::det(" + inner + ")");
   }
 
-  void operator()(cas::tensor_dot const &v) override {
+  void operator()(tenscas::tensor_dot const &v) override {
     auto inner = m_tensor.apply(v.expr());
     m_result = register_temp("tmech::dcontract(" + inner + ", " + inner + ")");
   }
 
-  void operator()(cas::tensor_norm const &v) override {
+  void operator()(tenscas::tensor_norm const &v) override {
     auto inner = m_tensor.apply(v.expr());
     m_result = register_temp("std::sqrt(tmech::dcontract(" + inner + ", " +
                              inner + "))");
@@ -113,7 +113,7 @@ public:
 
   // λ_i(A), the i-th eigenvalue in ascending order — reads the shared
   // decomposition of A (one `spectral_decompose(A)` per distinct A).
-  void operator()(cas::tensor_to_scalar_eigenvalue const &v) override {
+  void operator()(tenscas::tensor_to_scalar_eigenvalue const &v) override {
     auto const a = m_tensor.apply(v.expr());
     auto const decomp =
         emit_shared_decomposition(m_ctx, a, v.expr().get().dim());
@@ -123,7 +123,7 @@ public:
 
   // Confluent divided differences use tmech's shared numerical implementation,
   // including its coincidence convention and scalar derivative limits.
-  void operator()(cas::tensor_to_scalar_divided_difference const &v) override {
+  void operator()(tenscas::tensor_to_scalar_divided_difference const &v) override {
     auto const &idx = v.indices();
     const auto dim = v.expr().get().dim();
     if (idx.empty()) {
@@ -138,7 +138,7 @@ public:
     auto const a = m_tensor.apply(v.expr());
     auto const decomp = emit_shared_decomposition(m_ctx, a, dim);
     std::string const kind =
-        "tmech::isotropic_function_kind::" + std::string(cas::name(v.kind()));
+        "tmech::isotropic_function_kind::" + std::string(tenscas::name(v.kind()));
 
     // All indices equal (the diagonal terms of a spectral tangent, and every
     // fully-coincident higher-order term) → f^{(order)}(λ)/order! directly,
@@ -170,7 +170,7 @@ public:
 
   // ─── Algebraic combinators ───────────────────────────────────────
 
-  void operator()(cas::tensor_to_scalar_negative const &v) override {
+  void operator()(tenscas::tensor_to_scalar_negative const &v) override {
     auto inner = apply(v.expr());
     // Leading-'-' guard: see ScalarCodeEmit::operator()(scalar_negative)
     // (issue #136) — `-` + `-x` would emit an invalid `--x`.
@@ -181,7 +181,7 @@ public:
     }
   }
 
-  void operator()(cas::tensor_to_scalar_add const &v) override {
+  void operator()(tenscas::tensor_to_scalar_add const &v) override {
     std::ostringstream os;
     bool first = true;
     if (v.coeff().is_valid()) {
@@ -203,7 +203,7 @@ public:
     }
   }
 
-  void operator()(cas::tensor_to_scalar_mul const &v) override {
+  void operator()(tenscas::tensor_to_scalar_mul const &v) override {
     std::ostringstream os;
     bool first = true;
     if (v.coeff().is_valid()) {
@@ -225,27 +225,27 @@ public:
     }
   }
 
-  void operator()(cas::tensor_to_scalar_pow const &v) override {
+  void operator()(tenscas::tensor_to_scalar_pow const &v) override {
     auto lhs = apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
     m_result = register_temp("std::pow(" + lhs + ", " + rhs + ")");
   }
 
-  void operator()(cas::tensor_to_scalar_log const &v) override {
+  void operator()(tenscas::tensor_to_scalar_log const &v) override {
     m_result = register_temp("std::log(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::tensor_to_scalar_exp const &v) override {
+  void operator()(tenscas::tensor_to_scalar_exp const &v) override {
     m_result = register_temp("std::exp(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::tensor_to_scalar_sqrt const &v) override {
+  void operator()(tenscas::tensor_to_scalar_sqrt const &v) override {
     m_result = register_temp("std::sqrt(" + apply(v.expr()) + ")");
   }
 
-  // Full contraction of two tensors to a scalar, as the numsim-cas evaluator
+  // Full contraction of two tensors to a scalar, as the TensCAS evaluator
   // computes it: equal sequences are A_ij B_ij, {1,2}/{2,1} is A_ij B_ji.
-  void operator()(cas::tensor_inner_product_to_scalar const &v) override {
+  void operator()(tenscas::tensor_inner_product_to_scalar const &v) override {
     auto const &lhs_expr = v.expr_lhs().get();
     auto const &rhs_expr = v.expr_rhs().get();
     const std::size_t rank = lhs_expr.rank();

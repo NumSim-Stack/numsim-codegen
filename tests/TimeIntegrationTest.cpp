@@ -19,7 +19,7 @@
 #include <numsim_codegen/passes/time_integration_pass.h>
 #include <numsim_codegen/recipe.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
 
 #include <gtest/gtest.h>
 
@@ -33,7 +33,7 @@ namespace numsim::codegen {
 
 TEST(TimeIntegration, AddScalarEvolutionEquationRegistersDtAndEquation) {
   ConstitutiveModel model("H");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto alpha = model.add_scalar_state_variable("alpha", zero);
   [[maybe_unused]] auto K = model.add_parameter("K", 1.0);
 
@@ -45,7 +45,7 @@ TEST(TimeIntegration, AddScalarEvolutionEquationRegistersDtAndEquation) {
   }
   EXPECT_FALSE(dt_present);
 
-  auto lambda = cas::make_expression<cas::scalar_constant>(0.5);
+  auto lambda = tenscas::make_expression<tenscas::scalar_constant>(0.5);
   model.add_scalar_evolution_equation(alpha, lambda, "linear hardening");
 
   // After: one equation + dt auto-registered as a parameter.
@@ -71,10 +71,10 @@ TEST(TimeIntegration, AddScalarEvolutionEquationReusesExistingDt) {
   ConstitutiveModel model("H");
   [[maybe_unused]] auto user_dt =
       model.add_parameter("dt", 0.001, "user-supplied dt");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto alpha = model.add_scalar_state_variable("alpha", zero);
 
-  auto lambda = cas::make_expression<cas::scalar_constant>(0.5);
+  auto lambda = tenscas::make_expression<tenscas::scalar_constant>(0.5);
   EXPECT_NO_THROW(
       model.add_scalar_evolution_equation(alpha, std::move(lambda)));
 
@@ -91,15 +91,15 @@ TEST(TimeIntegration, AddEvolutionEquationRejectsManuallyConstructedHandle) {
   // constructed) is rejected before any name lookup happens. Defends
   // against accidental hand-rolled Handles.
   ConstitutiveModel model("M");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   [[maybe_unused]] auto const alpha =
       model.add_scalar_state_variable("alpha", zero);
 
-  auto beta = cas::make_expression<cas::scalar>("beta_unrelated");
+  auto beta = tenscas::make_expression<tenscas::scalar>("beta_unrelated");
   ConstitutiveModel::ScalarStateVariableHandle foreign{beta, beta};
   // foreign.model_token defaults to nullptr.
 
-  auto rate = cas::make_expression<cas::scalar_constant>(0.5);
+  auto rate = tenscas::make_expression<tenscas::scalar_constant>(0.5);
   try {
     model.add_scalar_evolution_equation(foreign, rate);
     FAIL() << "expected runtime_error for manually-constructed handle";
@@ -116,12 +116,12 @@ TEST(TimeIntegration, AddEvolutionEquationRejectsHandleFromDifferentModel) {
   // variable (name collision). With the token, it throws.
   ConstitutiveModel model_a("A");
   ConstitutiveModel model_b("B");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto alpha_a = model_a.add_scalar_state_variable("alpha", zero);
   [[maybe_unused]] auto const alpha_b =
       model_b.add_scalar_state_variable("alpha", zero);
 
-  auto rate = cas::make_expression<cas::scalar_constant>(0.5);
+  auto rate = tenscas::make_expression<tenscas::scalar_constant>(0.5);
   try {
     model_b.add_scalar_evolution_equation(alpha_a, rate);
     FAIL() << "expected runtime_error for handle from different model";
@@ -136,11 +136,11 @@ TEST(TimeIntegration, AddEvolutionEquationRejectsRateWithUndeclaredLeaves) {
   // PR #69 round-1 #4: rate expression that references an undeclared
   // symbol must throw at add-time, not silently ship to TimeIntegrationPass.
   ConstitutiveModel model("M");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto alpha = model.add_scalar_state_variable("alpha", zero);
 
   // Build a rate that references an undeclared parameter "K".
-  auto K_unregistered = cas::make_expression<cas::scalar>("K");
+  auto K_unregistered = tenscas::make_expression<tenscas::scalar>("K");
   auto bad_rate = K_unregistered * alpha.current;
 
   try {
@@ -160,7 +160,7 @@ TEST(TimeIntegration, PassSynthesizesResidualOutput) {
   // mutate the recipe (via require_mutable_model) and add an output
   // named `<sv>_residual`.
   ConstitutiveModel model("H");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto alpha = model.add_scalar_state_variable("alpha", zero);
   auto K = model.add_parameter("K", 1.0);
   auto lambda = K * alpha.current; // rate = K*α
@@ -224,7 +224,7 @@ TEST(TimeIntegration, EndToEndHardeningRecipeEmitsResidualOutput) {
   // residual expression in the body.
   ConstitutiveModel model("Hardening");
   auto K = model.add_parameter("K", 1.0, "hardening modulus");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto alpha = model.add_scalar_state_variable("alpha", zero);
   auto sigma_y = K * alpha.current;
   model.add_output("sigma_y", sigma_y);
@@ -251,7 +251,7 @@ TEST(TimeIntegration, EmitOnPureElasticityRecipeIsUnchanged) {
   // path, so the precondition graph is satisfied).
   ConstitutiveModel pure("E");
   [[maybe_unused]] auto mu = pure.add_parameter("mu", 0.5);
-  pure.add_output("dummy", cas::make_expression<cas::scalar_constant>(1.0));
+  pure.add_output("dummy", tenscas::make_expression<tenscas::scalar_constant>(1.0));
   EXPECT_NO_THROW({
     auto src = pure.emit_compute_function();
     EXPECT_NE(src.find("E_compute"), std::string::npos) << src;
@@ -270,7 +270,7 @@ TEST(TimeIntegration, EmitDoesNotMutateRecipe) {
   ConstitutiveModel model("M");
   auto K = model.add_parameter("K", 1.0);
   auto alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   model.add_scalar_evolution_equation(alpha, K * alpha.current);
 
   auto const outputs_before = model.outputs().size();
@@ -292,7 +292,7 @@ TEST(TimeIntegration, MultipleEvolutionEquationsAllLowered) {
   // catch loop bugs (off-by-one, stale handles across iterations).
   ConstitutiveModel model("Multi");
   auto K = model.add_parameter("K", 1.0);
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto a = model.add_scalar_state_variable("a", zero);
   auto b = model.add_scalar_state_variable("b", zero);
   auto c = model.add_scalar_state_variable("c", zero);
@@ -335,7 +335,7 @@ TEST(TimeIntegration, ResidualExpressionStructure) {
   ConstitutiveModel model("M");
   auto K = model.add_parameter("K", 1.0);
   auto alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   // Self-referential rate — the J2 plasticity shape.
   model.add_scalar_evolution_equation(alpha, K * alpha.current);
 
@@ -363,7 +363,7 @@ TEST(TimeIntegration, DtAutoRegisterDefaultIsNaN) {
   // default value NaN — a forgotten dt-wiring then propagates NaN
   // through the residual rather than producing Inf (default-0.0 would).
   ConstitutiveModel model("M");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto alpha = model.add_scalar_state_variable("alpha", zero);
   model.add_scalar_evolution_equation(alpha, zero);
 

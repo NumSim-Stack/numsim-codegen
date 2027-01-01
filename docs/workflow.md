@@ -35,7 +35,7 @@ validation + emit pipeline as inputs and parameters. The returned
 like `Dt(α.current − α.previous) = ...` that Phase 2.2's
 `TimeIntegrationPass` lowers into discrete update forms.
 
-The CAS expression DAG (numsim-cas) lives "behind" the recipe — `add_output(name, expr, role)` accepts an `expression_holder<scalar|tensor>` built via cas operators. The DAG is immutable through this entire flow; passes consume it and emit code referencing its leaves.
+The CAS expression DAG (TensCAS) lives "behind" the recipe — `add_output(name, expr, role)` accepts an `expression_holder<scalar|tensor>` built via cas operators. The DAG is immutable through this entire flow; passes consume it and emit code referencing its leaves.
 
 ---
 
@@ -87,7 +87,7 @@ sequenceDiagram
     Note over PM,LJP: Phase 3a-1: LocalJacobianPass registered<br/>alongside TIP (same non-empty gate).
     PM->>LJP: run(pctx) [if evolution equations present]
     LJP->>LJP: require_mutable_model("LocalJacobianPass")
-    LJP->>LJP: for each EvolutionEquation:<br/>add_output(sv_jacobian, cas::diff(residual, sv))
+    LJP->>LJP: for each EvolutionEquation:<br/>add_output(sv_jacobian, tenscas::diff(residual, sv))
     LJP-->>PM: postconditions:<br/>{jacobian-emitted}
 
     Note over PM,LJP: Phase 3a-2 (issue #75): if enable_local_newton() is set,<br/>LocalNewtonLoweringPass REPLACES TIP+LJP. It records a<br/>NewtonSegment (residual + Jacobian via the shared helpers)<br/>per evolution equation; CodeEmitPass renders the in-function<br/>loop with loop-local CSE. State var → sv_out (no R/J outputs).<br/>Postcondition: {newton-lowered}.
@@ -115,7 +115,7 @@ sequenceDiagram
 **Key invariants:**
 - Each pass advertises **preconditions** (tags it needs satisfied first) and **postconditions** (tags it satisfies on success). `PassManager::run` enforces these in registration order — registering a pass with unmet preconditions throws *before* the pass runs.
 - The **`CodeEmitPass` cycle-break** uses `std::unique_ptr<TensorToScalarCodeEmit>` indirection because `TensorCodeEmit` requires a `T2sApply` callback at construction (M3) but `TensorToScalarCodeEmit` holds a `TensorCodeEmit&` — a real cycle. The lambda captures the storage pointer; it's only invoked AFTER `make_unique` populates it.
-- The **CodeGenContext** accumulates `auto tN = ...;` lines via value-keyed CSE (numsim-cas hash + `==`). Structurally equal subtrees emit one temp, even when they come from different trees, outputs or passes (e.g. a residual and its `cas::diff` Jacobian).
+- The **CodeGenContext** accumulates `auto tN = ...;` lines via value-keyed CSE (TensCAS hash + `==`). Structurally equal subtrees emit one temp, even when they come from different trees, outputs or passes (e.g. a residual and its `tenscas::diff` Jacobian).
 
 ---
 
@@ -240,7 +240,7 @@ classDiagram
 
 Three layers wrap or feed the pipeline above:
 
-- **numsim-cas** (external dependency, pinned via numsim-cmake's `numsim_dependency`): the symbolic expression DAG. Tensor / scalar / tensor-to-scalar expression types, the `expression_holder<T>` shared_ptr handle, the simplifier, the substitute/diff machinery. The recipe holds *handles*; the DAG itself is immutable through codegen.
+- **TensCAS** (external dependency, pinned via numsim-cmake's `numsim_dependency`): the symbolic expression DAG. Tensor / scalar / tensor-to-scalar expression types, the `expression_holder<T>` shared_ptr handle, the simplifier, the substitute/diff machinery. The recipe holds *handles*; the DAG itself is immutable through codegen.
 - **tmech** (system include): the generated source's tensor type. Expression-template-backed; provides `tmech::adaptor<...>` for zero-copy bridging at the FEM-framework boundary (MOOSE `RealTensorValue`, deal.II `Tensor<rank, dim>`).
 - **Backends** (`include/numsim_codegen/targets/`): wrap `emit_compute_function()` output with framework-specific framing. `StandaloneCxxTarget` outputs a single inline header. `MooseMaterialTarget` outputs a `.h` + `.C` pair implementing a MOOSE `Material` subclass. Future targets (`AbaqusUMATTarget`, `AnsysUSERMATTarget`) follow the same pattern.
 
@@ -254,7 +254,7 @@ Where future work plugs in (per epic #28 and follow-up issue #56):
 |---|---|---|---|
 | **2.1** | `StateVariable` IR + `add_*_state_variable` API + RecipeView delegate | `ConstitutiveModel`, `RecipeView`, `SymbolDecl::Category` | ✓ landed |
 | **2.2** | `EvolutionEquation` IR + `TimeIntegrationPass` lowering `Dt(α) → (α − α_old)/dt` via mutate-recipe (synthesises `<sv>_residual` outputs) | Between SymbolValidationPass and CodeEmitPass; advertises `backward-euler-residual-emitted` postcondition. Scalar-only; tensor evolutions deferred. | ✓ landed |
-| **3a-1** | `LocalJacobianPass` symbolic `∂<sv>_residual/∂<sv>` via `cas::diff` → `<sv>_jacobian` output | After TimeIntegrationPass, before CodeEmitPass; advertises `jacobian-emitted` postcondition. Scalar-only. | ✓ landed |
+| **3a-1** | `LocalJacobianPass` symbolic `∂<sv>_residual/∂<sv>` via `tenscas::diff` → `<sv>_jacobian` output | After TimeIntegrationPass, before CodeEmitPass; advertises `jacobian-emitted` postcondition. Scalar-only. | ✓ landed |
 | **3a-2** | `LocalNewtonLoweringPass` emitting the in-function Newton iteration body (opt-in via `enable_local_newton`; replaces TIP+LJP). Loop-local CSE via `CodeGenContext::reset()`; state var → `<sv>_out`. Scalar, uncoupled; numerically verified to the analytic fixed point. | Registered instead of TIP+LJP when local-newton is enabled; advertises `newton-lowered` | ✓ landed |
 | **2.3** | `Equation` + `ComplementarityConstraint` IR types | `ConstitutiveModel` IR section | next |
 | **2.4** | `LocalNewtonSystem` IR (unknown state vars + residual expressions) | New section on `ConstitutiveModel` | next |
@@ -262,10 +262,10 @@ Where future work plugs in (per epic #28 and follow-up issue #56):
 | **2.6** | MOOSE backend wiring: `declareProperty` (current) / `getMaterialPropertyOld` (old), `dt`→`_dt`, `initQpStatefulProperties`, compute call via `canonical_arguments` (issue #77). Requires `enable_local_newton()` (MOOSE solves internally); constant initial values only. | `MooseMaterialTarget` | ✓ landed |
 | **infra** | `canonical_arguments` — single source of truth for the generated parameter order; backends iterate it instead of re-deriving (issue #77) | `recipe_render.h` / `recipe.h`; consumed by every target | ✓ landed |
 | **2.7** | Standalone backend: state-variable buffer args (already works via the generic compute function; dedicated buffer ergonomics deferred) | `StandaloneCxxTarget` | next |
-| **3b-1** | `AlgorithmicTangentPass` (consistent tangent dσ/dε; opt-in via `add_algorithmic_tangent`). Explicit term `∂σ/∂ε` via `cas::diff(tensor,tensor)` ships now; with the current scalar-residual machinery `dx/dε ≡ 0` so this is the exact tangent (elastic / strain-independent state). Symmetric-role rank-2 inputs (`roles::Strain`) carry a symmetric `tensor_space`, so the tangent is minor-symmetric (`2μ·½(otimesu+otimesl)`). | After Newton lowering, before CodeEmitPass; advertises `tangent-emitted` | ✓ landed |
-| **3b-1 (coupled)** | Implicit correction `∂σ/∂x·dx/dε` for strain-coupled internal variables. Stub seam `detail::diff_tensor_wrt_scalar` (numsim-cas#275) + a t2s-typed residual in `NewtonSegment`; macro-guarded by `NUMSIM_CODEGEN_HAVE_DIFF_TENSOR_WRT_SCALAR`. | `AlgorithmicTangentPass::run` correction block | blocked on numsim-cas#275 |
+| **3b-1** | `AlgorithmicTangentPass` (consistent tangent dσ/dε; opt-in via `add_algorithmic_tangent`). Explicit term `∂σ/∂ε` via `tenscas::diff(tensor,tensor)` ships now; with the current scalar-residual machinery `dx/dε ≡ 0` so this is the exact tangent (elastic / strain-independent state). Symmetric-role rank-2 inputs (`roles::Strain`) carry a symmetric `tensor_space`, so the tangent is minor-symmetric (`2μ·½(otimesu+otimesl)`). | After Newton lowering, before CodeEmitPass; advertises `tangent-emitted` | ✓ landed |
+| **3b-1 (coupled)** | Implicit correction `∂σ/∂x·dx/dε` for strain-coupled internal variables. Stub seam `detail::diff_tensor_wrt_scalar` (TensCAS#275) + a t2s-typed residual in `NewtonSegment`; macro-guarded by `NUMSIM_CODEGEN_HAVE_DIFF_TENSOR_WRT_SCALAR`. | `AlgorithmicTangentPass::run` correction block | blocked on TensCAS#275 |
 | **3b-2b** | Coupled vector Newton: `LocalNewtonLoweringPass` auto-detects coupling (union-find over residual scalar-leaves), solving each mutually-referencing group as ONE dense N×N Newton loop; uncoupled equations stay 1×1 (byte-identical). Dense solve via a `LinearAlgebraEmitter` (Eigen default + Armadillo, injected per-target); include gated on the emitter's `usage_marker()`. Scalar unknowns only. | `LocalNewtonLoweringPass` / `render_compute_function` / `code_emit/linear_algebra_emitter.h` | ✓ landed |
-| **3b-2 (KT/multi-surface)** | `KuhnTuckerLoweringPass` (Fischer-Burmeister NCP) + multi-surface + tensor-unknown systems; rank-4 `tensor_inv` (numsim-cas#276 / #43) + `diff(t2s,scalar)` (numsim-cas#285) | New pass before LocalJacobian; builds on the 3b-2b coupled solver | future |
+| **3b-2 (KT/multi-surface)** | `KuhnTuckerLoweringPass` (Fischer-Burmeister NCP) + multi-surface + tensor-unknown systems; rank-4 `tensor_inv` (TensCAS#276 / #43) + `diff(t2s,scalar)` (TensCAS#285) | New pass before LocalJacobian; builds on the 3b-2b coupled solver | future |
 | **5 (tangent wiring)** | MOOSE consistent-tangent → framework `_Jacobian_mult` slot. `canonical_arguments` carries the tangent identity as `ArgSpec::Role::TensorTangentOutput` (derived structurally from `tangents()`, so the call-site and signature stay in lockstep pre/post pass); the MOOSE backend emits the `_Jacobian_mult` member / `declareProperty<RankFourTensor>("Jacobian_mult")` / write adaptor. One tangent per recipe on MOOSE; standalone emits it as a plain rank-4 out-param. | `recipe_render.h` ArgSpec / `recipe.h` canonical_arguments / `moose_material.cpp` | ✓ landed |
 
 The pass framework's value proposition is exactly this: new behaviour ships as a new `Pass` subclass + a one-line `pm.emplace<...>()` registration in the pipeline. The existing passes don't need to change.

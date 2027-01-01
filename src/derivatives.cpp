@@ -40,13 +40,13 @@ std::string part(std::string const &s) {
 }
 expression renamed(expression const &original, std::string const &name) {
   if (auto t = std::get_if<tensor>(&original)) {
-    auto x = cas::make_expression<cas::tensor>(name, t->get().dim(),
+    auto x = tenscas::make_expression<tenscas::tensor>(name, t->get().dim(),
                                                t->get().rank());
     if (t->get().space())
       x.data()->set_space(*t->get().space());
     return x;
   }
-  return cas::make_expression<cas::scalar>(name);
+  return tenscas::make_expression<tenscas::scalar>(name);
 }
 
 struct binding {
@@ -78,7 +78,7 @@ binding bind(material_instance const &i, derivative_plan &plan,
     } else if (s.category == category::Parameter && !s.is_time_step) {
       auto value = b.resolved.parameters.at(s.name);
       b.parameters.emplace_back(
-          x, cas::make_expression<cas::scalar_constant>(value));
+          x, tenscas::make_expression<tenscas::scalar_constant>(value));
     } else {
       auto y = renamed(x, "material_ir_state_" + part(i.id) + part(i.history) +
                               part(s.name));

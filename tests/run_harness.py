@@ -139,7 +139,7 @@ def override_constants(deck: str, constants: list[float]) -> str:
 def resolve_build() -> tuple[Path, list[Path], Path, list[Path], list[Path]]:
     build = Path(os.environ.get("CODEGEN_BUILD", REPO / "build"))
     tmech = Path(os.environ.get("TMECH_INC", build / "_deps/tmech-src/include"))
-    cas_inc = Path(os.environ.get("CAS_INC", build / "_deps/numsim_cas-src/include"))
+    cas_inc = Path(os.environ.get("CAS_INC", build / "_deps/numsim_tenscas-src/include"))
     gen_inc = [REPO / "include", cas_inc, tmech]
     so_inc = [tmech]
     eigen = os.environ.get("EIGEN_INC") or str(build / "_deps/eigen3-src")
@@ -147,7 +147,7 @@ def resolve_build() -> tuple[Path, list[Path], Path, list[Path], list[Path]]:
         so_inc.append(Path(eigen))
     codegen_lib = Path(os.environ.get("CODEGEN_LIB", build / "libnumsim_codegen.a"))
     cas_env = os.environ.get("CAS_LIB")
-    cas_libs = [Path(cas_env)] if cas_env else sorted(build.glob("**/libNumSim_CAS.a"))
+    cas_libs = [Path(cas_env)] if cas_env else sorted(build.glob("**/libNumSim_TensCAS.a"))
     return build, gen_inc, codegen_lib, cas_libs, so_inc
 
 
@@ -219,11 +219,11 @@ def run_calculix_family(root: Path, args: argparse.Namespace) -> Tally:
         t.failed += 1
         return t
     if not cas_libs:
-        print(f"calculix: ERROR — libNumSim_CAS.a not found under {build}")
+        print(f"calculix: ERROR — libNumSim_TensCAS.a not found under {build}")
         t.failed += 1
         return t
     if len(cas_libs) > 1:
-        print(f"calculix: WARNING — multiple libNumSim_CAS.a, using {cas_libs[0]}")
+        print(f"calculix: WARNING — multiple libNumSim_TensCAS.a, using {cas_libs[0]}")
     cas_lib = cas_libs[0]
 
     materials = sorted(p for p in root.iterdir() if (p / "tests.json").is_file())

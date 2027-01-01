@@ -22,7 +22,7 @@ initial yield:
 - **Voce** `σ_y = σ_y0 + Q(1 − e^{−bΔγ})` (concave, saturating),
 - **Swift** `σ_y = C(ε0 + Δγ)^k` (power law).
 
-`cas::diff` differentiates `exp`/`pow` in the hardening law, so the consistent tangent
+`tenscas::diff` differentiates `exp`/`pow` in the hardening law, so the consistent tangent
 is correct for each (validated by the e2e FD checks).
 
 ## Scope / caveats (intrinsic to these goldens)

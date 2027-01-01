@@ -26,11 +26,11 @@
 
 #include <numsim_codegen/numsim_codegen.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_functions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor/tensor_std.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_functions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor/tensor_std.h>
 
 #include <gtest/gtest.h>
 
@@ -46,7 +46,7 @@ TEST(NegativePath, ValidateRejectsUndeclaredSymbol) {
   ConstitutiveModel m("Ghost");
   // `ghost` is never registered via add_*; referencing it in an output must
   // be caught by SymbolValidationPass.
-  auto ghost = cas::make_expression<cas::scalar>("ghost");
+  auto ghost = tenscas::make_expression<tenscas::scalar>("ghost");
   m.add_output("y", ghost);
   try {
     m.validate();
@@ -102,9 +102,9 @@ TEST(NegativePath, MooseRejectsEvolutionWithoutLocalNewton) {
   ConstitutiveModel m("EvoNoNewton");
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
   m.add_output("stress", eps, roles::Stress);
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto alpha = m.add_scalar_state_variable("alpha", zero);
-  auto rate = cas::make_expression<cas::scalar_constant>(0.5);
+  auto rate = tenscas::make_expression<tenscas::scalar_constant>(0.5);
   m.add_scalar_evolution_equation(alpha, rate);
   // No enable_local_newton() — the MOOSE material has no external Newton loop,
   // so the synthesised residual/Jacobian outputs would never be solved.
@@ -194,12 +194,12 @@ TEST(NegativePath, EmitRejectsRank4Inverse) {
 }
 
 TEST(NegativePath, EmitRejectsRank4Power) {
-  // numsim-cas may refuse the power at construction; the emitter guard is the
+  // TensCAS may refuse the power at construction; the emitter guard is the
   // second line. Either way no code is generated.
   try {
     ConstitutiveModel m("PowRank4");
     auto c = m.add_tensor_input("C", 3, 4, roles::Other);
-    m.add_output("y", pow(c, cas::make_expression<cas::scalar_constant>(2.0)),
+    m.add_output("y", pow(c, tenscas::make_expression<tenscas::scalar_constant>(2.0)),
                  roles::Other);
     [[maybe_unused]] auto const discarded = m.emit_compute_function();
     ADD_FAILURE() << "expected a rank-4 power to be rejected";
@@ -214,7 +214,7 @@ TEST(NegativePath, EmitRejectsRank3Identity) {
   auto x = m.add_tensor_input("x", 3, 3, roles::Other);
   m.add_output("y", x, roles::Other);
   m.add_output("z",
-               cas::make_expression<cas::identity_tensor>(std::size_t{3},
+               tenscas::make_expression<tenscas::identity_tensor>(std::size_t{3},
                                                           std::size_t{3}),
                roles::Other);
   expect_emit_error(m, "identity_tensor of rank 3");

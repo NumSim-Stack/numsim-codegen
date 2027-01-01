@@ -68,10 +68,10 @@ std::string_view unsupported_hint(std::string_view name) {
 class plain_leaves final : public leaf_source {
 public:
   scalar_h parameter(matlaw::parameter const &p) override {
-    return cas::make_expression<cas::scalar>(p.name);
+    return tenscas::make_expression<tenscas::scalar>(p.name);
   }
   tensor_h input() override {
-    return cas::make_expression<cas::tensor>(std::string(input_name()),
+    return tenscas::make_expression<tenscas::tensor>(std::string(input_name()),
                                              tensor_dim, tensor_rank);
   }
   std::string_view input_name() const override {
@@ -547,7 +547,7 @@ private:
     }
     if (auto const bad = type_expression(text, tokens, tree, names, result.expr))
       return refuse(*bad);
-    // What numsim-cas made of it: constants it merged, divisors it kept.
+    // What TensCAS made of it: constants it merged, divisors it kept.
     if (auto const bad = m_values->check(result.expr))
       return refuse({0, bad->code, bad->message});
     if (auto const &problem = m_values->default_problem())

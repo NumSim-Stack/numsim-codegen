@@ -2,9 +2,9 @@
 #include <numsim_codegen/code_emit/scalar_code_emit.h>
 #include <numsim_codegen/code_emit/leaf_collector.h>
 
-#include <numsim_cas/scalar/scalar_all.h>
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/scalar/scalar_std.h>
+#include <numsim_tenscas/scalar/scalar_all.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_std.h>
 
 #include <gtest/gtest.h>
 
@@ -18,7 +18,7 @@ namespace numsim::codegen {
 TEST(ScalarCodeEmit, LeafScalarEmitsName) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
-  auto x = cas::make_expression<cas::scalar>("x");
+  auto x = tenscas::make_expression<tenscas::scalar>("x");
   ctx.register_symbol_scalar(x, "x");
   EXPECT_EQ(emit.apply(x), "x");
   EXPECT_EQ(ctx.temporary_count(), 0u)
@@ -28,22 +28,22 @@ TEST(ScalarCodeEmit, LeafScalarEmitsName) {
 TEST(ScalarCodeEmit, ScalarZeroEmitsLiteralWithoutTemporary) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
-  EXPECT_EQ(emit.apply(cas::get_scalar_zero()), "0.0");
+  EXPECT_EQ(emit.apply(tenscas::get_scalar_zero()), "0.0");
   EXPECT_EQ(ctx.temporary_count(), 0u);
 }
 
 TEST(ScalarCodeEmit, ScalarOneEmitsLiteralWithoutTemporary) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
-  EXPECT_EQ(emit.apply(cas::get_scalar_one()), "1.0");
+  EXPECT_EQ(emit.apply(tenscas::get_scalar_one()), "1.0");
   EXPECT_EQ(ctx.temporary_count(), 0u);
 }
 
 TEST(ScalarCodeEmit, AdditionEmitsTemporaryWithBothChildren) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
-  auto x = cas::make_expression<cas::scalar>("x");
-  auto y = cas::make_expression<cas::scalar>("y");
+  auto x = tenscas::make_expression<tenscas::scalar>("x");
+  auto y = tenscas::make_expression<tenscas::scalar>("y");
   ctx.register_symbol_scalar(x, "x");
   ctx.register_symbol_scalar(y, "y");
 
@@ -59,8 +59,8 @@ TEST(ScalarCodeEmit, AdditionEmitsTemporaryWithBothChildren) {
 TEST(ScalarCodeEmit, NestedExpressionCSEsSharedSubterm) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
-  auto x = cas::make_expression<cas::scalar>("x");
-  auto y = cas::make_expression<cas::scalar>("y");
+  auto x = tenscas::make_expression<tenscas::scalar>("x");
+  auto y = tenscas::make_expression<tenscas::scalar>("y");
   ctx.register_symbol_scalar(x, "x");
   ctx.register_symbol_scalar(y, "y");
 
@@ -85,25 +85,25 @@ TEST(ScalarCodeEmit, NestedExpressionCSEsSharedSubterm) {
 TEST(ScalarCodeEmit, FunctionCallsEmitStdEquivalents) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
-  auto x = cas::make_expression<cas::scalar>("x");
+  auto x = tenscas::make_expression<tenscas::scalar>("x");
   ctx.register_symbol_scalar(x, "x");
 
   auto sin_result = emit.apply(sin(x));
   EXPECT_NE(ctx.render_statements().find("std::sin"), std::string::npos);
 
   ctx.reset();
-  emit.apply(cas::sqrt(x));
+  emit.apply(tenscas::sqrt(x));
   EXPECT_NE(ctx.render_statements().find("std::sqrt"), std::string::npos);
 
   ctx.reset();
-  emit.apply(cas::exp(x));
+  emit.apply(tenscas::exp(x));
   EXPECT_NE(ctx.render_statements().find("std::exp"), std::string::npos);
 }
 
 TEST(ScalarCodeEmit, ConstantEmitsAsDoubleLiteral) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
-  auto five = cas::make_expression<cas::scalar_constant>(5.0);
+  auto five = tenscas::make_expression<tenscas::scalar_constant>(5.0);
   // Constants are not stored as DAG nodes that get temporaries — they're
   // emitted inline.
   auto result = emit.apply(five);
@@ -113,15 +113,15 @@ TEST(ScalarCodeEmit, ConstantEmitsAsDoubleLiteral) {
 
 // ─── Comparison nodes ─────────────────────────────────────────────────
 //
-// Each emits `static_cast<double>(lhs OP rhs)` to preserve numsim-cas's
+// Each emits `static_cast<double>(lhs OP rhs)` to preserve TensCAS's
 // indicator-double semantics (1.0 / 0.0).
 
 namespace {
 auto make_two_scalars(CodeGenContext &ctx)
-    -> std::pair<cas::expression_holder<cas::scalar_expression>,
-                 cas::expression_holder<cas::scalar_expression>> {
-  auto x = cas::make_expression<cas::scalar>("x");
-  auto y = cas::make_expression<cas::scalar>("y");
+    -> std::pair<tenscas::expression_holder<tenscas::scalar_expression>,
+                 tenscas::expression_holder<tenscas::scalar_expression>> {
+  auto x = tenscas::make_expression<tenscas::scalar>("x");
+  auto y = tenscas::make_expression<tenscas::scalar>("y");
   ctx.register_symbol_scalar(x, "x");
   ctx.register_symbol_scalar(y, "y");
   return {x, y};
@@ -132,7 +132,7 @@ TEST(ScalarCodeEmit, LessThanEmitsStaticCastDouble) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
   auto [x, y] = make_two_scalars(ctx);
-  emit.apply(cas::lt(x, y));
+  emit.apply(tenscas::lt(x, y));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("static_cast<double>"), std::string::npos)
       << "got: " << rendered;
@@ -143,7 +143,7 @@ TEST(ScalarCodeEmit, GreaterThanEmitsStaticCastDouble) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
   auto [x, y] = make_two_scalars(ctx);
-  emit.apply(cas::gt(x, y));
+  emit.apply(tenscas::gt(x, y));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("static_cast<double>"), std::string::npos)
       << "got: " << rendered;
@@ -154,7 +154,7 @@ TEST(ScalarCodeEmit, LessEqualEmitsStaticCastDouble) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
   auto [x, y] = make_two_scalars(ctx);
-  emit.apply(cas::le(x, y));
+  emit.apply(tenscas::le(x, y));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("static_cast<double>"), std::string::npos)
       << "got: " << rendered;
@@ -165,7 +165,7 @@ TEST(ScalarCodeEmit, GreaterEqualEmitsStaticCastDouble) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
   auto [x, y] = make_two_scalars(ctx);
-  emit.apply(cas::ge(x, y));
+  emit.apply(tenscas::ge(x, y));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("static_cast<double>"), std::string::npos)
       << "got: " << rendered;
@@ -176,7 +176,7 @@ TEST(ScalarCodeEmit, EqualEmitsStaticCastDouble) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
   auto [x, y] = make_two_scalars(ctx);
-  emit.apply(cas::eq(x, y));
+  emit.apply(tenscas::eq(x, y));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("static_cast<double>"), std::string::npos)
       << "got: " << rendered;
@@ -187,7 +187,7 @@ TEST(ScalarCodeEmit, NotEqualEmitsStaticCastDouble) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
   auto [x, y] = make_two_scalars(ctx);
-  emit.apply(cas::ne(x, y));
+  emit.apply(tenscas::ne(x, y));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("static_cast<double>"), std::string::npos)
       << "got: " << rendered;
@@ -202,16 +202,16 @@ TEST(ScalarCodeEmit, NotEqualEmitsStaticCastDouble) {
 // sub simplifiers lower `0 - rhs` to `make_expression<*_negative>(rhs)`
 // with no already-negative check, so `0 - (-x)` builds
 // negative(negative(x)). Upstream, cas round-7 (001164d) fixed the scalar
-// and t2s domains after our pin; the tensor domain is cas#422. The guard
+// and t2s domains after our pin; the tensor domain is TensCAS#422. The guard
 // stays regardless (defense-in-depth — emitters must not rely on
 // simplifier invariants). Naive `-` + `-x` emitted an invalid `--x`.
 // Reachability path (b): plain operators, no direct node construction.
 TEST(ScalarCodeEmit, ZeroMinusNegativeParenthesizesViaOperators) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
-  auto x = cas::make_expression<cas::scalar>("x");
+  auto x = tenscas::make_expression<tenscas::scalar>("x");
   ctx.register_symbol_scalar(x, "x");
-  auto expr = cas::get_scalar_zero() - (-x); // → negative(negative(x))
+  auto expr = tenscas::get_scalar_zero() - (-x); // → negative(negative(x))
   auto result = emit.apply(expr);
   auto rendered = ctx.render_statements();
   EXPECT_EQ(result.find("--"), std::string::npos) << "got: " << result;
@@ -221,9 +221,9 @@ TEST(ScalarCodeEmit, ZeroMinusNegativeParenthesizesViaOperators) {
 TEST(ScalarCodeEmit, NegationOfNegativeLiteralParenthesizes) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
-  auto c = cas::make_expression<cas::scalar_constant>(-5.0);
+  auto c = tenscas::make_expression<tenscas::scalar_constant>(-5.0);
   ASSERT_EQ(emit.apply(c), "-5.0"); // sanity: the literal itself
-  auto n = cas::make_expression<cas::scalar_negative>(c);
+  auto n = tenscas::make_expression<tenscas::scalar_negative>(c);
   auto result = emit.apply(n);
   auto rendered = ctx.render_statements();
   EXPECT_EQ(result.find("--"), std::string::npos) << "got: " << result;
@@ -238,7 +238,7 @@ TEST(ScalarCodeEmit, MaxEmitsStdMax) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
   auto [x, y] = make_two_scalars(ctx);
-  emit.apply(cas::max(x, y));
+  emit.apply(tenscas::max(x, y));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("std::max"), std::string::npos) << "got: " << rendered;
 }
@@ -247,7 +247,7 @@ TEST(ScalarCodeEmit, MinEmitsStdMin) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
   auto [x, y] = make_two_scalars(ctx);
-  emit.apply(cas::min(x, y));
+  emit.apply(tenscas::min(x, y));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("std::min"), std::string::npos) << "got: " << rendered;
 }
@@ -255,15 +255,15 @@ TEST(ScalarCodeEmit, MinEmitsStdMin) {
 TEST(ScalarCodeEmit, IfThenElseEmitsTernary) {
   CodeGenContext ctx;
   ScalarCodeEmit emit(ctx);
-  auto x = cas::make_expression<cas::scalar>("x");
-  auto a = cas::make_expression<cas::scalar>("a");
-  auto b = cas::make_expression<cas::scalar>("b");
+  auto x = tenscas::make_expression<tenscas::scalar>("x");
+  auto a = tenscas::make_expression<tenscas::scalar>("a");
+  auto b = tenscas::make_expression<tenscas::scalar>("b");
   ctx.register_symbol_scalar(x, "x");
   ctx.register_symbol_scalar(a, "a");
   ctx.register_symbol_scalar(b, "b");
 
   // if_then_else(x, a, b) — the condition is a scalar that's compared != 0.
-  emit.apply(cas::if_then_else(cas::lt(x, cas::get_scalar_zero()), a, b));
+  emit.apply(tenscas::if_then_else(tenscas::lt(x, tenscas::get_scalar_zero()), a, b));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find(" != 0.0 ? "), std::string::npos)
       << "got: " << rendered;
@@ -282,7 +282,7 @@ TEST(ScalarCodeEmit, ConstantLiteralRoundTripsExactly) {
   ScalarCodeEmit emit(ctx);
   for (double v : {0.1234567890123456, 1.0 / 3.0, 123456789.123456,
                    3.141592653589793, 1.0 / 7.0}) {
-    auto c = cas::make_expression<cas::scalar_constant>(v);
+    auto c = tenscas::make_expression<tenscas::scalar_constant>(v);
     auto const lit = emit.apply(c);
     EXPECT_EQ(std::strtod(lit.c_str(), nullptr), v)
         << "emitted literal '" << lit << "' does not round-trip";
@@ -301,7 +301,7 @@ TEST(ScalarCodeEmit, ConstantLiteralSpellingsStayValidAndExact) {
                    std::numeric_limits<double>::max(),
                    std::numeric_limits<double>::lowest(),
                    std::numeric_limits<double>::min()}) {
-    auto c = cas::make_expression<cas::scalar_constant>(v);
+    auto c = tenscas::make_expression<tenscas::scalar_constant>(v);
     auto const lit = emit.apply(c);
     char *end = nullptr;
     auto const parsed = std::strtod(lit.c_str(), &end);
@@ -331,7 +331,7 @@ TEST(ScalarCodeEmit, NonFiniteConstantThrows) {
   for (double v : {std::numeric_limits<double>::infinity(),
                    -std::numeric_limits<double>::infinity(),
                    std::numeric_limits<double>::quiet_NaN()}) {
-    auto c = cas::make_expression<cas::scalar_constant>(v);
+    auto c = tenscas::make_expression<tenscas::scalar_constant>(v);
     try {
       emit.apply(c); // not [[nodiscard]] — plain discard is warning-free
       ADD_FAILURE() << "expected non-finite constant " << v << " to throw";
@@ -348,12 +348,12 @@ TEST(ScalarCodeEmit, NonFiniteConstantThrows) {
 // dependency discovery aligned with the existing scalar function contract.
 namespace numsim::codegen {
 TEST(ScalarCodeEmit, UpdatedCasHyperbolicVisitorsEmitAndTraverse) {
-  auto x = cas::make_expression<cas::scalar>("x");
-  const std::pair<cas::expression_holder<cas::scalar_expression>, const char *>
+  auto x = tenscas::make_expression<tenscas::scalar>("x");
+  const std::pair<tenscas::expression_holder<tenscas::scalar_expression>, const char *>
       cases[] = {
-          {cas::sinh(x), "std::sinh(x)"},
-          {cas::cosh(x), "std::cosh(x)"},
-          {cas::tanh(x), "std::tanh(x)"},
+          {tenscas::sinh(x), "std::sinh(x)"},
+          {tenscas::cosh(x), "std::cosh(x)"},
+          {tenscas::tanh(x), "std::tanh(x)"},
       };
   for (auto const &[expression, call] : cases) {
     CodeGenContext context;

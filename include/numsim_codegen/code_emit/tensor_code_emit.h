@@ -5,18 +5,18 @@
 #include <numsim_codegen/code_emit/scalar_code_emit.h>
 #include <numsim_codegen/code_emit/spectral_decompose_emit.h>
 
-#include <numsim_cas/basic_functions.h>
-#include <numsim_cas/tensor/identity_tensor.h>
-#include <numsim_cas/tensor/levi_civita_tensor.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_if_then_else_scalar.h>
-#include <numsim_cas/tensor/tensor_if_then_else_t2s.h>
-#include <numsim_cas/tensor/tensor_visitor_typedef.h>
-#include <numsim_cas/tensor/wrappers/tensor_eigenprojection.h>
-#include <numsim_cas/tensor/wrappers/tensor_eigenvector.h>
-#include <numsim_cas/tensor/wrappers/tensor_inv.h>
-#include <numsim_cas/tensor/wrappers/tensor_isotropic_function.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_expression.h>
+#include <numsim_tenscas/basic_functions.h>
+#include <numsim_tenscas/tensor/identity_tensor.h>
+#include <numsim_tenscas/tensor/levi_civita_tensor.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_if_then_else_scalar.h>
+#include <numsim_tenscas/tensor/tensor_if_then_else_t2s.h>
+#include <numsim_tenscas/tensor/tensor_visitor_typedef.h>
+#include <numsim_tenscas/tensor/wrappers/tensor_eigenprojection.h>
+#include <numsim_tenscas/tensor/wrappers/tensor_eigenvector.h>
+#include <numsim_tenscas/tensor/wrappers/tensor_inv.h>
+#include <numsim_tenscas/tensor/wrappers/tensor_isotropic_function.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_expression.h>
 
 #include <array>
 #include <format>
@@ -36,7 +36,7 @@ namespace numsim::codegen {
 // Scope (Phase A MVP): covers the nodes required for linear elasticity.
 // All other node types throw at codegen time. Subsequent issues fill in
 // inner_product, basis_change, outer_product, tensor_inv, etc.
-class TensorCodeEmit final : public cas::tensor_visitor_const_t {
+class TensorCodeEmit final : public tenscas::tensor_visitor_const_t {
 public:
   // Callback bridging into the tensor_to_scalar emitter. Required because
   // the tensor and t2s visitors form a cycle (t2s emit holds a TensorCodeEmit&
@@ -46,12 +46,12 @@ public:
   // without it, so the "callback unset" case is a compile error rather
   // than a runtime throw (M3 in issue #48).
   using T2sApply = std::function<std::string(
-      cas::expression_holder<cas::tensor_to_scalar_expression> const &)>;
+      tenscas::expression_holder<tenscas::tensor_to_scalar_expression> const &)>;
 
   TensorCodeEmit(CodeGenContext &ctx, ScalarCodeEmit &scalar, T2sApply t2s)
       : m_ctx(ctx), m_scalar(scalar), m_t2s_apply(std::move(t2s)) {}
 
-  auto apply(cas::expression_holder<cas::tensor_expression> const &expr)
+  auto apply(tenscas::expression_holder<tenscas::tensor_expression> const &expr)
       -> std::string {
     if (!expr.is_valid()) {
       throw std::runtime_error(
@@ -69,7 +69,7 @@ public:
       return hit->text;
     }
     auto const reads = m_ctx.variable_reads();
-    expr.template get<cas::tensor_visitable_t>().accept(*this);
+    expr.template get<tenscas::tensor_visitable_t>().accept(*this);
     m_ctx.remember_value(expr, m_result, m_ctx.variable_reads() == reads,
                          expr.get().dim(), expr.get().rank());
     return m_result;
@@ -77,7 +77,7 @@ public:
 
   // ─── Leaf nodes ──────────────────────────────────────────────────
 
-  void operator()(cas::tensor const &v) override {
+  void operator()(tenscas::tensor const &v) override {
     m_ctx.read_variable();
     if (auto *name = m_ctx.find_named(&v)) {
       m_result = *name;
@@ -86,13 +86,13 @@ public:
     }
   }
 
-  void operator()(cas::tensor_zero const &v) override {
+  void operator()(tenscas::tensor_zero const &v) override {
     std::ostringstream os;
     os << "tmech::tensor<double, " << v.dim() << ", " << v.rank() << ">{}";
     m_result = register_temp(os.str());
   }
 
-  void operator()(cas::identity_tensor const &v) override {
+  void operator()(tenscas::identity_tensor const &v) override {
     if (v.rank() == 2) {
       std::ostringstream os;
       os << "tmech::eye<double, " << v.dim() << ", 2>()";
@@ -111,9 +111,9 @@ public:
                                          v.rank()));
   }
 
-  void operator()(cas::levi_civita_tensor const &v) override {
+  void operator()(tenscas::levi_civita_tensor const &v) override {
     // tmech::levi_civita<T, Dim> is a leaf; rank == dim. Supported for
-    // dim ∈ {2, 3, 4}, matching numsim-cas's construction-time validation.
+    // dim ∈ {2, 3, 4}, matching TensCAS's construction-time validation.
     std::ostringstream os;
     os << "tmech::levi_civita<double, " << v.dim() << ">{}";
     m_result = register_temp(os.str());
@@ -121,7 +121,7 @@ public:
 
   // ─── Algebraic nodes ─────────────────────────────────────────────
 
-  void operator()(cas::tensor_negative const &v) override {
+  void operator()(tenscas::tensor_negative const &v) override {
     auto inner = apply(v.expr());
     // Leading-'-' guard: see ScalarCodeEmit::operator()(scalar_negative)
     // (issue #136) — `-` + `-x` would emit an invalid `--x`.
@@ -132,7 +132,7 @@ public:
     }
   }
 
-  void operator()(cas::tensor_add const &v) override {
+  void operator()(tenscas::tensor_add const &v) override {
     std::ostringstream os;
     bool first = true;
     if (v.coeff().is_valid()) {
@@ -160,7 +160,7 @@ public:
     }
   }
 
-  void operator()(cas::tensor_scalar_mul const &v) override {
+  void operator()(tenscas::tensor_scalar_mul const &v) override {
     auto lhs = m_scalar.apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
     m_result =
@@ -179,14 +179,14 @@ public:
   // on the untaken branch (e.g. inv() of a tensor singular only there) still
   // computes and may produce NaN/Inf. Total functions are unaffected. A real
   // fix needs branch bodies lowered into a C++ if/else, not a ternary.
-  void operator()(cas::tensor_if_then_else_scalar const &v) override {
+  void operator()(tenscas::tensor_if_then_else_scalar const &v) override {
     auto cond = m_scalar.apply(v.expr_cond());
     emit_if_then_else(cond, v.expr_then(), v.expr_else(), v.dim(), v.rank());
   }
 
   // Same ternary lowering as the scalar-condition sibling, but the condition
   // is a tensor_to_scalar expression (#241) — emitted via the t2s callback.
-  void operator()(cas::tensor_if_then_else_t2s const &v) override {
+  void operator()(tenscas::tensor_if_then_else_t2s const &v) override {
     auto cond = m_t2s_apply(v.expr_cond());
     emit_if_then_else(cond, v.expr_then(), v.expr_else(), v.dim(), v.rank());
   }
@@ -194,7 +194,7 @@ public:
   // ─── Phase A stubs — node types not yet implemented ─────────────
 
 #define NUMSIM_CODEGEN_TENSOR_STUB(T)                                          \
-  void operator()(cas::T const &) override {                                   \
+  void operator()(tenscas::T const &) override {                                   \
     throw std::runtime_error(                                                  \
         "TensorCodeEmit: codegen for " #T                                      \
         " not yet implemented. See numsim-codegen Phase A roadmap.");          \
@@ -215,18 +215,18 @@ public:
   // Classify the (perm, trace) pair of a cas tensor_space against the
   // four currently-supported projector presets.
   static auto
-  classify_projector(cas::tensor_space const &sp) noexcept -> ProjectorKind {
-    if (std::holds_alternative<cas::Symmetric>(sp.perm) &&
-        std::holds_alternative<cas::AnyTraceTag>(sp.trace))
+  classify_projector(tenscas::tensor_space const &sp) noexcept -> ProjectorKind {
+    if (std::holds_alternative<tenscas::Symmetric>(sp.perm) &&
+        std::holds_alternative<tenscas::AnyTraceTag>(sp.trace))
       return ProjectorKind::Sym;
-    if (std::holds_alternative<cas::Skew>(sp.perm) &&
-        std::holds_alternative<cas::AnyTraceTag>(sp.trace))
+    if (std::holds_alternative<tenscas::Skew>(sp.perm) &&
+        std::holds_alternative<tenscas::AnyTraceTag>(sp.trace))
       return ProjectorKind::Skew;
-    if (std::holds_alternative<cas::Symmetric>(sp.perm) &&
-        std::holds_alternative<cas::VolumetricTag>(sp.trace))
+    if (std::holds_alternative<tenscas::Symmetric>(sp.perm) &&
+        std::holds_alternative<tenscas::VolumetricTag>(sp.trace))
       return ProjectorKind::Vol;
-    if (std::holds_alternative<cas::Symmetric>(sp.perm) &&
-        std::holds_alternative<cas::DeviatoricTag>(sp.trace))
+    if (std::holds_alternative<tenscas::Symmetric>(sp.perm) &&
+        std::holds_alternative<tenscas::DeviatoricTag>(sp.trace))
       return ProjectorKind::Dev;
     return ProjectorKind::Unknown;
   }
@@ -235,7 +235,7 @@ public:
   //
   // Scope: `acts_on_rank == 2` (rank-4 projectors on rank-2 tensors). This is
   // the case used by every Phase-A elasticity/plasticity recipe and matches
-  // the only presets currently exposed by numsim-cas (P_sym/P_skew/P_vol/
+  // the only presets currently exposed by TensCAS (P_sym/P_skew/P_vol/
   // P_dev/P_harm).
   //
   // We materialise the projector as a constant tensor rather than emitting
@@ -243,7 +243,7 @@ public:
   // `tensor_projector` not adjacent to an inner_product (e.g. as the LHS of
   // an outer product, or as the argument to a differentiation). The
   // applied-form short-circuit (`P_sym : A → sym(A)`) belongs in the
-  // `inner_product_wrapper` emit when that lands — same place numsim-cas's
+  // `inner_product_wrapper` emit when that lands — same place TensCAS's
   // tensor_evaluator does it (tensor_evaluator.h:110).
   //
   // Component formulas (δ is the Kronecker delta, d = dim):
@@ -251,7 +251,7 @@ public:
   //   otimesl(I,I)) P_skew_{ijkl} = ½(δ_ik δ_jl − δ_il δ_jk)  = ½(otimesu(I,I)
   //   − otimesl(I,I)) P_vol_{ijkl}  = (1/d) δ_ij δ_kl           = (1/d)
   //   otimes(I,I) P_dev_{ijkl}  = P_sym − P_vol
-  void operator()(cas::tensor_projector const &v) override {
+  void operator()(tenscas::tensor_projector const &v) override {
     const auto r = v.acts_on_rank();
     if (r != 2) {
       throw std::runtime_error(std::format(
@@ -297,9 +297,9 @@ public:
 
   // outer_product_wrapper → tmech::outer_product<sequence<...>, sequence<...>>.
   //
-  // numsim-cas stores contraction/placement sequences 0-based; tmech's
+  // TensCAS stores contraction/placement sequences 0-based; tmech's
   // template sequence is 1-based, hence the +1 in `tmech_sequence_str`.
-  void operator()(cas::outer_product_wrapper const &v) override {
+  void operator()(tenscas::outer_product_wrapper const &v) override {
     if (auto o = rank2_outer(v)) {
       m_result = register_temp(emit_rank2_outer(*o));
       return;
@@ -320,7 +320,7 @@ public:
   // left-to-right with rank-based 1-based sequences `<1..r_acc>` × `<r_acc+1
   // ..r_acc+r_child>`. Inlining the nested calls keeps a single `auto tN =
   // …;` line — the compiler's expression-template machinery sees through it.
-  void operator()(cas::simple_outer_product const &v) override {
+  void operator()(tenscas::simple_outer_product const &v) override {
     auto const &children = v.data();
     if (children.empty()) {
       // Defensive fallback — simplifier normally collapses an empty product.
@@ -357,9 +357,9 @@ public:
   // Short-circuit: if LHS is a rank-4 P_{sym|skew|vol|dev} projector and the
   // contraction matches the rank-2 application pattern `{3,4} × {1,2}`, emit
   // the equivalent unary tmech op directly. This is the same optimisation
-  // numsim-cas's tensor_evaluator applies (tensor_evaluator.h:110) — keeps
+  // TensCAS's tensor_evaluator applies (tensor_evaluator.h:110) — keeps
   // generated code readable and avoids materialising the projector tensor.
-  void operator()(cas::inner_product_wrapper const &v) override {
+  void operator()(tenscas::inner_product_wrapper const &v) override {
     if (auto fn = projector_short_circuit_fn(v)) {
       auto rhs = apply(v.expr_rhs());
       m_result = register_temp(std::string{"tmech::"} + fn + "(" + rhs + ")");
@@ -385,7 +385,7 @@ public:
   // applies as an element-wise product on the flattened buffer. That's an
   // unusual semantic for `tensor_mul` and no shipping recipe uses it; we
   // throw with a clear pointer rather than guess at the emit shape.
-  void operator()(cas::tensor_mul const &v) override {
+  void operator()(tenscas::tensor_mul const &v) override {
     if (v.coeff().is_valid()) {
       throw std::runtime_error(
           "TensorCodeEmit: tensor_mul with a coeff() (element-wise product on "
@@ -423,8 +423,8 @@ public:
   // unrolling of `inner_product<sequence<r>, sequence<1>>` repeated N times,
   // which requires a compile-time-known integer exponent. We defer that
   // until a recipe needs it.
-  void operator()(cas::tensor_pow const &v) override {
-    // numsim-cas refuses non-rank-2 powers at construction; this is a backstop.
+  void operator()(tenscas::tensor_pow const &v) override {
+    // TensCAS refuses non-rank-2 powers at construction; this is a backstop.
     if (v.rank() != 2) {
       throw std::runtime_error(std::format(
           "TensorCodeEmit: tensor_pow of rank {} is not yet supported. "
@@ -442,7 +442,7 @@ public:
   // The classic special case is transpose (`indices == {2, 1}` for rank-2),
   // but arbitrary permutations of any rank are supported by both sides.
   // cas stores indices 0-based; tmech::basis_change expects 1-based.
-  void operator()(cas::permute_indices_wrapper const &v) override {
+  void operator()(tenscas::permute_indices_wrapper const &v) override {
     if (auto o = permuted_rank2_outer(v)) {
       m_result = register_temp(emit_rank2_outer(*o));
       return;
@@ -463,7 +463,7 @@ public:
   // header. We accept the t2s callback at construction time to break the
   // include cycle without leaving room for a runtime "callback unset"
   // case — the constructor signature guarantees the bridge is wired.
-  void operator()(cas::tensor_to_scalar_with_tensor_mul const &v) override {
+  void operator()(tenscas::tensor_to_scalar_with_tensor_mul const &v) override {
     auto lhs = apply(v.expr_lhs());
     auto rhs = m_t2s_apply(v.expr_rhs());
     m_result =
@@ -476,17 +476,17 @@ public:
   // `inv` needs explicit contraction-index sequences (e.g.
   // `tmech::inv<tmech::sequence<1,2>, tmech::sequence<3,4>>(A)` for the
   // natural rank-4 inverse). That index pair is a property of the
-  // tensor's algebraic structure and is being added to `cas::tensor_inv`
-  // upstream — see NumSim-Stack/numsim-cas#248 (decision: Option A,
-  // landing in a future numsim-cas release). Once the accessor is
+  // tensor's algebraic structure and is being added to `tenscas::tensor_inv`
+  // upstream — see NumSim-Stack/NumSim-TensCAS#248 (decision: Option A,
+  // landing in a future TensCAS release). Once the accessor is
   // available, this emit case reads it and produces the templated
   // `tmech::inv<sequence<...>, sequence<...>>(...)` form; the rank-2
   // path below is unchanged. Local follow-up: #43.
-  void operator()(cas::tensor_inv const &v) override {
+  void operator()(tenscas::tensor_inv const &v) override {
     if (v.rank() != 2) {
       throw std::runtime_error(std::format(
           "TensorCodeEmit: tensor_inv of rank {} is not yet supported. "
-          "Use rank-2 tensors, or track NumSim-Stack/numsim-cas#248 for "
+          "Use rank-2 tensors, or track NumSim-Stack/NumSim-TensCAS#248 for "
           "rank-4 support landing upstream.",
           v.rank()));
     }
@@ -512,23 +512,23 @@ public:
   // combinations — the isotropic value Σf(λ)E and the tangent
   // Σ[f;λ_i,λ_j]E_i⊙E_j — which is what differentiation actually emits; the
   // sums are well defined at coalescence.
-  void operator()(cas::tensor_eigenprojection const &v) override {
+  void operator()(tenscas::tensor_eigenprojection const &v) override {
     auto const vec = eigenvector_ref(v.expr(), v.index());
     m_result = register_temp("tmech::otimes(" + vec + ", " + vec + ")");
   }
 
   // n_i(A), the i-th eigenvector (rank-1). Same degeneracy caveat as
   // eigenprojection above.
-  void operator()(cas::tensor_eigenvector const &v) override {
+  void operator()(tenscas::tensor_eigenvector const &v) override {
     m_result = register_temp(eigenvector_ref(v.expr(), v.index()));
   }
 
   // f(A) = Σ_i f(λ_i) E_i, the primal isotropic tensor function value, with
   // E_i = n_i ⊗ n_i. f ∈ {log, exp, sqrt} maps directly to the std function of
   // the same name applied to each eigenvalue.
-  void operator()(cas::tensor_isotropic_function const &v) override {
+  void operator()(tenscas::tensor_isotropic_function const &v) override {
     auto const decomp = decomposition_of(v.expr());
-    std::string const fn = "std::" + std::string(cas::name(v.kind()));
+    std::string const fn = "std::" + std::string(tenscas::name(v.kind()));
     std::string acc;
     for (std::size_t i = 0; i < v.dim(); ++i) {
       auto const idx = std::to_string(i);
@@ -582,11 +582,11 @@ public:
 
 private:
   struct Rank2Outer {
-    cas::expression_holder<cas::tensor_expression> lhs, rhs;
+    tenscas::expression_holder<tenscas::tensor_expression> lhs, rhs;
     std::array<std::size_t, 4> pos;
   };
 
-  static auto rank2_outer(cas::outer_product_wrapper const &v)
+  static auto rank2_outer(tenscas::outer_product_wrapper const &v)
       -> std::optional<Rank2Outer> {
     auto const &il = v.indices_lhs().indices();
     auto const &ir = v.indices_rhs().indices();
@@ -597,7 +597,7 @@ private:
     return Rank2Outer{v.expr_lhs(), v.expr_rhs(), {il[0], il[1], ir[0], ir[1]}};
   }
 
-  static auto rank2_outer(cas::simple_outer_product const &v)
+  static auto rank2_outer(tenscas::simple_outer_product const &v)
       -> std::optional<Rank2Outer> {
     auto const &c = v.data();
     if (c.size() != 2 || c[0].get().rank() != 2 || c[1].get().rank() != 2) {
@@ -608,18 +608,18 @@ private:
 
   // A rank-4 basis_change of a rank-2 ⊗ rank-2 outer product, folded into it.
   // The rank-4 identity counts as one: it is emitted as otimesu(I, I).
-  static auto permuted_rank2_outer(cas::permute_indices_wrapper const &v)
+  static auto permuted_rank2_outer(tenscas::permute_indices_wrapper const &v)
       -> std::optional<Rank2Outer> {
     if (v.indices().indices().size() != 4) {
       return std::nullopt;
     }
     std::optional<Rank2Outer> inner;
-    if (cas::is_same<cas::outer_product_wrapper>(v.expr())) {
-      inner = rank2_outer(v.expr().template get<cas::outer_product_wrapper>());
-    } else if (cas::is_same<cas::simple_outer_product>(v.expr())) {
-      inner = rank2_outer(v.expr().template get<cas::simple_outer_product>());
-    } else if (cas::is_same<cas::identity_tensor>(v.expr())) {
-      auto const I = cas::make_expression<cas::identity_tensor>(
+    if (tenscas::is_same<tenscas::outer_product_wrapper>(v.expr())) {
+      inner = rank2_outer(v.expr().template get<tenscas::outer_product_wrapper>());
+    } else if (tenscas::is_same<tenscas::simple_outer_product>(v.expr())) {
+      inner = rank2_outer(v.expr().template get<tenscas::simple_outer_product>());
+    } else if (tenscas::is_same<tenscas::identity_tensor>(v.expr())) {
+      auto const I = tenscas::make_expression<tenscas::identity_tensor>(
           v.expr().get().dim(), std::size_t{2});
       inner = Rank2Outer{I, I, {0, 2, 1, 3}};
     }
@@ -646,7 +646,7 @@ private:
   // Emit (once per argument) the shared decomposition of `arg` and return the
   // temporary's name. All spectral quantities over `arg` reuse it.
   auto
-  decomposition_of(cas::expression_holder<cas::tensor_expression> const &arg)
+  decomposition_of(tenscas::expression_holder<tenscas::tensor_expression> const &arg)
       -> std::string {
     auto const a = apply(arg);
     return emit_shared_decomposition(m_ctx, a, arg.get().dim());
@@ -654,7 +654,7 @@ private:
 
   // C++ expression for the i-th ascending eigenvector of `arg`.
   auto
-  eigenvector_ref(cas::expression_holder<cas::tensor_expression> const &arg,
+  eigenvector_ref(tenscas::expression_holder<tenscas::tensor_expression> const &arg,
                   std::size_t index) -> std::string {
     return decomposition_of(arg) + ".eigenvectors[" + std::to_string(index) +
            "]";
@@ -663,8 +663,8 @@ private:
   // Ternary lowering shared by the scalar- and t2s-condition if_then_else.
   void emit_if_then_else(
       std::string const &cond,
-      cas::expression_holder<cas::tensor_expression> const &then_expr,
-      cas::expression_holder<cas::tensor_expression> const &else_expr,
+      tenscas::expression_holder<tenscas::tensor_expression> const &then_expr,
+      tenscas::expression_holder<tenscas::tensor_expression> const &else_expr,
       std::size_t dim, std::size_t rank) {
     auto then_branch = apply(then_expr);
     auto else_branch = apply(else_expr);
@@ -687,8 +687,8 @@ private:
     return is_single_token(s) ? s : "(" + s + ")";
   }
 
-  // Render a cas::sequence (0-based) as a 1-based tmech::sequence<...>.
-  static auto tmech_sequence_str(cas::sequence const &s) -> std::string {
+  // Render a tenscas::sequence (0-based) as a 1-based tmech::sequence<...>.
+  static auto tmech_sequence_str(tenscas::sequence const &s) -> std::string {
     std::ostringstream os;
     os << "tmech::sequence<";
     bool first = true;
@@ -723,19 +723,19 @@ private:
   // M2 (#48): the (perm, trace) → kind mapping lives in
   // `classify_projector`; we just map the kind to a unary op name here.
   static auto
-  projector_short_circuit_fn(cas::inner_product_wrapper const &v) -> const
+  projector_short_circuit_fn(tenscas::inner_product_wrapper const &v) -> const
       char * {
-    if (v.indices_lhs() != cas::sequence{3, 4} ||
-        v.indices_rhs() != cas::sequence{1, 2}) {
+    if (v.indices_lhs() != tenscas::sequence{3, 4} ||
+        v.indices_rhs() != tenscas::sequence{1, 2}) {
       return nullptr;
     }
     if (v.expr_rhs().get().rank() != 2) {
       return nullptr;
     }
-    if (!cas::is_same<cas::tensor_projector>(v.expr_lhs())) {
+    if (!tenscas::is_same<tenscas::tensor_projector>(v.expr_lhs())) {
       return nullptr;
     }
-    auto const &proj = v.expr_lhs().template get<cas::tensor_projector>();
+    auto const &proj = v.expr_lhs().template get<tenscas::tensor_projector>();
     if (proj.acts_on_rank() != 2) {
       return nullptr;
     }

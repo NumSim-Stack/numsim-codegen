@@ -10,10 +10,10 @@ material_instance decay(bool switching = false) {
   auto k = m.add_parameter("k", 1.7);
   auto t = m.add_scalar_input("temperature");
   auto x = m.add_scalar_state_variable(
-      "x", cas::make_expression<cas::scalar_constant>(1.));
+      "x", tenscas::make_expression<tenscas::scalar_constant>(1.));
   auto rate = t - k * x.current;
   if (switching)
-    rate = t - cas::abs(k * x.current);
+    rate = t - tenscas::abs(k * x.current);
   m.add_scalar_evolution_equation(x, rate);
   m.add_output("response", 2 * x.current + t);
   return {"solid", m, {{"temperature", {"T"}}}, "point"};
@@ -68,7 +68,7 @@ TEST(IntegrationPlan, DerivativesUseTheSelectedUpdateAtFixedHistory) {
   ASSERT_EQ(p.blocks.size(), 3u);
   EXPECT_EQ(p.blocks[0].scheme, "backward-euler");
   EXPECT_EQ(p.blocks[1].scheme, "forward-euler");
-  cas::scalar_evaluator<double> ev;
+  tenscas::scalar_evaluator<double> ev;
   ev.set(std::get<scalar>(p.state.at({"solid", "dt"})), 0.2);
   ev.set(std::get<scalar>(p.state.at({"other", "dt"})), 0.3);
   auto eval = [&](std::size_t n) {
@@ -81,7 +81,7 @@ TEST(IntegrationPlan, DerivativesUseTheSelectedUpdateAtFixedHistory) {
 
 TEST(IntegrationPlan, GroupOverridesAreTransitiveAndCanonical) {
   ConstitutiveModel m("Groups");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.);
   auto a = m.add_scalar_state_variable("a", zero);
   auto b = m.add_scalar_state_variable("b", zero);
   auto c = m.add_scalar_state_variable("c", zero);
@@ -138,7 +138,7 @@ TEST(IntegrationPlan, GroupOverridesAreTransitiveAndCanonical) {
 TEST(IntegrationPlan, MixedDerivativesUseTheSameHistoryAndMethodsAsTheKernel) {
   ConstitutiveModel m("Mixed");
   auto t = m.add_scalar_input("temperature");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.);
   auto x = m.add_scalar_state_variable("x", zero);
   auto y = m.add_scalar_state_variable("y", zero);
   auto z = m.add_scalar_state_variable("z", zero);
@@ -154,7 +154,7 @@ TEST(IntegrationPlan, MixedDerivativesUseTheSameHistoryAndMethodsAsTheKernel) {
       derivative_request{"solid", "response", "T"}};
   auto p = plan_derivatives(std::array{i}, requests);
   EXPECT_EQ(p.blocks[0].scheme, "mixed");
-  cas::scalar_evaluator<double> ev;
+  tenscas::scalar_evaluator<double> ev;
   ev.set(std::get<scalar>(p.state.at({"solid", "dt"})), 0.2);
   ev.set(std::get<scalar>(p.state.at({"solid", "y_old"})), 3.);
   auto response = [](double u) {
@@ -215,8 +215,8 @@ TEST(IntegrationPlan, DiscreteResidualBypassesTimeDiscretization) {
   ConstitutiveModel m("Return");
   auto E = m.add_tensor_input("strain", 3, 2);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.));
-  m.add_scalar_residual_equation(z, z.current - z.previous - cas::trace(E));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.));
+  m.add_scalar_residual_equation(z, z.current - z.previous - tenscas::trace(E));
   material_instance i{"return", m, {{"strain", {"E", 3, 2}}}, "ip"};
   auto p = resolve_integration(i);
   EXPECT_EQ(p.scheme, "discrete-residual");

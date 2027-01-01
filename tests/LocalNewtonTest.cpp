@@ -14,7 +14,7 @@
 #include <numsim_codegen/passes/pass_tags.h>
 #include <numsim_codegen/passes/symbol_validation_pass.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
 
 #include <gtest/gtest.h>
 
@@ -25,7 +25,7 @@ namespace numsim::codegen {
 
 namespace {
 auto build_hardening_newton(NewtonOptions opts = {}) -> ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Hardening");
   auto K = m.add_parameter("K", 1.0);
   auto alpha =
@@ -150,7 +150,7 @@ TEST(LocalNewton, FailurePolicyThrowEmitsThrowScalar) {
 // `alpha_converged` (which the flag would otherwise reuse) must mangle the
 // scaffolding prefix, mirroring the coupled path.
 TEST(LocalNewton, ScalarScaffoldingAvoidsCollisionWithUserSymbol) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Collide");
   auto K = m.add_parameter("K", 1.0);
   auto bad = m.add_scalar_input("alpha_converged"); // clashes with the flag
@@ -196,7 +196,7 @@ TEST(LocalNewton, ToleranceLiteralRoundTripsExactly) {
 TEST(LocalNewton, DefaultPipelineStillEmitsResidualJacobianOutputs) {
   // Without enable_local_newton, the external-driver shape is unchanged:
   // R/J outputs present, no loop.
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Hardening");
   auto K = m.add_parameter("K", 1.0);
   auto alpha =
@@ -210,7 +210,7 @@ TEST(LocalNewton, DefaultPipelineStillEmitsResidualJacobianOutputs) {
 }
 
 TEST(LocalNewton, MultipleEvolutionEquationsGetSeparateLoops) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Multi");
   auto K = m.add_parameter("K", 1.0);
   auto a = m.add_scalar_state_variable("a", make_expression<scalar_constant>(0.0));
@@ -235,7 +235,7 @@ TEST(LocalNewton, MultipleEvolutionEquationsGetSeparateLoops) {
 // independent scalar reciprocals.
 namespace {
 auto build_coupled_pair() -> ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Coupled");
   auto K = m.add_parameter("K", 1.0);
   auto a = m.add_scalar_state_variable("a", make_expression<scalar_constant>(0.0));
@@ -341,7 +341,7 @@ TEST(LocalNewton, CoupledMooseWrapsEigenInIgnoreWarnings) {
 // was unlocked — a symmetric fixture + a bare `-K` substring can't catch a
 // transpose. Use distinct off-diagonal coefficients and pin their order.
 TEST(LocalNewton, CoupledJacobianFillIsRowMajorOriented) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Asym");
   auto K = m.add_parameter("K", 1.0);
   auto C = m.add_parameter("C", 2.0);
@@ -364,7 +364,7 @@ TEST(LocalNewton, CoupledJacobianFillIsRowMajorOriented) {
 
 // PR #83 review F4: transitive coupling — a→b, b→c, c→a forms ONE 3×3 system.
 TEST(LocalNewton, CoupledTransitiveChainFormsOneSystem) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Chain");
   auto K = m.add_parameter("K", 1.0);
   auto a = m.add_scalar_state_variable("a", make_expression<scalar_constant>(0.0));
@@ -382,7 +382,7 @@ TEST(LocalNewton, CoupledTransitiveChainFormsOneSystem) {
 // PR #83 review F4: a coupled pair AND an independent equation in one recipe —
 // the pair is a 2×2 Eigen system, the independent one a scalar-reciprocal loop.
 TEST(LocalNewton, CoupledAndIndependentCoexist) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Mixed");
   auto K = m.add_parameter("K", 1.0);
   auto a = m.add_scalar_state_variable("a", make_expression<scalar_constant>(0.0));
@@ -402,7 +402,7 @@ TEST(LocalNewton, CoupledAndIndependentCoexist) {
 // PR #83 review (MAJOR): a system-local must not collide with another unknown.
 // Unknowns {a, a_r}: the residual vector must NOT be named `a_r` (the iterate).
 TEST(LocalNewton, CoupledPrefixAvoidsCollisionWithOtherUnknown) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Clash");
   auto K = m.add_parameter("K", 1.0);
   auto a = m.add_scalar_state_variable("a", make_expression<scalar_constant>(0.0));
@@ -419,7 +419,7 @@ TEST(LocalNewton, CoupledPrefixAvoidsCollisionWithOtherUnknown) {
 }
 
 TEST(LocalNewton, UncoupledRecipeEmitsNoEigenInclude) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Indep");
   auto K = m.add_parameter("K", 1.0);
   auto a = m.add_scalar_state_variable("a", make_expression<scalar_constant>(0.0));

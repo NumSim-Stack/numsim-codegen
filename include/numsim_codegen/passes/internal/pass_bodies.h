@@ -136,11 +136,11 @@ inline void SymbolValidationPass::run(PassContext &pctx) {
           using T = std::decay_t<decltype(e)>;
           if constexpr (std::is_same_v<
                             T,
-                            cas::expression_holder<cas::scalar_expression>>) {
+                            tenscas::expression_holder<tenscas::scalar_expression>>) {
             lc.collect_scalar(e);
           } else if constexpr (
-              std::is_same_v<T, cas::expression_holder<
-                                    cas::tensor_to_scalar_expression>>) {
+              std::is_same_v<T, tenscas::expression_holder<
+                                    tenscas::tensor_to_scalar_expression>>) {
             lc.collect_t2s(e); // #142: scalar-from-tensor output
           } else {
             lc.collect_tensor(e);
@@ -228,7 +228,7 @@ inline void TensorSpaceConsistencyPass::run(PassContext &pctx) {
     auto const &t = expr.get();
     auto const &space_opt = t.space();
     if (space_opt.has_value() && role_ptr->is_symmetric) {
-      if (std::holds_alternative<cas::Skew>(space_opt->perm)) {
+      if (std::holds_alternative<tenscas::Skew>(space_opt->perm)) {
         throw std::runtime_error(std::format(
             "ConstitutiveModel '{}': tensor symbol '{}' is declared with "
             "role '{}' (is_symmetric=true) but its tensor_space annotation "
@@ -284,7 +284,7 @@ inline void TimeIntegrationPass::run(PassContext &pctx) {
 }
 
 // Phase 3a-1 (issue #70): symbolic-Jacobian emission. For each
-// evolution equation, computes `J = ∂R/∂α` via `cas::diff()` and adds
+// evolution equation, computes `J = ∂R/∂α` via `tenscas::diff()` and adds
 // it as a `<sv>_jacobian` output. Runs AFTER TimeIntegrationPass (the
 // residual outputs must already be synthesised) and BEFORE CodeEmitPass.
 //
@@ -321,12 +321,12 @@ inline void LocalJacobianPass::run(PassContext &pctx) {
 //
 //     dσ/dε = ∂σ/∂ε  +  Σ_i (∂σ/∂x_i)·(dx_i/dε) ,   dx_i/dε = −(1/J_i)·∂R_i/∂ε
 //
-// The explicit term ∂σ/∂ε is emitted via cas::diff(tensor, tensor). The
+// The explicit term ∂σ/∂ε is emitted via tenscas::diff(tensor, tensor). The
 // implicit correction is provably zero with the current scalar-residual Newton
 // machinery (∂R_i/∂ε ≡ 0 because a scalar_expression residual cannot depend on
 // a tensor — see the static_assert below), so the exact tangent is ∂σ/∂ε. The
 // correction assembly is staged behind NUMSIM_CODEGEN_HAVE_DIFF_TENSOR_WRT_SCALAR
-// for when strain-coupled (t2s) residuals + numsim-cas#275 land — see
+// for when strain-coupled (t2s) residuals + TensCAS#275 land — see
 // internal/algorithmic_tangent.h.
 //
 // **Ordering (PR #80 review, finding 1).** This pass requires only the
@@ -349,11 +349,11 @@ inline void AlgorithmicTangentPass::run(PassContext &pctx) {
   // first. A convention in comments is not enough; this makes it enforced.
   static_assert(
       std::is_same_v<decltype(NewtonSegment::residual),
-                     cas::expression_holder<cas::scalar_expression>>,
+                     tenscas::expression_holder<tenscas::scalar_expression>>,
       "NewtonSegment.residual is no longer scalar-typed: AlgorithmicTangentPass "
       "emits only the explicit term ∂σ/∂ε, which is the exact consistent "
       "tangent ONLY for a strain-independent (scalar) residual. Add the "
-      "implicit-correction completeness guard (numsim-cas#275) before widening "
+      "implicit-correction completeness guard (TensCAS#275) before widening "
       "this type — see internal/algorithmic_tangent.h.");
 
   auto &model_mut = pctx.model.require_mutable_model("AlgorithmicTangentPass");
@@ -389,7 +389,7 @@ inline void AlgorithmicTangentPass::run(PassContext &pctx) {
   // is no name → expression index.
   auto resolve_wrt_input =
       [&](std::string const &nm)
-      -> std::expected<cas::expression_holder<cas::tensor_expression> const *,
+      -> std::expected<tenscas::expression_holder<tenscas::tensor_expression> const *,
                        WrtInputError> {
     auto const decl = find_tensor_symbol(pctx, nm);
     if (!decl) {
@@ -417,7 +417,7 @@ inline void AlgorithmicTangentPass::run(PassContext &pctx) {
 
   for (auto const &spec : pending) {
     // Resolve the stress output σ — must be an existing tensor output.
-    cas::expression_holder<cas::tensor_expression> const *sigma = nullptr;
+    tenscas::expression_holder<tenscas::tensor_expression> const *sigma = nullptr;
     for (auto const &o : model_mut.outputs()) {
       if (o.name == spec.of_output) {
         if (o.kind != OutputDecl::Kind::Tensor) {
@@ -426,7 +426,7 @@ inline void AlgorithmicTangentPass::run(PassContext &pctx) {
               "which is not a tensor output — dσ/dε needs a tensor σ.",
               spec.name, spec.of_output));
         }
-        sigma = &std::get<cas::expression_holder<cas::tensor_expression>>(
+        sigma = &std::get<tenscas::expression_holder<tenscas::tensor_expression>>(
             o.expr);
         break;
       }
@@ -462,21 +462,21 @@ inline void AlgorithmicTangentPass::run(PassContext &pctx) {
           spec.name, spec.wrt_input, why));
     }
 
-    // Explicit term: ∂σ/∂ε (rank-4). Real cas::diff — no upstream dependency.
-    auto tangent = cas::diff(*sigma, **eps);
+    // Explicit term: ∂σ/∂ε (rank-4). Real tenscas::diff — no upstream dependency.
+    auto tangent = tenscas::diff(*sigma, **eps);
 
 #ifdef NUMSIM_CODEGEN_HAVE_DIFF_TENSOR_WRT_SCALAR
     // Implicit correction Σ_i (−1/J_i)·(∂σ/∂x_i)·(∂R_i/∂ε). Only meaningful
     // once NewtonSegment carries a strain-coupled (t2s) residual so that
     // ∂R_i/∂ε ≠ 0; with the scalar-residual machinery this loop is a no-op.
-    // ∂σ/∂x_i is taken through the diff(tensor, scalar) seam (numsim-cas#275).
+    // ∂σ/∂x_i is taken through the diff(tensor, scalar) seam (TensCAS#275).
     for ([[maybe_unused]] auto const &seg : pctx.newton_segments) {
       // Placeholder typed so this staged block compiles cleanly as a no-op
-      // when the macro is flipped on — leaving ONLY the seam (cas::diff in
+      // when the macro is flipped on — leaving ONLY the seam (tenscas::diff in
       // internal/algorithmic_tangent.h) as the actual gap to implement. The
       // scalar variable for seg.state_var_name is resolved via the same
       // tensor/scalar symbol maps used above.
-      [[maybe_unused]] cas::expression_holder<cas::scalar_expression> const *x =
+      [[maybe_unused]] tenscas::expression_holder<tenscas::scalar_expression> const *x =
           nullptr;
       // TODO(3b-1 strain-coupled): build dR_i/dε (diff of a t2s residual
       // w.r.t. ε), dσ/dx_i = detail::diff_tensor_wrt_scalar(*sigma, *x), and
@@ -558,7 +558,7 @@ inline void LocalNewtonLoweringPass::run(PassContext &pctx) {
         sys.jacobian[i].reserve(members.size());
         for (std::size_t j = 0; j < members.size(); ++j) {
           sys.jacobian[i].push_back(
-              cas::diff(be[members[i]].residual, be[members[j]].cur_expr));
+              tenscas::diff(be[members[i]].residual, be[members[j]].cur_expr));
         }
       }
       pctx.newton_systems.push_back(std::move(sys));
@@ -659,11 +659,11 @@ inline void CodeEmitPass::run(PassContext &pctx) {
           using T = std::decay_t<decltype(e)>;
           if constexpr (std::is_same_v<
                             T,
-                            cas::expression_holder<cas::scalar_expression>>) {
+                            tenscas::expression_holder<tenscas::scalar_expression>>) {
             return pipeline.scalar().apply(e);
           } else if constexpr (
-              std::is_same_v<T, cas::expression_holder<
-                                    cas::tensor_to_scalar_expression>>) {
+              std::is_same_v<T, tenscas::expression_holder<
+                                    tenscas::tensor_to_scalar_expression>>) {
             return pipeline.t2s().apply(e); // #142: scalar-from-tensor output
           } else {
             return pipeline.tensor().apply(e);

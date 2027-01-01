@@ -15,13 +15,13 @@
 // passes pick up the change for free.
 //
 // Carries `cur_expr` alongside the synthesized residual so LJP can call
-// `cas::diff` on the same DAG without re-resolving the state-variable
+// `tenscas::diff` on the same DAG without re-resolving the state-variable
 // handle.
 namespace numsim::codegen::detail {
 
 struct BackwardEulerResidual {
-  cas::expression_holder<cas::scalar_expression> residual;
-  cas::expression_holder<cas::scalar_expression> cur_expr;
+  tenscas::expression_holder<tenscas::scalar_expression> residual;
+  tenscas::expression_holder<tenscas::scalar_expression> cur_expr;
 };
 
 // Takes the recipe by `const &` (helper only reads); mutation happens
@@ -39,9 +39,9 @@ inline auto build_backward_euler_residual(
   // `add_scalar_evolution_equation` → `ensure_dt_symbol_registered_`
   // so the lookup must succeed if the recipe was built through the
   // public API.
-  cas::expression_holder<cas::scalar_expression> dt_expr;
-  cas::expression_holder<cas::scalar_expression> cur_expr;
-  cas::expression_holder<cas::scalar_expression> old_expr;
+  tenscas::expression_holder<tenscas::scalar_expression> dt_expr;
+  tenscas::expression_holder<tenscas::scalar_expression> cur_expr;
+  tenscas::expression_holder<tenscas::scalar_expression> old_expr;
   auto const &cur_name = model.symbols()[sv.current_symbol_idx].name;
   auto const &old_name = model.symbols()[sv.old_symbol_idx].name;
   for (auto const &[name, h] : model.scalar_symbol_map()) {
@@ -76,11 +76,11 @@ inline auto build_backward_euler_residual(
 }
 
 // Issue #73 (option 2): the Jacobian sibling. Computes `∂R/∂α` for the
-// backward-Euler residual via `cas::diff`. Kept a free function rather
+// backward-Euler residual via `tenscas::diff`. Kept a free function rather
 // than a field on `BackwardEulerResidual` so:
 //   * TimeIntegrationPass (residual only) never pays for a diff it
 //     doesn't use,
-//   * the `cas::diff` call stays explicit at the consumer's seam, and
+//   * the `tenscas::diff` call stays explicit at the consumer's seam, and
 //   * Phase 3a-2's LocalNewtonLoweringPass + Phase 4's per-row Jacobian
 //     assembly (`..._jacobian_row`) reuse the SAME resolved `cur_expr`
 //     the residual already carries — no second symbol-map walk.
@@ -89,8 +89,8 @@ inline auto build_backward_euler_residual(
 // differentiation variable come from one source; this is what keeps the
 // residual and the Jacobian on the same DAG for a given call.
 inline auto build_backward_euler_jacobian(BackwardEulerResidual const &be)
-    -> cas::expression_holder<cas::scalar_expression> {
-  return cas::diff(be.residual, be.cur_expr);
+    -> tenscas::expression_holder<tenscas::scalar_expression> {
+  return tenscas::diff(be.residual, be.cur_expr);
 }
 
 } // namespace numsim::codegen::detail

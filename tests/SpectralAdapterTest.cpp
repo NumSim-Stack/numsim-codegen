@@ -3,8 +3,8 @@
 
 #include <tmech/tmech.h>
 
-#include <numsim_cas/tensor/data/tensor_data_isotropic.h>
-#include <numsim_cas/tensor/isotropic_kind.h>
+#include <numsim_tenscas/tensor/data/tensor_data_isotropic.h>
+#include <numsim_tenscas/tensor/isotropic_kind.h>
 
 #include <gtest/gtest.h>
 
@@ -19,14 +19,14 @@ namespace {
 
 struct KindPair {
   tmech::isotropic_function_kind tmech_kind;
-  cas::isotropic_kind cas_kind;
+  tenscas::isotropic_kind cas_kind;
   const char *name;
 };
 
 const KindPair kinds[] = {
-    {tmech::isotropic_function_kind::log, cas::isotropic_kind::log, "log"},
-    {tmech::isotropic_function_kind::exp, cas::isotropic_kind::exp, "exp"},
-    {tmech::isotropic_function_kind::sqrt, cas::isotropic_kind::sqrt, "sqrt"},
+    {tmech::isotropic_function_kind::log, tenscas::isotropic_kind::log, "log"},
+    {tmech::isotropic_function_kind::exp, tenscas::isotropic_kind::exp, "exp"},
+    {tmech::isotropic_function_kind::sqrt, tenscas::isotropic_kind::sqrt, "sqrt"},
 };
 
 // Compare emitted-call API with the evaluator adapter for each point multiset.
@@ -35,7 +35,7 @@ void expect_agree(std::array<double, N> pts, const char *label) {
   for (auto const &k : kinds) {
     const double got = tmech::confluent_divided_difference(k.tmech_kind, pts);
     std::vector<double> v(pts.begin(), pts.end());
-    const double ref = cas::iso_detail::confluent_dd(k.cas_kind, v);
+    const double ref = tenscas::iso_detail::confluent_dd(k.cas_kind, v);
     const double scale = std::max(1.0, std::abs(ref));
     EXPECT_NEAR(got, ref, 1e-12 * scale)
         << "kind=" << k.name << " case=" << label << " N=" << N;

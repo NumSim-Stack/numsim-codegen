@@ -2,12 +2,12 @@
 #include <numsim_codegen/targets/calculix_external.h>
 #include <numsim_codegen/targets/target_factory.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/identity_tensor.h>
-#include <numsim_cas/tensor/operators/tensor_to_scalar/tensor_to_scalar_with_tensor_mul.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_trace.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/identity_tensor.h>
+#include <numsim_tenscas/tensor/operators/tensor_to_scalar/tensor_to_scalar_with_tensor_mul.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_trace.h>
 
 #include <gtest/gtest.h>
 
@@ -17,7 +17,7 @@ namespace {
 
 // Isotropic linear elasticity with its tangent: the supported stateless shape.
 auto build_full_elastic(std::string name = "LinearElastic") -> ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m(std::move(name));
   auto lambda = m.add_parameter("lambda", 1.0);
   auto mu = m.add_parameter("mu", 0.5);
@@ -37,7 +37,7 @@ auto build_full_elastic(std::string name = "LinearElastic") -> ConstitutiveModel
 
 // A non-symmetric F input: abq_std would silently truncate its skew part.
 auto build_deformation_gradient_recipe() -> ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("DefGrad");
   auto mu = m.add_parameter("mu", 0.5);
   auto F = m.add_tensor_input("F", 3, 2, roles::DeformationGradient);
@@ -108,7 +108,7 @@ TEST(CalculiXTarget, FactorySelector) {
 // ── Scope guards (stateless linear-elastic first cut) ────────────────────────
 
 TEST(CalculiXTarget, RejectsMissingConsistentTangent) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   CalculiXExternalTarget target;
   ConstitutiveModel m("NoTangent");
   auto mu = m.add_parameter("mu", 0.5);
@@ -119,7 +119,7 @@ TEST(CalculiXTarget, RejectsMissingConsistentTangent) {
 }
 
 TEST(CalculiXTarget, RejectsScalarInput) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   CalculiXExternalTarget target;
   ConstitutiveModel m("WithScalarInput");
   auto mu = m.add_parameter("mu", 0.5);
@@ -132,7 +132,7 @@ TEST(CalculiXTarget, RejectsScalarInput) {
 }
 
 TEST(CalculiXTarget, RejectsMultipleTensorInputs) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   CalculiXExternalTarget target;
   ConstitutiveModel m("TwoTensorInputs");
   auto mu = m.add_parameter("mu", 0.5);
@@ -147,7 +147,7 @@ TEST(CalculiXTarget, RejectsMultipleTensorInputs) {
 }
 
 TEST(CalculiXTarget, RejectsMultipleTensorOutputs) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   CalculiXExternalTarget target;
   ConstitutiveModel m("TwoOutputs");
   auto mu = m.add_parameter("mu", 0.5);
@@ -168,7 +168,7 @@ TEST(CalculiXTarget, RejectsNonSymmetricTensorInput) {
 }
 
 TEST(CalculiXTarget, RejectsStateVariable) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   CalculiXExternalTarget target;
   ConstitutiveModel m("WithState");
   auto K = m.add_parameter("K", 1.0);
@@ -191,7 +191,7 @@ TEST(CalculiXTarget, RejectsEmptyLibraryName) {
 
 // The native hook is 3D only: a 2D recipe would be fed 6 components.
 TEST(CalculiXTarget, RejectsNon3DRecipe) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   CalculiXExternalTarget target;
   ConstitutiveModel m("Plane");
   auto mu = m.add_parameter("mu", 0.5);
@@ -226,7 +226,7 @@ TEST(CalculiXTarget, RejectsLibraryNamesCcxReadsAsInterfacePrefix) {
 
 // The emitted internals live under `ncg_`; recipe identifiers must not.
 TEST(CalculiXTarget, RejectsReservedPrefixIdentifier) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   CalculiXExternalTarget target;
   ConstitutiveModel m("Reserved");
   auto p = m.add_parameter("ncg_mprops", 0.5);

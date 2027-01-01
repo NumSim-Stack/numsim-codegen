@@ -7,7 +7,7 @@
 #include <numsim_codegen/matlaw/build_model.h>
 #include <numsim_codegen/targets/numsim_material.h>
 
-#include <numsim_cas/numsim_cas.h>
+#include <numsim_tenscas/numsim_tenscas.h>
 
 #include <cmath>
 #include <map>
@@ -55,13 +55,13 @@ void expect_well_behaved(std::string const &text, bool build) {
 class valued_leaves final : public detail::leaf_source {
 public:
   detail::scalar_h parameter(matlaw::parameter const &p) override {
-    auto symbol = cas::make_expression<cas::scalar>("p_" + p.name);
+    auto symbol = tenscas::make_expression<tenscas::scalar>("p_" + p.name);
     m_evaluator.set_scalar(symbol, p.default_value);
     return symbol;
   }
   detail::tensor_h input() override {
-    auto symbol = cas::make_expression<cas::tensor>("F", 3, 2);
-    auto data = std::make_shared<cas::tensor_data<double, 3, 2>>();
+    auto symbol = tenscas::make_expression<tenscas::tensor>("F", 3, 2);
+    auto data = std::make_shared<tenscas::tensor_data<double, 3, 2>>();
     static constexpr double gradient[9] = {1.10, 0.02,  -0.03, 0.04, 0.95,
                                            0.05, -0.01, 0.03,  1.07};
     std::copy(std::begin(gradient), std::end(gradient), data->raw_data());
@@ -73,7 +73,7 @@ public:
   double value(detail::t2s_h const &energy) { return m_evaluator.apply(energy); }
 
 private:
-  cas::tensor_to_scalar_evaluator<double> m_evaluator;
+  tenscas::tensor_to_scalar_evaluator<double> m_evaluator;
 };
 
 // tr(F) of the gradient above.
@@ -145,7 +145,7 @@ TEST(MatlawBuild, ModelOfTheNeoHookeExample) {
 
 // A law as text and the same energy as a C++ recipe generate the same code.
 TEST(MatlawBuild, TextAndRecipeEmitTheSameMaterial) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   auto const built = build_model(expect_ok(
       "matlaw 1\nname Same\nkinematics finite_strain\n"
       "parameter mu = 4 doc \"shear modulus\"\nparameter lambda = 7.5\n"

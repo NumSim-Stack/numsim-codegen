@@ -2,7 +2,7 @@
 #include "scalar_history_fixture.h"
 
 #include <gtest/gtest.h>
-#include <numsim_cas/scalar/visitors/scalar_evaluator.h>
+#include <numsim_tenscas/scalar/visitors/scalar_evaluator.h>
 
 #include <array>
 #include <cmath>
@@ -125,7 +125,7 @@ TEST(CompileCheckGenerated, ScalarHistoryTrialsAndCheckpointReplay) {
     std::array requests{derivative_request{"solid", "response", "load",
                                            derivative_kind::effective}};
     auto const tangent = plan_derivatives(std::span(&binding, 1), requests);
-    numsim::cas::scalar_evaluator<double> eval;
+    numsim::tenscas::scalar_evaluator<double> eval;
     eval.set(std::get<scalar>(tangent.state.at({"solid", "dt"})), dt);
     EXPECT_NEAR(eval.apply(std::get<scalar>(tangent.blocks.at(0).value)),
                 (right.response - left.response) / (2 * h), 1e-9);

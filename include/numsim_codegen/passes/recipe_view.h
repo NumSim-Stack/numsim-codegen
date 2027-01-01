@@ -21,9 +21,9 @@
 // silently becomes mutable, and any friend boundary set up against
 // ConstitutiveModel shifts. RecipeView keeps that decoupling clean.
 
-#include <numsim_cas/core/expression_holder.h>
-#include <numsim_cas/scalar/scalar_expression.h>
-#include <numsim_cas/tensor/tensor_expression.h>
+#include <numsim_tenscas/core/expression_holder.h>
+#include <numsim_tenscas/scalar/scalar_expression.h>
+#include <numsim_tenscas/tensor/tensor_expression.h>
 
 #include <cassert>
 #include <format>
@@ -47,10 +47,10 @@ class RecipeView {
 public:
   using ScalarSymbolMap =
       std::vector<std::pair<std::string,
-                            cas::expression_holder<cas::scalar_expression>>>;
+                            tenscas::expression_holder<tenscas::scalar_expression>>>;
   using TensorSymbolMap =
       std::vector<std::pair<std::string,
-                            cas::expression_holder<cas::tensor_expression>>>;
+                            tenscas::expression_holder<tenscas::tensor_expression>>>;
 
   // P1: dual constructors so both const and non-const callers can wrap
   // a recipe. `ConstitutiveModel const &` produces a const-only view;

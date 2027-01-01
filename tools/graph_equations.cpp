@@ -1,6 +1,6 @@
 #include "graph_equations.h"
 
-#include <numsim_cas/scalar/visitors/scalar_rebuild_visitor.h>
+#include <numsim_tenscas/scalar/visitors/scalar_rebuild_visitor.h>
 #include <numsim_codegen/code_emit/leaf_collector.h>
 #include <numsim_codegen/code_emit/scalar_code_emit.h>
 
@@ -15,18 +15,18 @@
 namespace numsim_matlaw {
 namespace {
 using namespace numsim::codegen;
-namespace cas = numsim::cas;
+namespace tenscas = numsim::tenscas;
 namespace ir = numsim::codegen::physics_ir;
 using symbols = std::map<std::string, ir::scalar>;
 
 // Canonicalise leaves by name so every scalar in the emitted DAG is either a
 // resolved parameter constant or an array slot bound by CodeGenContext.
-class bind_symbols final : public cas::scalar_rebuild_visitor {
+class bind_symbols final : public tenscas::scalar_rebuild_visitor {
 public:
   explicit bind_symbols(symbols const &bindings) : m_bindings(bindings) {}
-  using cas::scalar_rebuild_visitor::operator();
+  using tenscas::scalar_rebuild_visitor::operator();
 
-  void operator()(cas::scalar const &value) override {
+  void operator()(tenscas::scalar const &value) override {
     auto it = m_bindings.find(value.name());
     if (it == m_bindings.end())
       throw std::logic_error("unbound scalar in graph equations: " +
@@ -90,7 +90,7 @@ std::string graph_equations(ir::material_instance const &instance,
   symbols bindings(model.scalar_symbol_map().begin(),
                    model.scalar_symbol_map().end());
   for (auto const &[name, value] : plan.parameters)
-    bindings.at(name) = cas::make_scalar_constant(value);
+    bindings.at(name) = tenscas::make_scalar_constant(value);
 
   CodeGenContext context;
   std::vector<std::string> columns;
@@ -153,12 +153,12 @@ std::string graph_equations(ir::material_instance const &instance,
         if (partial.newton)
           partial.expression = bind.apply(partial.expression);
         else if (leaves.scalar_names().contains(name))
-          partial.expression = cas::diff(row.value, bindings.at(name));
+          partial.expression = tenscas::diff(row.value, bindings.at(name));
         else
-          partial.expression = cas::get_scalar_zero();
+          partial.expression = tenscas::get_scalar_zero();
         if (!partial.expression.is_valid())
           throw std::runtime_error("CAS returned an empty derivative");
-        if (!cas::is_constant_zero(partial.expression))
+        if (!tenscas::is_constant_zero(partial.expression))
           partial.code = emit_return(context, partial.expression);
       } catch (std::runtime_error const &error) {
         if (partial.newton)

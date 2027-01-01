@@ -10,8 +10,8 @@
 
 #include <numsim_codegen/numsim_codegen.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
 
 #include <gtest/gtest.h>
 
@@ -27,7 +27,7 @@ namespace {
 // state variable with linear-hardening evolution. Exercises every
 // Phase 2.1/2.2/3a-1 path in one model.
 auto build_mixed_hardening() -> ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("MixedHardening");
   auto K = m.add_parameter("K", 1.0, "hardening modulus");
   auto mu = m.add_parameter("mu", 0.5, "shear modulus");
@@ -102,7 +102,7 @@ namespace {
 // property). enable_local_newton() makes the generated function solve for
 // the converged state.
 auto build_newton_hardening() -> ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Hardening");
   auto K = m.add_parameter("K", 1.0);
   auto alpha = m.add_scalar_state_variable(
@@ -209,7 +209,7 @@ TEST(Integration, CanonicalArgumentsOrderAndRoles) {
 // a test. The standalone target accepts such a recipe (external-driver
 // mode); MOOSE rejects it, so assert on canonical_arguments directly.
 TEST(Integration, CanonicalArgumentsClassifiesNonNewtonCurrentStateAsRead) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   [[maybe_unused]] auto const K = m.add_parameter("K", 1.0);
   [[maybe_unused]] auto const a_sv =
@@ -258,7 +258,7 @@ TEST(Integration, MooseComputeCallArgCountEqualsCanonical) {
 // #7: multi-state-variable MOOSE — the member/ctor/initQp/call loops are the
 // generalisation that can break (ordering, threading both vars).
 TEST(Integration, MooseWiresMultipleStateVariables) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Multi");
   auto K = m.add_parameter("K", 1.0);
   auto a = m.add_scalar_state_variable("a", make_expression<scalar_constant>(0.0));
@@ -288,7 +288,7 @@ TEST(Integration, MooseWiresMultipleStateVariables) {
 // MOOSE Material has no outer Newton loop; without enable_local_newton the
 // residual/Jacobian would be emitted as properties nothing solves).
 TEST(Integration, MooseRejectsEvolutionRecipeWithoutLocalNewton) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   auto K = m.add_parameter("K", 1.0);
   auto a = m.add_scalar_state_variable("a", make_expression<scalar_constant>(0.0));
@@ -302,7 +302,7 @@ TEST(Integration, MooseRejectsEvolutionRecipeWithoutLocalNewton) {
 // #3: non-constant initial value → MOOSE emit fails loudly (rather than
 // emitting an undefined bare symbol name).
 TEST(Integration, MooseRejectsNonConstantStateVarInitial) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   auto K = m.add_parameter("K", 2.0);
   // initial = K * 0.5 references parameter K → not a constant.
@@ -318,7 +318,7 @@ TEST(Integration, MooseRejectsNonConstantStateVarInitial) {
 // Both declaration orders must be guarded (PR #78 round-2 CRITICAL: the
 // reverse order initially slipped through assert_symbol_name_available).
 TEST(Integration, OutputStateVarNameClashThrowsEitherOrder) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   // Forward: state var first, then output.
   {
     ConstitutiveModel m("M");
@@ -373,7 +373,7 @@ TEST(Integration, ModelNameMustBeValidIdentifier) {
 // the literal early (and the remainder could form arbitrary tokens). The
 // MOOSE backend must escape it so the emitted literal stays well-formed.
 TEST(Integration, MooseEscapesParameterDocString) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   m.add_parameter("K", 1.0, "bad \" doc with \\ and newline\n");
   auto files = MooseMaterialTarget{}.emit(m);

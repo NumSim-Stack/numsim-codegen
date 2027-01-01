@@ -90,7 +90,7 @@ inline constexpr std::string_view backward_euler_residual_emitted =
 // LocalJacobianPass postcondition (Phase 3a-1, issue #70). Advertises
 // that every evolution equation now has a `<sv>_jacobian` output
 // representing `∂<sv>_residual/∂<sv>` — computed symbolically at
-// codegen time via `cas::diff()`. Phase 3a-2's actual Newton-loop
+// codegen time via `tenscas::diff()`. Phase 3a-2's actual Newton-loop
 // emission pass will consume this tag as a precondition; external
 // Newton drivers can use the residual + Jacobian outputs directly.
 inline constexpr std::string_view jacobian_emitted = "jacobian-emitted";
@@ -107,8 +107,8 @@ inline constexpr std::string_view newton_lowered = "newton-lowered";
 // AlgorithmicTangentPass postcondition (Phase 3b-1, issue #35). Advertises
 // that every requested consistent tangent `dσ/dε` has been synthesised as a
 // rank-4 tensor output. The explicit term `∂σ/∂ε` is emitted today via
-// `cas::diff(tensor, tensor)`; the implicit correction `∂σ/∂x · dx/dε`
-// activates once strain-coupled (t2s) residuals + numsim-cas#275
+// `tenscas::diff(tensor, tensor)`; the implicit correction `∂σ/∂x · dx/dε`
+// activates once strain-coupled (t2s) residuals + TensCAS#275
 // (`diff(tensor, scalar)`) land — see internal/algorithmic_tangent.h.
 inline constexpr std::string_view tangent_emitted = "tangent-emitted";
 

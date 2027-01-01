@@ -12,7 +12,7 @@ namespace numsim::codegen {
 // `TimeIntegrationPass` (Phase 2.2, PR #69) emits a backward-Euler
 // residual `R_α = (α − α_old)/dt − rate(α)` as a recipe output. This
 // pass complements that: for every evolution equation, it computes
-// `J_α = ∂R_α/∂α` symbolically via `cas::diff(R, α.current)` and adds
+// `J_α = ∂R_α/∂α` symbolically via `tenscas::diff(R, α.current)` and adds
 // a second output named `<sv>_jacobian` carrying that expression.
 //
 // External Newton drivers (or Phase 3a-2's `LocalNewtonLoweringPass`,
@@ -40,7 +40,7 @@ namespace numsim::codegen {
 // surfaces.
 //
 // **Self-referential rate.** The common shape is `rate = f(α)` (e.g.
-// `K · α` for linear hardening). `cas::diff` walks the rate via the
+// `K · α` for linear hardening). `tenscas::diff` walks the rate via the
 // chain rule, producing `J = 1/dt − ∂rate/∂α`. A constant rate
 // (`rate = K`) collapses to `J = 1/dt`.
 class LocalJacobianPass final : public Pass {

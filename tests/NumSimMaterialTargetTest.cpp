@@ -1,6 +1,6 @@
 // Phase B (graph-coupled roadmap): NumSimMaterialTarget emits a numsim-materials
 // rate-function material conforming to the rk_integrator contract — `rate` (= f)
-// and `rate_derivative` (= ∂f/∂x via cas::diff) as Local-edge properties.
+// and `rate_derivative` (= ∂f/∂x via tenscas::diff) as Local-edge properties.
 //
 // These are STRUCTURAL checks on the emitted text. The end-to-end proof (the
 // generated header compiles against real numsim-materials with g++-14 and runs
@@ -9,13 +9,13 @@
 
 #include <numsim_codegen/numsim_codegen.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/scalar/scalar_std.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_functions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_std.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_functions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
 
 #include <gtest/gtest.h>
 
@@ -27,7 +27,7 @@
 namespace numsim::codegen {
 namespace {
 
-using namespace numsim::cas;
+using namespace numsim::tenscas;
 
 // Linear hardening dα/dt = K·α — the canonical first-increment recipe.
 auto build_linear_hardening() -> ConstitutiveModel {
@@ -95,7 +95,7 @@ TEST(NumSimMaterialTarget, MaterialConformsToRkIntegratorContract) {
 
 TEST(NumSimMaterialTarget, ComputeEmitsRateAndDerivative) {
   auto const src = header_of(NumSimMaterialTarget{}.emit(build_linear_hardening()));
-  // f = K·α  → rate; ∂f/∂α = K → rate_derivative (cas::diff).
+  // f = K·α  → rate; ∂f/∂α = K → rate_derivative (tenscas::diff).
   EXPECT_NE(src.find("[[maybe_unused]] const auto alpha = m_alpha.get();"),
             std::string::npos)
       << src;
@@ -287,7 +287,7 @@ TEST(NumSimMaterialTarget, RejectsReservedStateName) {
 }
 
 // Phase D: the consistent tangent dσ/dε is emitted as a rank-4 tensor property
-// via cas::diff(stress, strain). With a strain-INDEPENDENT rate (dα/dε=0) this is
+// via tenscas::diff(stress, strain). With a strain-INDEPENDENT rate (dα/dε=0) this is
 // the exact consistent tangent. For σ=2μ·ε the tangent is 2μ·P_sym, so the
 // emitted rank-4 RHS is minor-symmetric (otimesu + otimesl).
 TEST(NumSimMaterialTarget, EmitsConsistentTangent) {

@@ -66,7 +66,7 @@ std::optional<lex_error> binary_value(char op, std::size_t offset,
     result.value = lhs.value * rhs.value;
     break;
   case '/':
-    if (cas::is_constant_zero(rhs.value))
+    if (tenscas::is_constant_zero(rhs.value))
       return lex_error{offset, "division-by-zero", "division by zero"};
     result.value = lhs.value / rhs.value;
     break;
@@ -128,7 +128,7 @@ std::optional<rate_value> rate_expression(std::string_view text,
       rate_value result;
       switch (n.what) {
       case node::kind::number:
-        result = {cas::make_scalar_constant(*n.constant),
+        result = {tenscas::make_scalar_constant(*n.constant),
                   physics_ir::dimensionless};
         break;
       case node::kind::name: {

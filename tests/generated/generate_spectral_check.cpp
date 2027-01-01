@@ -12,13 +12,13 @@
 #include <numsim_codegen/code_emit/code_emit_pipeline.h>
 #include <numsim_codegen/code_emit/codegen_context.h>
 
-#include <numsim_cas/core/diff.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_diff.h>
-#include <numsim_cas/tensor/tensor_isotropic_functions.h>
-#include <numsim_cas/tensor/visitors/tensor_evaluator.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_divided_difference.h>
-#include <numsim_cas/tensor_to_scalar/visitors/tensor_to_scalar_evaluator.h>
+#include <numsim_tenscas/core/diff.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_diff.h>
+#include <numsim_tenscas/tensor/tensor_isotropic_functions.h>
+#include <numsim_tenscas/tensor/visitors/tensor_evaluator.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_divided_difference.h>
+#include <numsim_tenscas/tensor_to_scalar/visitors/tensor_to_scalar_evaluator.h>
 
 #include <tmech/tmech.h>
 
@@ -32,7 +32,7 @@
 #include <utility>
 #include <vector>
 
-using namespace numsim::cas;
+using namespace numsim::tenscas;
 
 template <std::size_t Dim>
 static std::shared_ptr<tensor_data<double, Dim, 2>>
@@ -198,14 +198,14 @@ int main(int argc, char **argv) {
 
   const std::string text = out.str();
   // Self-guard (review finding #7): the shipped/generated code must be
-  // tmech-only. If a future emitter change ever leaks a numsim-cas symbol or
+  // tmech-only. If a future emitter change ever leaks a TensCAS symbol or
   // include into the generated output, fail the build here rather than ship it.
-  if (text.find("numsim_cas") != std::string::npos ||
-      text.find("numsim::cas") != std::string::npos ||
+  if (text.find("numsim_tenscas") != std::string::npos ||
+      text.find("numsim::tenscas") != std::string::npos ||
       text.find("numsim_codegen") != std::string::npos ||
       text.find("numsim::codegen") != std::string::npos) {
     std::cerr << "generate_spectral_check: generated code references "
-                 "numsim-cas or numsim-codegen "
+                 "TensCAS or numsim-codegen "
                  "— it must be tmech-only.\n";
     return 1;
   }

@@ -29,8 +29,8 @@ class LinearAlgebraEmitter;
 // emit as outputs — here they become loop internals instead.
 struct NewtonSegment {
   std::string state_var_name;
-  cas::expression_holder<cas::scalar_expression> residual;
-  cas::expression_holder<cas::scalar_expression> jacobian;
+  tenscas::expression_holder<tenscas::scalar_expression> residual;
+  tenscas::expression_holder<tenscas::scalar_expression> jacobian;
   double tol;
   int max_iter;
   // issue #85 failure policy, lowered from NewtonOptions::on_failure to a plain
@@ -57,8 +57,8 @@ struct NewtonSegment {
 // `unknowns: vector<string>`.
 struct NewtonSystem {
   std::vector<std::string> unknowns;                            // size N
-  std::vector<cas::expression_holder<cas::scalar_expression>> residuals; // N
-  std::vector<std::vector<cas::expression_holder<cas::scalar_expression>>>
+  std::vector<tenscas::expression_holder<tenscas::scalar_expression>> residuals; // N
+  std::vector<std::vector<tenscas::expression_holder<tenscas::scalar_expression>>>
       jacobian; // N×N, row-major: jacobian[i][j] = ∂R_i/∂x_j
   double tol;
   int max_iter;

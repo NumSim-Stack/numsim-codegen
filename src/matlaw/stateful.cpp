@@ -192,7 +192,7 @@ class stateful_reader {
           if (states.size() >= 32)
             error("too-many-states", "at most 32 scalar states");
           auto state = model.add_scalar_state_variable(
-              name, cas::make_expression<cas::scalar_constant>(value));
+              name, tenscas::make_expression<tenscas::scalar_constant>(value));
           symbols.emplace(name,
                           rate_value{state.current, unit, state.previous});
           states.emplace(name, state);

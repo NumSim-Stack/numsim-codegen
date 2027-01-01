@@ -2,7 +2,7 @@
 // emission for each evolution equation's discrete residual.
 //
 // Covers:
-//   - Pass synthesises `<sv>_jacobian` output via cas::diff
+//   - Pass synthesises `<sv>_jacobian` output via tenscas::diff
 //   - Constant rate (`rate = K`) → J = 1/dt, independent of α
 //   - Linear-hardening rate (`rate = K·α`) → J = 1/dt − K
 //   - Multi-equation case (3 SVs → 3 jacobians)
@@ -21,7 +21,7 @@
 #include <numsim_codegen/passes/time_integration_pass.h>
 #include <numsim_codegen/recipe.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
 
 #include <gtest/gtest.h>
 
@@ -88,7 +88,7 @@ TEST(LocalJacobian, PassSynthesizesJacobianOutput) {
   ConstitutiveModel model("H");
   auto K = model.add_parameter("K", 1.0);
   auto alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   model.add_scalar_evolution_equation(alpha, K * alpha.current);
 
   ASSERT_TRUE(model.outputs().empty());
@@ -114,7 +114,7 @@ TEST(LocalJacobian, ConstantRateGivesPureInverseDt) {
   ConstitutiveModel model("M");
   auto K = model.add_parameter("K", 1.0);
   auto alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   model.add_scalar_evolution_equation(alpha, K);
 
   auto const src = model.emit_compute_function();
@@ -139,11 +139,11 @@ TEST(LocalJacobian, LinearHardeningRateGivesInverseDtMinusK) {
   //   (a) `-K` appears (sign of the chain-rule term)
   //   (b) The Jacobian's `+ <temp>` chains to a `std::pow(dt, -1.0)` temp
   //   (c) The Jacobian's immediate def does NOT contain `alpha_old`
-  //       (cas::diff must treat current/old leaves as independent)
+  //       (tenscas::diff must treat current/old leaves as independent)
   ConstitutiveModel model("H");
   auto K = model.add_parameter("K", 1.0);
   auto alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   model.add_scalar_evolution_equation(alpha, K * alpha.current);
 
   auto const src = model.emit_compute_function();
@@ -165,16 +165,16 @@ TEST(LocalJacobian, LinearHardeningRateGivesInverseDtMinusK) {
       << jac_def;
 
   // (b) `alpha_old` MUST NOT appear in the Jacobian's immediate def —
-  // cas::diff treats the separate `alpha_old` leaf as independent of α.
+  // tenscas::diff treats the separate `alpha_old` leaf as independent of α.
   EXPECT_EQ(jac_def.find("alpha_old"), std::string::npos)
       << "Jacobian must be independent of alpha_old "
-      << "(cas::diff conflation regression?): " << jac_def;
+      << "(tenscas::diff conflation regression?): " << jac_def;
 }
 
 TEST(LocalJacobian, MultipleEvolutionEquationsEachGetTheirJacobian) {
   ConstitutiveModel model("Multi");
   auto K = model.add_parameter("K", 1.0);
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto a = model.add_scalar_state_variable("a", zero);
   auto b = model.add_scalar_state_variable("b", zero);
   auto c = model.add_scalar_state_variable("c", zero);
@@ -199,7 +199,7 @@ TEST(LocalJacobian, PassPreconditionRequiresBackwardEulerResidualEmitted) {
   ConstitutiveModel model("M");
   auto K = model.add_parameter("K", 1.0);
   auto alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   model.add_scalar_evolution_equation(alpha, K * alpha.current);
 
   PassContext pctx{RecipeView{model}, CodeGenContext{}, std::nullopt, {}};
@@ -236,7 +236,7 @@ TEST(LocalJacobian, EmitDoesNotMutateRecipe) {
   ConstitutiveModel model("M");
   auto K = model.add_parameter("K", 1.0);
   auto alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   model.add_scalar_evolution_equation(alpha, K * alpha.current);
 
   auto const outputs_before = model.outputs().size();
@@ -254,7 +254,7 @@ TEST(LocalJacobian, EndToEndHardeningHasBothResidualAndJacobian) {
   ConstitutiveModel model("Hardening");
   auto K = model.add_parameter("K", 1.0, "hardening modulus");
   auto alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   auto sigma_y = K * alpha.current;
   model.add_output("sigma_y", sigma_y);
   model.add_scalar_evolution_equation(alpha, K * alpha.current);
@@ -271,7 +271,7 @@ TEST(LocalJacobian, NotRegisteredOnPureElasticityRecipe) {
   // generated source has no `*_jacobian_out` parameter.
   ConstitutiveModel pure("E");
   [[maybe_unused]] auto mu = pure.add_parameter("mu", 0.5);
-  pure.add_output("dummy", cas::make_expression<cas::scalar_constant>(1.0));
+  pure.add_output("dummy", tenscas::make_expression<tenscas::scalar_constant>(1.0));
 
   auto const src = pure.emit_compute_function();
   EXPECT_EQ(src.find("_jacobian_out"), std::string::npos)

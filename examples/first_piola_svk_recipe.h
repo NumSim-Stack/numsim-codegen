@@ -24,25 +24,25 @@
 //
 // Requires tmech ≥ v1.1.1: earlier tmech zeroed a lazy rank-4 operand fed into
 // inner_product, which made exactly this dP/dF (through FᵀF) half-correct. This
-// example is the end-to-end regression for that fix (numsim-cas#332).
+// example is the end-to-end regression for that fix (TensCAS#332).
 
 #include <numsim_codegen/recipe.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/identity_tensor.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_functions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor/sequence.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/identity_tensor.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_functions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor/sequence.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
 
 #include <cstddef>
 
 namespace numsim::codegen::examples {
 
 inline ConstitutiveModel make_first_piola_svk() {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
 
   ConstitutiveModel model("FirstPiolaSvk");
 

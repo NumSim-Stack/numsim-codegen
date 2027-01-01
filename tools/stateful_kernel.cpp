@@ -43,7 +43,7 @@ void emit_tangent(std::ostream &out, ir::material_instance const &instance,
   auto const alias = [&](ir::expression const &symbol,
                          std::string const &source) {
     auto const &name =
-        std::get<ir::scalar>(symbol).get<numsim::cas::scalar>().name();
+        std::get<ir::scalar>(symbol).get<numsim::tenscas::scalar>().name();
     if (referenced.erase(name))
       out << "  double const " << name << " = " << source << ";\n";
   };

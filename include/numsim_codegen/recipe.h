@@ -19,15 +19,15 @@
 #include <numsim_codegen/passes/time_integration_pass.h>
 #include <numsim_codegen/recipe_render.h>
 
-#include <numsim_cas/core/diff.h>
-#include <numsim_cas/scalar/scalar_all.h>
-#include <numsim_cas/scalar/scalar_diff.h>
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_diff.h> // Phase 3b-1: diff(tensor, tensor)
-#include <numsim_cas/tensor/visitors/tensor_substitution.h> // #108 plastic: substitute σ→s_trial in n
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_diff.h> // #108: diff(energy ψ, strain) → stress
-#include <numsim_cas/tensor_to_scalar/visitors/tensor_to_scalar_substitution.h> // #108 plastic: substitute σ→s_trial in yield f
+#include <numsim_tenscas/core/diff.h>
+#include <numsim_tenscas/scalar/scalar_all.h>
+#include <numsim_tenscas/scalar/scalar_diff.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_diff.h> // Phase 3b-1: diff(tensor, tensor)
+#include <numsim_tenscas/tensor/visitors/tensor_substitution.h> // #108 plastic: substitute σ→s_trial in n
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_diff.h> // #108: diff(energy ψ, strain) → stress
+#include <numsim_tenscas/tensor_to_scalar/visitors/tensor_to_scalar_substitution.h> // #108 plastic: substitute σ→s_trial in yield f
 
 #include <cstddef>
 #include <format>
@@ -180,8 +180,8 @@ struct StateVariable {
   std::size_t dim = 0;   // tensor only
   std::size_t rank = 0;  // tensor only
   std::variant<
-      cas::expression_holder<cas::scalar_expression>,
-      cas::expression_holder<cas::tensor_expression>>
+      tenscas::expression_holder<tenscas::scalar_expression>,
+      tenscas::expression_holder<tenscas::tensor_expression>>
       initial_value;
   std::string doc;
 
@@ -221,10 +221,10 @@ namespace physics_ir { struct resolved_integration; }
 
 struct EvolutionEquation {
   std::size_t state_variable_idx;
-  cas::expression_holder<cas::scalar_expression> rate;
+  tenscas::expression_holder<tenscas::scalar_expression> rate;
   std::string doc;
   // Set only on a resolved copy. The authored rate remains unchanged.
-  std::optional<cas::expression_holder<cas::scalar_expression>> explicit_step{};
+  std::optional<tenscas::expression_holder<tenscas::scalar_expression>> explicit_step{};
   // Resolved implicit plans measure convergence in state units. Direct
   // recipes and externally published residuals retain their rate units.
   bool state_increment_residual = false;
@@ -243,7 +243,7 @@ struct EvolutionEquation {
 // (EvolutionEquation) OR a residual (this) — never both.
 struct ResidualEquation {
   std::size_t state_variable_idx;
-  cas::expression_holder<cas::tensor_to_scalar_expression> residual;
+  tenscas::expression_holder<tenscas::tensor_to_scalar_expression> residual;
   std::string doc;
 };
 
@@ -260,8 +260,8 @@ struct UpdateEquation {
   // construction: `add_scalar_update_equation` takes a ScalarStateVariableHandle
   // (→ scalar state) and a scalar expr; the tensor adder is the tensor mirror.
   // The emitter `std::get`s the alternative matching `state_variable_idx`'s kind.
-  std::variant<cas::expression_holder<cas::scalar_expression>,
-               cas::expression_holder<cas::tensor_expression>>
+  std::variant<tenscas::expression_holder<tenscas::scalar_expression>,
+               tenscas::expression_holder<tenscas::tensor_expression>>
       update;
   std::string doc;
 };
@@ -322,9 +322,9 @@ struct OutputDecl {
   std::string name;
   Kind kind;
   std::variant<
-      cas::expression_holder<cas::scalar_expression>,
-      cas::expression_holder<cas::tensor_expression>,
-      cas::expression_holder<cas::tensor_to_scalar_expression>>
+      tenscas::expression_holder<tenscas::scalar_expression>,
+      tenscas::expression_holder<tenscas::tensor_expression>,
+      tenscas::expression_holder<tenscas::tensor_to_scalar_expression>>
       expr;
   std::size_t dim = 0;
   std::size_t rank = 0;
@@ -379,10 +379,10 @@ public:
   // ─── Input declarations ─────────────────────────────────────────
 
   auto add_scalar_input(std::string name, Role role = roles::Other)
-      -> cas::expression_holder<cas::scalar_expression> {
+      -> tenscas::expression_holder<tenscas::scalar_expression> {
     validate_role_attributes(role);
     assert_symbol_name_available(name); // M1
-    auto var = cas::make_expression<cas::scalar>(name);
+    auto var = tenscas::make_expression<tenscas::scalar>(name);
     SymbolDecl decl{name, SymbolDecl::Category::Input,
                     SymbolDecl::Kind::Scalar};
     decl.role = std::move(role);
@@ -394,13 +394,13 @@ public:
 
   auto add_tensor_input(std::string name, std::size_t dim, std::size_t rank,
                         Role role = roles::Other)
-      -> cas::expression_holder<cas::tensor_expression> {
+      -> tenscas::expression_holder<tenscas::tensor_expression> {
     validate_role_attributes(role);
     assert_symbol_name_available(name); // M1
-    auto var = cas::make_expression<cas::tensor>(name, dim, rank);
+    auto var = tenscas::make_expression<tenscas::tensor>(name, dim, rank);
     // Phase 3b-1 follow-up (#80 review, math Q3): a symmetric-role rank-2
     // input (e.g. roles::Strain) carries a Symmetric tensor space, so
-    // `cas::diff` returns the minor-symmetric rank-4 identity (P_sym =
+    // `tenscas::diff` returns the minor-symmetric rank-4 identity (P_sym =
     // ½(I⊗ᵘI + I⊗ˡI)) rather than the bare `δ_ik δ_jl`. This makes consistent
     // tangents `∂σ/∂ε` minor-symmetric (C_ijkl = C_ijlk) — and, for σ = 2μ ε,
     // major-symmetric too — as a stress-strain tangent must be. Plain inputs
@@ -415,14 +415,14 @@ public:
     // as an input) — which is correct, since the space only affects
     // differentiation and those tensors genuinely are symmetric.
     //
-    // Propagation: `data()` mutates the shared leaf node, and `cas::diff` reads
+    // Propagation: `data()` mutates the shared leaf node, and `tenscas::diff` reads
     // the space from its ARGUMENT handle (the `m_tensor_symbols` copy, shared
     // via the holder's shared_ptr) — NOT from the leaf inside the forward
     // expression. So the "2-arg ctors drop the space" CAS caveat does not
     // affect this path.
     if (role.is_symmetric && rank == 2) {
       var.data()->set_space(
-          cas::tensor_space{cas::Symmetric{}, cas::AnyTraceTag{}});
+          tenscas::tensor_space{tenscas::Symmetric{}, tenscas::AnyTraceTag{}});
     }
     SymbolDecl decl{name, SymbolDecl::Category::Input,
                     SymbolDecl::Kind::Tensor, dim, rank};
@@ -437,9 +437,9 @@ public:
 
   auto add_parameter(std::string name, double default_value,
                      std::string doc = "")
-      -> cas::expression_holder<cas::scalar_expression> {
+      -> tenscas::expression_holder<tenscas::scalar_expression> {
     assert_symbol_name_available(name); // M1
-    auto var = cas::make_expression<cas::scalar>(name);
+    auto var = tenscas::make_expression<tenscas::scalar>(name);
     SymbolDecl decl{name, SymbolDecl::Category::Parameter,
                     SymbolDecl::Kind::Scalar};
     decl.default_value = default_value;
@@ -472,26 +472,26 @@ public:
   // construction of Handles (legitimate test-only use) sets it to
   // nullptr; consumers reject nullptr with a clear diagnostic.
   struct ScalarStateVariableHandle {
-    cas::expression_holder<cas::scalar_expression> current;
-    cas::expression_holder<cas::scalar_expression> previous;
+    tenscas::expression_holder<tenscas::scalar_expression> current;
+    tenscas::expression_holder<tenscas::scalar_expression> previous;
     ConstitutiveModel const *model_token = nullptr;
   };
   struct TensorStateVariableHandle {
-    cas::expression_holder<cas::tensor_expression> current;
-    cas::expression_holder<cas::tensor_expression> previous;
+    tenscas::expression_holder<tenscas::tensor_expression> current;
+    tenscas::expression_holder<tenscas::tensor_expression> previous;
     ConstitutiveModel const *model_token = nullptr;
   };
 
   auto add_scalar_state_variable(
       std::string name,
-      cas::expression_holder<cas::scalar_expression> initial_value,
+      tenscas::expression_holder<tenscas::scalar_expression> initial_value,
       std::string doc = "") -> ScalarStateVariableHandle {
     auto old_name = name + std::string{state_variable_old_suffix};
     assert_symbol_name_available(name);     // M1
     assert_symbol_name_available(old_name); // M2
 
-    auto current = cas::make_expression<cas::scalar>(name);
-    auto previous = cas::make_expression<cas::scalar>(old_name);
+    auto current = tenscas::make_expression<tenscas::scalar>(name);
+    auto previous = tenscas::make_expression<tenscas::scalar>(old_name);
 
     SymbolDecl current_decl{name,
                             SymbolDecl::Category::StateVariableCurrent,
@@ -519,14 +519,14 @@ public:
 
   auto add_tensor_state_variable(
       std::string name, std::size_t dim, std::size_t rank,
-      cas::expression_holder<cas::tensor_expression> initial_value,
+      tenscas::expression_holder<tenscas::tensor_expression> initial_value,
       std::string doc = "") -> TensorStateVariableHandle {
     auto old_name = name + std::string{state_variable_old_suffix};
     assert_symbol_name_available(name);     // M1
     assert_symbol_name_available(old_name); // M2
 
-    auto current = cas::make_expression<cas::tensor>(name, dim, rank);
-    auto previous = cas::make_expression<cas::tensor>(old_name, dim, rank);
+    auto current = tenscas::make_expression<tenscas::tensor>(name, dim, rank);
+    auto previous = tenscas::make_expression<tenscas::tensor>(old_name, dim, rank);
 
     SymbolDecl current_decl{name,
                             SymbolDecl::Category::StateVariableCurrent,
@@ -565,7 +565,7 @@ public:
 
   auto add_scalar_evolution_equation(
       ScalarStateVariableHandle const &state_var,
-      cas::expression_holder<cas::scalar_expression> rate,
+      tenscas::expression_holder<tenscas::scalar_expression> rate,
       std::string doc = "") -> void {
     auto const found_idx = resolve_scalar_state_var_index_(
         state_var, "add_scalar_evolution_equation");
@@ -599,11 +599,11 @@ public:
   // first target is rate-INDEPENDENT (e.g. return-map plasticity); a
   // rate-dependent (viscoplastic) residual needing `dt` is a follow-up. The
   // residual's differentiability (∂R/∂x, ∂R/∂ε) is checked at EMIT time, where
-  // a non-differentiable t2s node (e.g. a piecewise if_then_else, cas#241)
+  // a non-differentiable t2s node (e.g. a piecewise if_then_else, TensCAS#241)
   // surfaces a clear cas error.
   auto add_scalar_residual_equation(
       ScalarStateVariableHandle const &state_var,
-      cas::expression_holder<cas::tensor_to_scalar_expression> residual,
+      tenscas::expression_holder<tenscas::tensor_to_scalar_expression> residual,
       std::string doc = "") -> void {
     auto const found_idx = resolve_scalar_state_var_index_(
         state_var, "add_scalar_residual_equation");
@@ -620,7 +620,7 @@ public:
   // params and inputs. Enables path-dependent materials (e.g. J2 plastic strain).
   auto add_scalar_update_equation(
       ScalarStateVariableHandle const &state_var,
-      cas::expression_holder<cas::scalar_expression> update,
+      tenscas::expression_holder<tenscas::scalar_expression> update,
       std::string doc = "") -> void {
     auto const idx = resolve_scalar_state_var_index_(
         state_var, "add_scalar_update_equation");
@@ -631,7 +631,7 @@ public:
 
   auto add_tensor_update_equation(
       TensorStateVariableHandle const &state_var,
-      cas::expression_holder<cas::tensor_expression> update,
+      tenscas::expression_holder<tenscas::tensor_expression> update,
       std::string doc = "") -> void {
     auto const idx = resolve_tensor_state_var_index_(
         state_var, "add_tensor_update_equation");
@@ -648,7 +648,7 @@ public:
   // ─── Output declarations ────────────────────────────────────────
 
   void add_output(std::string name,
-                  cas::expression_holder<cas::scalar_expression> expr,
+                  tenscas::expression_holder<tenscas::scalar_expression> expr,
                   Role role = roles::Other) {
     validate_role_attributes(role);
     assert_output_name_available(name); // PR #78 review #2
@@ -658,7 +658,7 @@ public:
   }
 
   void add_output(std::string name,
-                  cas::expression_holder<cas::tensor_expression> expr,
+                  tenscas::expression_holder<tenscas::tensor_expression> expr,
                   Role role = roles::Other) {
     validate_role_attributes(role);
     assert_output_name_available(name); // PR #78 review #2
@@ -675,7 +675,7 @@ public:
   // here: this output can never satisfy it, and name-based find_output_by_role
   // would silently mis-route a rank-2 consumer to a scalar.
   void add_output(std::string name,
-                  cas::expression_holder<cas::tensor_to_scalar_expression> expr,
+                  tenscas::expression_holder<tenscas::tensor_to_scalar_expression> expr,
                   Role role = roles::Other) {
     validate_role_attributes(role);
     if (role.expected_rank.has_value() && *role.expected_rank != 0) {
@@ -973,7 +973,7 @@ public:
   // #108 material-compiler front-end: derive a hyperelastic material from its
   // energy potential ψ instead of writing the stress by hand. Registers the
   // stress output (∂ψ/∂ε) and the consistent tangent (∂²ψ/∂ε² = ∂stress/∂ε),
-  // both via cas::diff — the AceGen "differentiate the potential" paradigm.
+  // both via tenscas::diff — the AceGen "differentiate the potential" paradigm.
   //
   //   `stress_name`  — name of the emitted stress (roles::Stress for a symmetric
   //                    input, roles::FirstPiolaStress otherwise).
@@ -997,8 +997,8 @@ public:
   // an extension of this eager pattern.
   void add_hyperelastic_potential(
       std::string stress_name,
-      cas::expression_holder<cas::tensor_to_scalar_expression> const &energy,
-      cas::expression_holder<cas::tensor_expression> const &strain,
+      tenscas::expression_holder<tenscas::tensor_to_scalar_expression> const &energy,
+      tenscas::expression_holder<tenscas::tensor_expression> const &strain,
       std::string tangent_name) {
     // Recover the strain input's registered name by node identity — deriving it
     // from the handle (rather than taking a second string) makes the stress diff
@@ -1045,7 +1045,7 @@ public:
           "would be identically zero (an inert stress and tangent).",
           m_name, strain_name, strain_name));
     }
-    auto stress = cas::diff(energy, strain); // σ = ∂ψ/∂ε
+    auto stress = tenscas::diff(energy, strain); // σ = ∂ψ/∂ε
     add_output(stress_name, std::move(stress),
                input->role.is_symmetric ? roles::Stress : roles::FirstPiolaStress);
     // add_algorithmic_tangent validates AFTER add_output has committed; roll the
@@ -1127,10 +1127,10 @@ public:
   // front-end derives it.
   void add_j2_radial_return(
       ScalarStateVariableHandle const &plastic_multiplier,
-      cas::expression_holder<cas::tensor_expression> const &trial_stress,
-      cas::expression_holder<cas::tensor_expression> const &stress_symbol,
-      cas::expression_holder<cas::tensor_to_scalar_expression> const &yield,
-      cas::expression_holder<cas::scalar_expression> const &return_coeff,
+      tenscas::expression_holder<tenscas::tensor_expression> const &trial_stress,
+      tenscas::expression_holder<tenscas::tensor_expression> const &stress_symbol,
+      tenscas::expression_holder<tenscas::tensor_to_scalar_expression> const &yield,
+      tenscas::expression_holder<tenscas::scalar_expression> const &return_coeff,
       std::string stress_name,
       std::string tangent_name) {
     // (1) The plastic-multiplier handle must belong to this model.
@@ -1144,13 +1144,13 @@ public:
     // `n == 0`, i.e. a stress with no return correction.)
     auto const *ph_leaf =
         stress_symbol.is_valid()
-            ? dynamic_cast<cas::tensor const *>(stress_symbol.data().get())
+            ? dynamic_cast<tenscas::tensor const *>(stress_symbol.data().get())
             : nullptr;
     if (ph_leaf == nullptr) {
       throw std::runtime_error(std::format(
           "ConstitutiveModel '{}': add_j2_radial_return's `stress_symbol` "
           "must be a single bare tensor leaf (e.g. "
-          "cas::make_expression<cas::tensor>(\"sigma\", dim, 2)) used only to "
+          "tenscas::make_expression<tenscas::tensor>(\"sigma\", dim, 2)) used only to "
           "write the yield function — not a compound expression.",
           m_name));
     }
@@ -1259,9 +1259,9 @@ public:
 
     // (5) Derive the return map. n = ∂f/∂σ; evaluate n and f at the trial state
     // by substituting the placeholder with the trial stress.
-    auto n = cas::diff(yield, stress_symbol);              // ∂f/∂σ (tensor)
-    auto f_trial = cas::substitute(yield, stress_symbol, trial_stress); // t2s
-    auto n_trial = cas::substitute(n, stress_symbol, trial_stress);     // tensor
+    auto n = tenscas::diff(yield, stress_symbol);              // ∂f/∂σ (tensor)
+    auto f_trial = tenscas::substitute(yield, stress_symbol, trial_stress); // t2s
+    auto n_trial = tenscas::substitute(n, stress_symbol, trial_stress);     // tensor
     auto dg = plastic_multiplier.current;
     auto residual = f_trial - return_coeff * dg;           // R(Δγ) = f(s_trial)−c·Δγ
     auto stress = trial_stress - (return_coeff * dg) * n_trial; // σ = s_trial−c·Δγ·n
@@ -1483,7 +1483,7 @@ private:
           static_cast<void const *>(this)));
     }
     auto const *typed =
-        dynamic_cast<cas::scalar const *>(state_var.current.data().get());
+        dynamic_cast<tenscas::scalar const *>(state_var.current.data().get());
     if (!typed) {
       throw std::runtime_error(std::format(
           "ConstitutiveModel '{}': {} handle's `current` is not a bare scalar "
@@ -1525,7 +1525,7 @@ private:
           m_name, caller));
     }
     auto const *typed =
-        dynamic_cast<cas::tensor const *>(state_var.current.data().get());
+        dynamic_cast<tenscas::tensor const *>(state_var.current.data().get());
     if (!typed) {
       throw std::runtime_error(std::format(
           "ConstitutiveModel '{}': {} handle's `current` is not a bare tensor "
@@ -1599,7 +1599,7 @@ private:
   // (scalar AND tensor) must be a declared symbol, and the state must itself
   // appear (else ∂R/∂x ≡ 0 — a singular Newton Jacobian).
   void validate_residual_expression_leaves_(
-      cas::expression_holder<cas::tensor_to_scalar_expression> const &residual,
+      tenscas::expression_holder<tenscas::tensor_to_scalar_expression> const &residual,
       std::string_view sv_name) const {
     LeafCollector lc;
     lc.collect_t2s(residual);
@@ -1643,7 +1643,7 @@ private:
   // undeclared leaf. Mirrors the leaf-validity check in
   // SymbolValidationPass::run but anchored at the recipe-build call.
   void validate_rate_expression_leaves_(
-      cas::expression_holder<cas::scalar_expression> const &rate,
+      tenscas::expression_holder<tenscas::scalar_expression> const &rate,
       std::string_view sv_name) const {
     LeafCollector lc;
     lc.collect_scalar(rate);
@@ -1691,10 +1691,10 @@ private:
   std::vector<TangentSpec> m_tangents;  // Phase 3b-1 (issue #35)
 
   std::vector<
-      std::pair<std::string, cas::expression_holder<cas::scalar_expression>>>
+      std::pair<std::string, tenscas::expression_holder<tenscas::scalar_expression>>>
       m_scalar_symbols;
   std::vector<
-      std::pair<std::string, cas::expression_holder<cas::tensor_expression>>>
+      std::pair<std::string, tenscas::expression_holder<tenscas::tensor_expression>>>
       m_tensor_symbols;
 };
 

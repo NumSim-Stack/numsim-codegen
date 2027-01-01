@@ -2,7 +2,7 @@
 
 #include "detail.h"
 
-#include <numsim_cas/scalar/scalar_all.h>
+#include <numsim_tenscas/scalar/scalar_all.h>
 
 #include <cmath>
 #include <complex>
@@ -13,7 +13,7 @@
 
 namespace numsim_matlaw {
 namespace {
-namespace cas = numsim::cas;
+namespace tenscas = numsim::tenscas;
 using numsim::codegen::matlaw::format_number;
 using numsim::codegen::matlaw::detail::json_string;
 
@@ -21,19 +21,19 @@ constexpr std::size_t max_nodes = 65536;
 constexpr std::size_t max_depth = 512;
 
 template <class Node>
-constexpr auto node_id = cas::get_index<Node, cas::scalar_expression>::index;
+constexpr auto node_id = tenscas::get_index<Node, tenscas::scalar_expression>::index;
 
 [[noreturn]] void reject_size() {
   throw std::length_error("inspection expression exceeds the DAG size limit");
 }
 
-double real_value(cas::scalar_number const &value) {
+double real_value(tenscas::scalar_number const &value) {
   return std::visit(
       [](auto const &number) -> double {
         using number_type = std::decay_t<decltype(number)>;
         if constexpr (std::is_same_v<number_type, std::complex<double>>) {
           throw std::invalid_argument("inspection requires real constants");
-        } else if constexpr (std::is_same_v<number_type, cas::rational_t>) {
+        } else if constexpr (std::is_same_v<number_type, tenscas::rational_t>) {
           // Use the same double conversion as the generated kernel.
           return static_cast<double>(number.num) /
                  static_cast<double>(number.den);
@@ -49,10 +49,10 @@ double real_value(cas::scalar_number const &value) {
 } // namespace
 
 void inspection_dag::alias(scalar const &leaf, std::string name) {
-  if (!leaf.is_valid() || leaf.get().id() != cas::scalar::get_id() ||
+  if (!leaf.is_valid() || leaf.get().id() != tenscas::scalar::get_id() ||
       name.empty())
     throw std::invalid_argument("inspection alias requires a named symbol");
-  auto const &source = leaf.get<cas::scalar>().name();
+  auto const &source = leaf.get<tenscas::scalar>().name();
   // A scalar symbol's CAS identity is its name. Rebuilt derivative trees
   // can refer to the same symbol through different holders.
   if (auto existing = m_aliases.find(source); existing != m_aliases.end()) {
@@ -87,7 +87,7 @@ std::size_t inspection_dag::visit(scalar const &expr, std::size_t depth) {
   if (depth >= max_depth)
     throw std::length_error(
         "inspection expression exceeds the DAG depth limit");
-  std::shared_ptr<cas::scalar_expression const> const key = expr.data();
+  std::shared_ptr<tenscas::scalar_expression const> const key = expr.data();
   if (auto found = m_visited.find(key); found != m_visited.end())
     return found->second;
   if (m_visited.size() >= max_nodes)
@@ -103,28 +103,28 @@ std::size_t inspection_dag::visit(scalar const &expr, std::size_t depth) {
 std::size_t inspection_dag::decode(scalar const &expr,
                                    std::size_t child_depth) {
   switch (expr.get().id()) {
-  case node_id<cas::scalar>:
-    return symbol(expr.get<cas::scalar>().name());
-  case node_id<cas::scalar_zero>:
+  case node_id<tenscas::scalar>:
+    return symbol(expr.get<tenscas::scalar>().name());
+  case node_id<tenscas::scalar_zero>:
     return constant(0.0);
-  case node_id<cas::scalar_one>:
+  case node_id<tenscas::scalar_one>:
     return constant(1.0);
-  case node_id<cas::scalar_constant>:
-    return constant(real_value(expr.get<cas::scalar_constant>().value()));
-  case node_id<cas::scalar_negative>:
+  case node_id<tenscas::scalar_constant>:
+    return constant(real_value(expr.get<tenscas::scalar_constant>().value()));
+  case node_id<tenscas::scalar_negative>:
     return operation(
-        "neg", {visit(expr.get<cas::scalar_negative>().expr(), child_depth)});
-  case node_id<cas::scalar_pow>: {
-    auto const &power = expr.get<cas::scalar_pow>();
+        "neg", {visit(expr.get<tenscas::scalar_negative>().expr(), child_depth)});
+  case node_id<tenscas::scalar_pow>: {
+    auto const &power = expr.get<tenscas::scalar_pow>();
     return operation("pow", {visit(power.expr_lhs(), child_depth),
                              visit(power.expr_rhs(), child_depth)});
   }
-  case node_id<cas::scalar_add>:
-    return nary(expr.get<cas::scalar_add>(), child_depth, "add", 0.0);
-  case node_id<cas::scalar_mul>:
-    return nary(expr.get<cas::scalar_mul>(), child_depth, "mul", 1.0);
-  case node_id<cas::scalar_named_expression>:
-    return visit(expr.get<cas::scalar_named_expression>().expr(), child_depth);
+  case node_id<tenscas::scalar_add>:
+    return nary(expr.get<tenscas::scalar_add>(), child_depth, "add", 0.0);
+  case node_id<tenscas::scalar_mul>:
+    return nary(expr.get<tenscas::scalar_mul>(), child_depth, "mul", 1.0);
+  case node_id<tenscas::scalar_named_expression>:
+    return visit(expr.get<tenscas::scalar_named_expression>().expr(), child_depth);
   default:
     throw std::invalid_argument(
         "unsupported scalar operation in inspection DAG");

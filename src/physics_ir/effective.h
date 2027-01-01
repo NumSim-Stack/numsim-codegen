@@ -59,8 +59,8 @@ inline auto substitute(expression const &expr, expression const &from,
         using O = std::decay_t<decltype(old)>;
         using R = std::decay_t<decltype(replacement)>;
         if constexpr (std::is_same_v<O, R> &&
-                      requires { cas::substitute(value, old, replacement); }) {
-          return cas::substitute(value, old, replacement);
+                      requires { tenscas::substitute(value, old, replacement); }) {
+          return tenscas::substitute(value, old, replacement);
         } else if constexpr (std::is_same_v<V, scalar> &&
                              std::is_same_v<O, tensor>) {
           // Scalar-domain nodes cannot contain tensor leaves.
@@ -104,7 +104,7 @@ inline auto chain(expression const &lhs, expression const &rhs) -> expression {
         using A = std::decay_t<decltype(a)>;
         using B = std::decay_t<decltype(b)>;
         if constexpr (std::is_same_v<A, tensor> && std::is_same_v<B, tensor>)
-          return cas::otimes(a, b);
+          return tenscas::otimes(a, b);
         else if constexpr (requires { a *b; })
           return a * b;
         else

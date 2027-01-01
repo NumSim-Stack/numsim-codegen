@@ -3,7 +3,7 @@
 
 // The expression language of a material law as text: tokens, operator
 // precedence and the value of subexpressions made of numbers only. Types are
-// not known here; they are the business of the numsim-cas parser.
+// not known here; they are the business of the TensCAS parser.
 
 #include "detail.h"
 

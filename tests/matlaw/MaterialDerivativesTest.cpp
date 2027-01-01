@@ -12,7 +12,7 @@ TEST(MaterialDerivatives, MixedBlocksMatchDirectionalDifferences) {
   auto T = m.add_scalar_input("temperature");
   auto E = m.add_tensor_input("strain", 3, 2, roles::Strain);
   auto g = m.add_tensor_input("gradient", 3, 1);
-  m.add_output("entropy", 2 * cas::trace(E));
+  m.add_output("entropy", 2 * tenscas::trace(E));
   m.add_output("stress", T * E);
   m.add_output("flux", -T * g);
   m.add_output("capacity", T * T);
@@ -30,10 +30,10 @@ TEST(MaterialDerivatives, MixedBlocksMatchDirectionalDifferences) {
   ASSERT_EQ(p.blocks.size(), 5u);
   EXPECT_TRUE(p.blocks[3].proven_zero);
   EXPECT_FALSE(p.blocks[4].proven_zero);
-  auto strain = std::make_shared<cas::tensor_data<double, 3, 2>>();
+  auto strain = std::make_shared<tenscas::tensor_data<double, 3, 2>>();
   for (int j = 0; j < 9; ++j)
     strain->raw_data()[j] = 0.1 * (j + 1);
-  cas::tensor_evaluator<double> ev;
+  tenscas::tensor_evaluator<double> ev;
   ev.set(std::get<tensor>(p.inputs.at("E")), strain);
   double t = 4;
   ev.set_scalar(std::get<scalar>(p.inputs.at("T")), t);
@@ -69,11 +69,11 @@ TEST(MaterialDerivatives, TwoNeoHookeInstancesShareOnlyTheMappedGradient) {
                       derivative_request{"inclusion", "stress", "F", total}};
   auto p = plan_derivatives(instances, requests);
   ASSERT_EQ(p.inputs.size(), 1u);
-  auto f = std::make_shared<cas::tensor_data<double, 3, 2>>();
+  auto f = std::make_shared<tenscas::tensor_data<double, 3, 2>>();
   std::fill_n(f->raw_data(), 9, 0.);
   f->raw_data()[0] = 1.2;
   f->raw_data()[4] = f->raw_data()[8] = 1;
-  cas::tensor_evaluator<double> ev;
+  tenscas::tensor_evaluator<double> ev;
   ev.set(std::get<tensor>(p.inputs.at("F")), f);
   auto A = std::get<tensor>(p.blocks.at(0).value);
   auto B = std::get<tensor>(p.blocks.at(1).value);
@@ -91,7 +91,7 @@ TEST(MaterialDerivatives, TwoNeoHookeInstancesShareOnlyTheMappedGradient) {
 material_instance kinetic(bool implicit) {
   ConstitutiveModel m("Kinetics");
   auto t = m.add_scalar_input("temperature");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.);
   auto x = m.add_scalar_state_variable("x", zero);
   auto y = m.add_scalar_state_variable("y", zero);
   if (implicit)
@@ -115,7 +115,7 @@ TEST(MaterialDerivatives, FixedHistoryIncludesPostUpdatesAndResolvedScheme) {
   EXPECT_EQ(p.blocks[1].scheme, "explicit-update");
   EXPECT_EQ(p.blocks[2].scheme, "backward-euler");
   EXPECT_EQ(p.blocks[2].history, "point");
-  cas::scalar_evaluator<double> ev;
+  tenscas::scalar_evaluator<double> ev;
   ev.set(std::get<scalar>(p.inputs.at("T")), 4.);
   auto set = [&](std::string id, std::string name, double v) {
     ev.set(std::get<scalar>(p.state.at({id, name})), v);
@@ -140,10 +140,10 @@ TEST(MaterialDerivatives, DiscreteResidualPropagatesThroughTensorHistory) {
   ConstitutiveModel m("Return");
   auto E = m.add_tensor_input("strain", 3, 2);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.));
   auto a = m.add_tensor_state_variable(
-      "a", 3, 2, cas::make_expression<cas::tensor_zero>(3, 2));
-  m.add_scalar_residual_equation(z, 2 * z.current - z.previous - cas::trace(E));
+      "a", 3, 2, tenscas::make_expression<tenscas::tensor_zero>(3, 2));
+  m.add_scalar_residual_equation(z, 2 * z.current - z.previous - tenscas::trace(E));
   m.add_tensor_update_equation(a, a.previous + z.current * E);
   m.add_output("stress", a.current);
   std::array instances{
@@ -151,10 +151,10 @@ TEST(MaterialDerivatives, DiscreteResidualPropagatesThroughTensorHistory) {
   std::array requests{derivative_request{"solid", "stress", "E", total}};
   auto p = plan_derivatives(instances, requests);
   ASSERT_EQ(p.blocks.front().scheme, "discrete-residual");
-  auto e = std::make_shared<cas::tensor_data<double, 3, 2>>();
+  auto e = std::make_shared<tenscas::tensor_data<double, 3, 2>>();
   std::fill_n(e->raw_data(), 9, 0.);
   e->raw_data()[0] = 0.6;
-  cas::tensor_evaluator<double> ev;
+  tenscas::tensor_evaluator<double> ev;
   ev.set(std::get<tensor>(p.inputs.at("E")), e);
   ev.set_scalar(std::get<scalar>(p.state.at({"solid", "z"})), 0.4);
   auto A = ev.apply(std::get<tensor>(p.blocks.front().value));
@@ -167,7 +167,7 @@ TEST(MaterialDerivatives, DiscreteResidualPropagatesThroughTensorHistory) {
 TEST(MaterialDerivatives, CoupledSolveIsUnavailableRatherThanZero) {
   ConstitutiveModel m("Coupled");
   auto t = m.add_scalar_input("temperature");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.);
   auto x = m.add_scalar_state_variable("x", zero);
   auto y = m.add_scalar_state_variable("y", zero);
   m.add_scalar_evolution_equation(x, t - y.current);
@@ -186,16 +186,16 @@ TEST(MaterialDerivatives, RejectsUndeclaredAndWrongShapeUpdates) {
   auto i = kinetic(true);
   auto &m = i.model;
   auto extra = m.add_scalar_state_variable(
-      "extra", cas::make_expression<cas::scalar_constant>(0.));
+      "extra", tenscas::make_expression<tenscas::scalar_constant>(0.));
   m.add_scalar_update_equation(
-      extra, cas::make_expression<cas::scalar>("ghost") * extra.previous);
+      extra, tenscas::make_expression<tenscas::scalar>("ghost") * extra.previous);
   std::array r{derivative_request{"implicit", "response", "T", total}};
   EXPECT_THROW((void)plan_derivatives(std::array{i}, r), std::invalid_argument);
   auto j = kinetic(true);
   auto a = j.model.add_tensor_state_variable(
-      "a", 3, 2, cas::make_expression<cas::tensor_zero>(3, 2));
+      "a", 3, 2, tenscas::make_expression<tenscas::tensor_zero>(3, 2));
   j.model.add_tensor_update_equation(
-      a, cas::make_expression<cas::tensor_zero>(3, 1));
+      a, tenscas::make_expression<tenscas::tensor_zero>(3, 1));
   EXPECT_THROW((void)plan_derivatives(std::array{j}, r), std::invalid_argument);
 }
 
@@ -204,8 +204,8 @@ TEST(MaterialDerivatives, SingularBoundJacobianIsUnavailable) {
   auto k = m.add_parameter("k", 1.);
   auto E = m.add_tensor_input("strain", 3, 2);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.));
-  m.add_scalar_residual_equation(z, k * z.current - cas::trace(E));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.));
+  m.add_scalar_residual_equation(z, k * z.current - tenscas::trace(E));
   m.add_output("response", z.current);
   std::array instances{
       material_instance{"a", m, {{"strain", {"E", 3, 2}}}, "ip", {{"k", 0.}}}};
@@ -218,9 +218,9 @@ TEST(MaterialDerivatives, ForeignTensorIsNotAnIndependentZero) {
   ConstitutiveModel m("WrongShape");
   m.add_tensor_input("E", 3, 2);
   auto a = m.add_tensor_state_variable(
-      "a", 3, 2, cas::make_expression<cas::tensor_zero>(3, 2));
-  auto foreign = cas::make_expression<cas::tensor>("E", 3, 1);
-  m.add_tensor_update_equation(a, cas::otimes(foreign, foreign));
+      "a", 3, 2, tenscas::make_expression<tenscas::tensor_zero>(3, 2));
+  auto foreign = tenscas::make_expression<tenscas::tensor>("E", 3, 1);
+  m.add_tensor_update_equation(a, tenscas::otimes(foreign, foreign));
   m.add_output("response", a.current);
   std::array instances{material_instance{"a", m, {{"E", {"E", 3, 2}}}, "ip"}};
   std::array requests{derivative_request{"a", "response", "E", total}};

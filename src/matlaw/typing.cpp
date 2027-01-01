@@ -1,9 +1,9 @@
-// Types of the expressions of a material law, through the numsim-cas parser.
+// Types of the expressions of a material law, through the TensCAS parser.
 #include "typing.h"
 
-#include <numsim_cas/parser/parse_error.h>
-#include <numsim_cas/parser/parser.h>
-#include <numsim_cas/tensor_to_scalar/visitors/tensor_to_scalar_substitution.h>
+#include <numsim_tenscas/parser/parse_error.h>
+#include <numsim_tenscas/parser/parser.h>
+#include <numsim_tenscas/tensor_to_scalar/visitors/tensor_to_scalar_substitution.h>
 
 #include <algorithm>
 #include <new>
@@ -13,7 +13,7 @@ namespace numsim::codegen::matlaw::detail {
 
 namespace {
 
-// The message of a numsim-cas error without its position and its internals.
+// The message of a TensCAS error without its position and its internals.
 std::string parser_message(std::string_view what) {
   auto const newline = what.find('\n');
   if (newline != std::string_view::npos) what = what.substr(0, newline);
@@ -62,29 +62,29 @@ private:
     return nullptr;
   }
 
-  struct scalar_visitor final : cas::scalar_rebuild_visitor {
+  struct scalar_visitor final : tenscas::scalar_rebuild_visitor {
     explicit scalar_visitor(replacement &r) : owner(r) {}
     scalar_h apply(scalar_h const &e) override {
       if (auto const *to = find(owner.m_scalars, e)) return *to;
-      return cas::scalar_rebuild_visitor::apply(e);
+      return tenscas::scalar_rebuild_visitor::apply(e);
     }
     replacement &owner;
   };
-  struct tensor_visitor final : cas::tensor_rebuild_visitor {
+  struct tensor_visitor final : tenscas::tensor_rebuild_visitor {
     explicit tensor_visitor(replacement &r) : owner(r) {}
     tensor_h apply(tensor_h const &e) override {
       if (auto const *to = find(owner.m_tensors, e)) return *to;
-      return cas::tensor_rebuild_visitor::apply(e);
+      return tenscas::tensor_rebuild_visitor::apply(e);
     }
     scalar_h apply_scalar(scalar_h const &e) override { return owner.apply(e); }
     t2s_h apply_t2s(t2s_h const &e) override { return owner.apply(e); }
     replacement &owner;
   };
-  struct t2s_visitor final : cas::tensor_to_scalar_rebuild_visitor {
+  struct t2s_visitor final : tenscas::tensor_to_scalar_rebuild_visitor {
     explicit t2s_visitor(replacement &r) : owner(r) {}
     t2s_h apply(t2s_h const &e) override {
       if (auto const *to = find(owner.m_t2s, e)) return *to;
-      return cas::tensor_to_scalar_rebuild_visitor::apply(e);
+      return tenscas::tensor_to_scalar_rebuild_visitor::apply(e);
     }
     scalar_h apply_scalar(scalar_h const &e) override { return owner.apply(e); }
     tensor_h apply_tensor(tensor_h const &e) override { return owner.apply(e); }
@@ -181,13 +181,13 @@ std::string rewrite(std::string_view text, std::vector<token> const &tokens,
 
 bool is_zero(value const &v) {
   if (auto const *s = std::get_if<scalar_h>(&v))
-    return cas::is_same<cas::scalar_zero>(*s);
+    return tenscas::is_same<tenscas::scalar_zero>(*s);
   if (auto const *t = std::get_if<tensor_h>(&v))
-    return cas::is_same<cas::tensor_zero>(*t);
-  return cas::is_same<cas::tensor_to_scalar_zero>(std::get<t2s_h>(v));
+    return tenscas::is_same<tenscas::tensor_zero>(*t);
+  return tenscas::is_same<tenscas::tensor_to_scalar_zero>(std::get<t2s_h>(v));
 }
 
-// Runs the numsim-cas parser and replaces its leaves by what they stand for.
+// Runs the TensCAS parser and replaces its leaves by what they stand for.
 std::optional<lex_error>
 type_expression(std::string_view text, std::vector<token> const &tokens,
                 syntax_tree const &tree, std::vector<bound_name> const &names,
@@ -196,7 +196,7 @@ type_expression(std::string_view text, std::vector<token> const &tokens,
   ranges zeros;
   std::size_t failed_at = 0;
   try {
-    cas::parser::symbol_table table;
+    tenscas::parser::symbol_table table;
     replacement leaves;
     for (auto const &s : names) {
       std::string const id = std::to_string(s.id);
@@ -208,7 +208,7 @@ type_expression(std::string_view text, std::vector<token> const &tokens,
             *tensor);
       } else {
         (void)table.get_or_declare_tensor("_q" + id, tensor_rank, tensor_dim);
-        leaves.add(cas::parser::parse_t2s(stand_in(s), table),
+        leaves.add(tenscas::parser::parse_t2s(stand_in(s), table),
                    std::get<t2s_h>(*s.expr));
       }
     }
@@ -216,7 +216,7 @@ type_expression(std::string_view text, std::vector<token> const &tokens,
       failed_at = tokens[n.first].begin;
       return leaves.apply(std::visit(
           [](auto const &e) -> value { return e; },
-          cas::parser::parse(
+          tenscas::parser::parse(
               rewrite(text, tokens, names, zeros, n.first, n.last, nullptr),
               table)));
     };
@@ -305,9 +305,9 @@ type_expression(std::string_view text, std::vector<token> const &tokens,
     std::string const source =
         rewrite(text, tokens, names, zeros, 0, tokens.size(), &back);
     out = leaves.apply(std::visit([](auto const &e) -> value { return e; },
-                                  cas::parser::parse(source, table)));
+                                  tenscas::parser::parse(source, table)));
     return std::nullopt;
-  } catch (cas::parser::parse_error const &e) {
+  } catch (tenscas::parser::parse_error const &e) {
     std::size_t offset = failed_at;
     if (failed_at == 0 && e.has_position() && !back.empty())
       offset = e.position() < back.size() ? back[e.position()] : text.size();

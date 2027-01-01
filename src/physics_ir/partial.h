@@ -1,7 +1,8 @@
 #ifndef NUMSIM_CODEGEN_PHYSICS_IR_PARTIAL_H
 #define NUMSIM_CODEGEN_PHYSICS_IR_PARTIAL_H
 
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_scalar_wrapper.h>
+#include <numsim_tenscas/core/tenscas_error.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_scalar_wrapper.h>
 #include <numsim_codegen/physics_ir/material.h>
 
 #include <limits>
@@ -20,16 +21,16 @@ inline bool proven_zero(expression const &result) {
         if (!value.is_valid())
           return false;
         if constexpr (std::is_same_v<T, scalar>) {
-          auto number = cas::get_scalar_number(value);
-          return number && *number == cas::scalar_number{0};
+          auto number = tenscas::get_scalar_number(value);
+          return number && *number == tenscas::scalar_number{0};
         } else if constexpr (std::is_same_v<T, tensor>) {
-          return cas::is_same<cas::tensor_zero>(value);
+          return tenscas::is_same<tenscas::tensor_zero>(value);
         } else {
-          if (cas::is_same<cas::tensor_to_scalar_zero>(value))
+          if (tenscas::is_same<tenscas::tensor_to_scalar_zero>(value))
             return true;
-          if (cas::is_same<cas::tensor_to_scalar_scalar_wrapper>(value))
+          if (tenscas::is_same<tenscas::tensor_to_scalar_scalar_wrapper>(value))
             return proven_zero(expression{
-                value.template get<cas::tensor_to_scalar_scalar_wrapper>()
+                value.template get<tenscas::tensor_to_scalar_scalar_wrapper>()
                     .expr()});
           return false;
         }
@@ -58,11 +59,11 @@ inline expression partial(expression const &output, expression const &input) {
               "independent scalar or tensor symbol");
         } else {
           if constexpr (std::is_same_v<A, scalar>) {
-            if (!cas::is_same<cas::scalar>(arg))
+            if (!tenscas::is_same<tenscas::scalar>(arg))
               throw std::invalid_argument(
                   "partial: scalar input must be an independent scalar symbol");
           } else {
-            if (!cas::is_same<cas::tensor>(arg))
+            if (!tenscas::is_same<tenscas::tensor>(arg))
               throw std::invalid_argument(
                   "partial: tensor input must be an independent tensor symbol");
             if (arg.get().dim() == 0 || arg.get().rank() == 0)
@@ -87,10 +88,10 @@ inline expression partial(expression const &output, expression const &input) {
             if constexpr (std::is_same_v<V, scalar> &&
                           std::is_same_v<A, tensor>) {
               // Pure scalar expressions cannot contain tensor dependencies.
-              return cas::make_expression<cas::tensor_zero>(arg.get().dim(),
+              return tenscas::make_expression<tenscas::tensor_zero>(arg.get().dim(),
                                                             arg.get().rank());
             } else {
-              auto derivative = cas::diff(value, arg);
+              auto derivative = tenscas::diff(value, arg);
               if (!derivative.is_valid())
                 throw std::invalid_argument(
                     "partial: CAS returned an empty derivative");
@@ -113,7 +114,7 @@ inline expression partial(expression const &output, expression const &input) {
               }
               return derivative;
             }
-          } catch (cas::cas_error const &error) {
+          } catch (tenscas::tenscas_error const &error) {
             throw std::invalid_argument(
                 std::string("partial: CAS differentiation unsupported: ") +
                 error.what());

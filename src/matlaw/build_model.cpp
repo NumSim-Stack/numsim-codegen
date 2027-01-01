@@ -129,7 +129,7 @@ bool check_derivatives(ConstitutiveModel const &model,
   for (auto const &o : model.outputs())
     if (o.name == stress_name)
       stress = std::get<detail::tensor_h>(o.expr);
-  auto const tangent = cas::diff(stress, material.deformation_gradient.value);
+  auto const tangent = tenscas::diff(stress, material.deformation_gradient.value);
   std::vector<std::pair<detail::scalar_h, double>> defaults;
   for (auto const &p : material.parameters)
     defaults.emplace_back(p.symbol, p.default_value);

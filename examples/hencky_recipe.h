@@ -2,7 +2,7 @@
 #define NUMSIM_CODEGEN_EXAMPLES_HENCKY_RECIPE_H
 
 // Hencky (logarithmic-strain) hyperelastic material — the spectral constitutive
-// demo (#105 / numsim-cas #326). The stress is a spectral tensor function of
+// demo (#105 / TensCAS #326). The stress is a spectral tensor function of
 // the right Cauchy–Green tensor C, and the consistent tangent is its exact
 // derivative, differentiated through log(C) into the eigenvalue /
 // eigenprojection / divided-difference nodes that numsim-codegen now lowers.
@@ -10,7 +10,7 @@
 //   Hencky strain    E = ½ log(C)
 //   energy           ψ(E) = ½λ (tr E)² + μ E:E
 //   Hencky stress    H = ∂ψ/∂E = λ tr(E) I + 2μ E   (conjugate to E = ½ log C)
-//   consistent tangent  dH/dC   (rank-4, via cas::diff(tensor, tensor))
+//   consistent tangent  dH/dC   (rank-4, via tenscas::diff(tensor, tensor))
 //
 // STRESS MEASURE: the output H is the Hencky stress, work-conjugate to the
 // material logarithmic strain E = ½ log C — one self-consistent (stress, strain)
@@ -31,20 +31,20 @@
 
 #include <numsim_codegen/recipe.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/identity_tensor.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_isotropic_functions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/identity_tensor.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_isotropic_functions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
 
 #include <cstddef>
 
 namespace numsim::codegen::examples {
 
 inline ConstitutiveModel make_hencky_hyperelastic() {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
 
   ConstitutiveModel model("HenckyHyperelastic");
 

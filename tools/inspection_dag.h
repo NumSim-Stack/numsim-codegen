@@ -41,7 +41,7 @@ private:
   std::unordered_set<std::string> m_seen_symbols;
   // Keep the nodes alive while caching by pointer identity. The serialized
   // nodes also share equivalent operands built in separate CAS trees.
-  std::unordered_map<std::shared_ptr<numsim::cas::scalar_expression const>,
+  std::unordered_map<std::shared_ptr<numsim::tenscas::scalar_expression const>,
                      std::size_t>
       m_visited;
   std::unordered_map<std::string, std::size_t> m_indices;

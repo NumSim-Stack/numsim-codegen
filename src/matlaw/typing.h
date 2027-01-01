@@ -2,11 +2,11 @@
 #define NUMSIM_CODEGEN_SRC_MATLAW_TYPING_H
 
 // What the expressions of a law are: scalars, tensors, scalar functions of a
-// tensor. The numsim-cas parser decides it.
+// tensor. The TensCAS parser decides it.
 
 #include "expression.h"
 
-#include <numsim_cas/numsim_cas.h>
+#include <numsim_tenscas/numsim_tenscas.h>
 
 #include <optional>
 #include <string_view>
@@ -15,9 +15,9 @@
 
 namespace numsim::codegen::matlaw::detail {
 
-using scalar_h = cas::expression_holder<cas::scalar_expression>;
-using tensor_h = cas::expression_holder<cas::tensor_expression>;
-using t2s_h = cas::expression_holder<cas::tensor_to_scalar_expression>;
+using scalar_h = tenscas::expression_holder<tenscas::scalar_expression>;
+using tensor_h = tenscas::expression_holder<tenscas::tensor_expression>;
+using t2s_h = tenscas::expression_holder<tenscas::tensor_to_scalar_expression>;
 using value = std::variant<scalar_h, tensor_h, t2s_h>;
 
 // Every tensor of a version 1 law is 3x3.

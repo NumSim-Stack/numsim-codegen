@@ -14,7 +14,7 @@ namespace numsim::codegen {
 //     dσ/dε = ∂σ/∂ε  +  ∂σ/∂x · dx/dε ,     dx/dε = −(∂R/∂x)⁻¹ · ∂R/∂ε
 //
 // **What ships in 3b-1 (no upstream dependency):** the explicit term `∂σ/∂ε`
-// via `cas::diff(tensor, tensor)`. With the current scalar-residual Newton
+// via `tenscas::diff(tensor, tensor)`. With the current scalar-residual Newton
 // machinery the local unknown `x` is type-guaranteed independent of the strain
 // (a strain-coupled residual would be t2s-typed, which `NewtonSegment.residual`
 // cannot hold), so `dx/dε ≡ 0` and `∂σ/∂ε` IS the exact consistent tangent.
@@ -24,7 +24,7 @@ namespace numsim::codegen {
 // `∂σ/∂x · dx/dε`, needed once strain-coupled (t2s) residuals are supported.
 // Its one genuine algebra gap — `∂σ/∂x` = `diff(tensor, scalar)` — is taken
 // through `detail::diff_tensor_wrt_scalar` (internal/algorithmic_tangent.h),
-// which throws a precise numsim-cas#275 diagnostic until the overload lands.
+// which throws a precise TensCAS#275 diagnostic until the overload lands.
 // The correction assembly lives in `run()` under
 // NUMSIM_CODEGEN_HAVE_DIFF_TENSOR_WRT_SCALAR, ready to flip on.
 //
@@ -45,7 +45,7 @@ namespace numsim::codegen {
 //
 // **Scope (3b-1).** Scalar local-Newton unknowns; one independent solve per
 // evolution equation (block-diagonal local Jacobian). Coupled tensor-valued
-// local systems / multi-surface (rank-4 `(∂R/∂x)⁻¹`, numsim-cas#276 / #43) are
+// local systems / multi-surface (rank-4 `(∂R/∂x)⁻¹`, TensCAS#276 / #43) are
 // Phase 3b-2.
 //
 // **Phase-5 forward-compat note (PR #80 round-2, API finding).** The tangent is
@@ -63,7 +63,7 @@ namespace numsim::codegen {
 //
 // **Minor symmetry (PR #80 review, math finding Q3 — resolved).** A consistent
 // stress-strain tangent must satisfy minor symmetry `C_ijkl = C_ijlk`.
-// `cas::diff` returns the symmetric rank-4 identity (P_sym = ½(I⊗ᵘI + I⊗ˡI))
+// `tenscas::diff` returns the symmetric rank-4 identity (P_sym = ½(I⊗ᵘI + I⊗ˡI))
 // when the strain tensor carries a symmetric `tensor_space`. `add_tensor_input`
 // now sets that space for symmetric-role rank-2 inputs (e.g. `roles::Strain`),
 // so `∂(2μ ε)/∂ε` emits `2μ·½(otimesu + otimesl)` — minor-symmetric. A plain

@@ -1,11 +1,11 @@
 #ifndef NUMSIM_CODEGEN_CONTEXT_H
 #define NUMSIM_CODEGEN_CONTEXT_H
 
-#include <numsim_cas/core/expression.h>
-#include <numsim_cas/core/expression_holder.h>
-#include <numsim_cas/scalar/scalar_expression.h>
-#include <numsim_cas/tensor/tensor_expression.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_expression.h>
+#include <numsim_tenscas/core/expression.h>
+#include <numsim_tenscas/core/expression_holder.h>
+#include <numsim_tenscas/scalar/scalar_expression.h>
+#include <numsim_tenscas/tensor/tensor_expression.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_expression.h>
 
 #include <cassert>
 #include <memory>
@@ -46,14 +46,14 @@ public:
   // The codegen will use this name verbatim when it encounters the symbol's
   // expression node, rather than allocating a temporary.
   void register_symbol_scalar(
-      cas::expression_holder<cas::scalar_expression> const &expr,
+      tenscas::expression_holder<tenscas::scalar_expression> const &expr,
       std::string const &name) {
     assert(expr.is_valid());
     m_named_symbols[&expr.get()] = name;
   }
 
   void register_symbol_tensor(
-      cas::expression_holder<cas::tensor_expression> const &expr,
+      tenscas::expression_holder<tenscas::tensor_expression> const &expr,
       std::string const &name) {
     assert(expr.is_valid());
     m_named_symbols[&expr.get()] = name;
@@ -75,11 +75,11 @@ public:
   }
 
   // Value-keyed CSE: the C++ expression already emitted for a subtree equal to
-  // `expr` (numsim-cas hash + ==), whichever tree, output or pass it came from.
+  // `expr` (TensCAS hash + ==), whichever tree, output or pass it came from.
   template <typename ExprBase>
   [[nodiscard]] auto find_value(
-      cas::expression_holder<ExprBase> const &expr) const -> Emitted const * {
-    cas::expression const *node = &expr.get();
+      tenscas::expression_holder<ExprBase> const &expr) const -> Emitted const * {
+    tenscas::expression const *node = &expr.get();
     if (auto it = m_value_table.find(node); it != m_value_table.end()) {
       return &it->second;
     }
@@ -90,7 +90,7 @@ public:
   // of the statement that declares it. The table holds the node, so a later
   // lookup never compares against a destroyed tree.
   template <typename ExprBase>
-  void remember_value(cas::expression_holder<ExprBase> const &expr,
+  void remember_value(tenscas::expression_holder<ExprBase> const &expr,
                       std::string result, bool constant, std::size_t dim = 0,
                       std::size_t rank = 0) {
     assert(expr.is_valid());
@@ -101,7 +101,7 @@ public:
       s.rank = rank;
     }
     m_value_table.try_emplace(
-        std::shared_ptr<cas::expression const>(expr.data()),
+        std::shared_ptr<tenscas::expression const>(expr.data()),
         Emitted{std::move(result), constant});
   }
 
@@ -197,18 +197,18 @@ private:
   // Transparent hash/equality over cas nodes, so lookups take a raw pointer.
   struct ValueHash {
     using is_transparent = void;
-    auto operator()(cas::expression const *e) const -> std::size_t {
+    auto operator()(tenscas::expression const *e) const -> std::size_t {
       return e->hash_value();
     }
-    auto operator()(std::shared_ptr<cas::expression const> const &e) const
+    auto operator()(std::shared_ptr<tenscas::expression const> const &e) const
         -> std::size_t {
       return e->hash_value();
     }
   };
   struct ValueEqual {
     using is_transparent = void;
-    static auto ptr(cas::expression const *e) { return e; }
-    static auto ptr(std::shared_ptr<cas::expression const> const &e) {
+    static auto ptr(tenscas::expression const *e) { return e; }
+    static auto ptr(std::shared_ptr<tenscas::expression const> const &e) {
       return e.get();
     }
     auto operator()(auto const &a, auto const &b) const -> bool {
@@ -226,7 +226,7 @@ private:
   }
 
   std::vector<Statement> m_statements;
-  std::unordered_map<std::shared_ptr<cas::expression const>, Emitted, ValueHash,
+  std::unordered_map<std::shared_ptr<tenscas::expression const>, Emitted, ValueHash,
                      ValueEqual>
       m_value_table;
   std::size_t m_variable_reads = 0;

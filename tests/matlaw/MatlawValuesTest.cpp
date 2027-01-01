@@ -1,4 +1,4 @@
-// The numbers a law computes, judged on what numsim-cas makes of it: constants
+// The numbers a law computes, judged on what TensCAS makes of it: constants
 // it merges, divisors it keeps, and what the derivatives add.
 #include "matlaw_test.h"
 
@@ -43,9 +43,9 @@ std::string generate(std::string const &body) {
 
 } // namespace
 
-// Constants that only numsim-cas brings together, and functions of numbers
+// Constants that only TensCAS brings together, and functions of numbers
 // outside their domain.
-TEST(MatlawValues, ConstantsAsNumsimCasComputesThem) {
+TEST(MatlawValues, ConstantsAsTensCASComputesThem) {
   expect_refused("energy = tr(F)*exp(709)*exp(709)\n", "non-finite-constant", 4);
   expect_refused("let a = tr(F) - tr(F) + 1000\nenergy = tr(F) + exp(a)\n",
                  "non-finite-constant", 5);
@@ -72,7 +72,7 @@ TEST(MatlawValues, ConstantsAsNumsimCasComputesThem) {
 }
 
 // A divisor or the argument of a logarithm that is zero whatever F is, also
-// when numsim-cas does not see it: they are evaluated at integer-valued F,
+// when TensCAS does not see it: they are evaluated at integer-valued F,
 // where such an expression comes out as exactly 0.
 TEST(MatlawValues, ZeroWhateverFIs) {
   expect_refused("energy = tr(F)/tr(skew(F))\n", "division-by-zero", 4);
@@ -182,16 +182,16 @@ TEST(MatlawValues, ZeroSkewTraceDoesNotChangeDerivedStressAndTangent) {
   ASSERT_EQ(zero_term_model.model->tensor_symbol_map().size(), 1u);
   ASSERT_EQ(baseline_model.model->tensor_symbol_map().front().first, input_name);
   ASSERT_EQ(zero_term_model.model->tensor_symbol_map().front().first, input_name);
-  using tensor_h = cas::expression_holder<cas::tensor_expression>;
+  using tensor_h = tenscas::expression_holder<tenscas::tensor_expression>;
   auto const baseline_stress =
       std::get<tensor_h>(baseline_model.model->outputs()[1].expr);
   auto const zero_term_stress =
       std::get<tensor_h>(zero_term_model.model->outputs()[1].expr);
   EXPECT_TRUE(baseline_stress == zero_term_stress);
   EXPECT_TRUE(
-      cas::diff(baseline_stress,
+      tenscas::diff(baseline_stress,
                 baseline_model.model->tensor_symbol_map().front().second) ==
-      cas::diff(zero_term_stress,
+      tenscas::diff(zero_term_stress,
                 zero_term_model.model->tensor_symbol_map().front().second));
   EXPECT_FALSE(NumSimMaterialTarget{}.emit(*zero_term_model.model).empty());
 }

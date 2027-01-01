@@ -4,15 +4,15 @@
 #include <numsim_codegen/code_emit/code_emit_pipeline.h>
 #include <numsim_codegen/numsim_codegen.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/scalar/scalar_std.h>
-#include <numsim_cas/tensor/sequence.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_functions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_std.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_std.h>
+#include <numsim_tenscas/tensor/sequence.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_functions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_std.h>
 
 #include <gtest/gtest.h>
 
@@ -26,7 +26,7 @@
 namespace numsim::codegen {
 namespace {
 
-using namespace numsim::cas;
+using namespace numsim::tenscas;
 
 auto count(std::string const &hay, std::string const &needle) -> std::size_t {
   std::size_t n = 0;
@@ -135,7 +135,7 @@ TEST(ValueCse, SharedSubexpressionEmittedOnceAcrossTwoOutputs) {
 }
 
 TEST(ValueCse, ResidualAndItsDerivativeShareTemporaries) {
-  // cas::diff builds a fresh tree; its subtrees equal to the residual's reuse
+  // tenscas::diff builds a fresh tree; its subtrees equal to the residual's reuse
   // the residual's temporaries.
   auto x = make_expression<scalar>("x");
   auto dt = make_expression<scalar>("dt");

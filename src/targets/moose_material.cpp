@@ -296,7 +296,7 @@ void emit_init_stateful_body(std::ostream &os, ConstitutiveModel const &model) {
           "MooseMaterialTarget: tensor state variable '" + sv.name +
           "' is not supported yet (scalar state variables only).");
     }
-    auto const &init = std::get<cas::expression_holder<cas::scalar_expression>>(
+    auto const &init = std::get<tenscas::expression_holder<tenscas::scalar_expression>>(
         sv.initial_value);
 
     LeafCollector lc;

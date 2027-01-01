@@ -1,7 +1,7 @@
 #ifndef NUMSIM_CODEGEN_TESTS_SCALAR_HISTORY_FIXTURE_H
 #define NUMSIM_CODEGEN_TESTS_SCALAR_HISTORY_FIXTURE_H
 
-#include <numsim_cas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
 #include <numsim_codegen/physics_ir/integration.h>
 
 #include <algorithm>
@@ -9,7 +9,7 @@
 
 namespace scalar_history_fixture {
 inline auto rate_binding(std::string id, std::string scheme = {}) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
   ConstitutiveModel model("ScalarHistoryCheck");
   auto u = model.add_scalar_input("load");

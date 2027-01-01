@@ -7,15 +7,15 @@
 #include <numsim_codegen/passes/internal/algorithmic_tangent.h>
 #include <numsim_codegen/recipe.h>
 
-#include <numsim_cas/core/diff.h>
-#include <numsim_cas/scalar/scalar_constant.h>
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_diff.h>
-#include <numsim_cas/tensor/tensor_functions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_diff.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/core/diff.h>
+#include <numsim_tenscas/scalar/scalar_constant.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_diff.h>
+#include <numsim_tenscas/tensor/tensor_functions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_diff.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
 
 #include <cmath>
 #include <expected>
@@ -440,9 +440,9 @@ private:
 // The stress output, strain input, output dimension and tangent rank (output
 // rank + input rank) a tangent specification resolves to. The scope guards
 // verified both exist; a miss here means guard and emitter drifted apart,
-// reported rather than passed on to cas::diff.
+// reported rather than passed on to tenscas::diff.
 struct TangentOperands {
-  cas::expression_holder<cas::tensor_expression> stress, strain;
+  tenscas::expression_holder<tenscas::tensor_expression> stress, strain;
   std::size_t dim = 0, rank = 0;
   bool unsymmetric = false;
   bool second_order_pair = false;
@@ -453,7 +453,7 @@ TangentOperands resolve_tangent_operands(ConstitutiveModel const &model,
   TangentOperands r;
   for (auto const &o : model.outputs()) {
     if (o.name == t.of_output && o.kind == OutputDecl::Kind::Tensor) {
-      r.stress = std::get<cas::expression_holder<cas::tensor_expression>>(o.expr);
+      r.stress = std::get<tenscas::expression_holder<tenscas::tensor_expression>>(o.expr);
       r.dim = o.dim;
       r.rank = o.rank;
       r.unsymmetric = !o.role.is_symmetric;
@@ -558,7 +558,7 @@ rate_scope_rejection(ConstitutiveModel const &model) {
   // still blocked (Mandel + vector solver) — a tensor stress from a scalar state
   // needs neither, so it is supported here.
   // Algorithmic/consistent tangents dσ/dε ARE emitted (Phase D) as tensor
-  // properties (rank σ + ε, rank 4 for a rank-2 pair) via cas::diff. In THIS
+  // properties (rank σ + ε, rank 4 for a rank-2 pair) via tenscas::diff. In THIS
   // target's scope the rate cannot depend on strain (rate-leaf guard), so the
   // integrated state is independent of the current strain (dx/dε ≡ 0) and
   // dσ/dε = ∂σ/∂ε exactly — no J⁻¹ solve / no rank-4 inverse, just
@@ -759,7 +759,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   reject_increment_collision(cur_old_name, "state previous local");
 
   // Resolve the current-state scalar holder — the diff variable for ∂R/∂x.
-  cas::expression_holder<cas::scalar_expression> cur_expr;
+  tenscas::expression_holder<tenscas::scalar_expression> cur_expr;
   for (auto const &[name, h] : model.scalar_symbol_map()) {
     if (name == cur_name) cur_expr = h;
   }
@@ -817,7 +817,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   rc.reset();
   MaterialConstants constants(model);
   auto res_rhs = rp.t2s().apply(req.residual);
-  auto jac_rhs = rp.t2s().apply(cas::diff(req.residual, cur_expr));
+  auto jac_rhs = rp.t2s().apply(tenscas::diff(req.residual, cur_expr));
   {
     auto const renames = constants.pool().hoist(rc);
     res_rhs = ConstantPool::rename(res_rhs, renames);
@@ -856,7 +856,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     // is not implemented yet; reject loudly rather than emit a partial
     // material (never bad_variant_access, never silent drop).
     if (std::holds_alternative<
-            cas::expression_holder<cas::tensor_to_scalar_expression>>(
+            tenscas::expression_holder<tenscas::tensor_to_scalar_expression>>(
             o.expr)) {
       throw std::runtime_error(
           "NumSimMaterialTarget: output '" + o.name +
@@ -866,7 +866,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     }
     if (o.kind == OutputDecl::Kind::Scalar) {
       auto const &oexpr =
-          std::get<cas::expression_holder<cas::scalar_expression>>(o.expr);
+          std::get<tenscas::expression_holder<tenscas::scalar_expression>>(o.expr);
       LeafCollector olc;
       olc.collect_scalar(oexpr);
       for (auto const &n : olc.scalar_names()) {
@@ -881,7 +881,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
       outputs.push_back({o.name, rp.scalar().apply(oexpr), false, 0, 0});
     } else {
       auto const &oexpr =
-          std::get<cas::expression_holder<cas::tensor_expression>>(o.expr);
+          std::get<tenscas::expression_holder<tenscas::tensor_expression>>(o.expr);
       LeafCollector olc;
       olc.collect_tensor(oexpr);
       check_leaves("tensor output '" + o.name + "'", olc,
@@ -907,7 +907,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     std::string rhs;
     if (iv.is_tensor) {
       auto const &uexpr =
-          std::get<cas::expression_holder<cas::tensor_expression>>(
+          std::get<tenscas::expression_holder<tenscas::tensor_expression>>(
               iv.eq->update);
       LeafCollector ulc;
       ulc.collect_tensor(uexpr);
@@ -924,7 +924,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
       rhs = rp.tensor().apply(uexpr);
     } else {
       auto const &uexpr =
-          std::get<cas::expression_holder<cas::scalar_expression>>(
+          std::get<tenscas::expression_holder<tenscas::scalar_expression>>(
               iv.eq->update);
       LeafCollector ulc;
       ulc.collect_scalar(uexpr);
@@ -946,7 +946,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   // rank-4 tensor EXPRESSION in (z, ε, params). It is emitted as an extra
   // post-solve output, evaluated at the converged z exactly like the stress
   // (and, like every output, bound to &compute). ∂σ/∂z is taken through the
-  // detail::diff_tensor_wrt_scalar seam (cas#275).
+  // detail::diff_tensor_wrt_scalar seam (TensCAS#275).
   for (auto const &t : model.tangents()) {
     // of_output must be an emitted TENSOR output (the stress).
     OutputDecl const *src = nullptr;
@@ -1004,8 +1004,8 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
 
     // Resolve σ and ε expression handles.
     auto const &sigma =
-        std::get<cas::expression_holder<cas::tensor_expression>>(src->expr);
-    cas::expression_holder<cas::tensor_expression> eps;
+        std::get<tenscas::expression_holder<tenscas::tensor_expression>>(src->expr);
+    tenscas::expression_holder<tenscas::tensor_expression> eps;
     for (auto const &[name, h] : model.tensor_symbol_map()) {
       if (name == t.wrt_input) eps = h;
     }
@@ -1016,14 +1016,14 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
     }
 
     // dσ/dε = ∂σ/∂ε + otimes(∂σ/∂z, (−1/∂R/∂z)·∂R/∂ε).
-    auto const dsig_deps = cas::diff(sigma, eps);                     // rank-4
+    auto const dsig_deps = tenscas::diff(sigma, eps);                     // rank-4
     auto const dsig_dz = detail::diff_tensor_wrt_scalar(sigma, cur_expr); // rank-2
-    auto const dR_deps = cas::diff(req.residual, eps);               // rank-2
-    auto const dR_dz = cas::diff(req.residual, cur_expr);            // scalar
-    auto const neg1 = cas::make_expression<cas::scalar_constant>(-1.0);
+    auto const dR_deps = tenscas::diff(req.residual, eps);               // rank-2
+    auto const dR_dz = tenscas::diff(req.residual, cur_expr);            // scalar
+    auto const neg1 = tenscas::make_expression<tenscas::scalar_constant>(-1.0);
     auto const dz_deps = (neg1 / dR_dz) * dR_deps;                   // rank-2
     // The coupling term is gated at runtime (clamped non-root => dz/dε = 0).
-    auto const coupling = cas::otimes(dsig_dz, dz_deps);             // rank-4
+    auto const coupling = tenscas::otimes(dsig_dz, dz_deps);             // rank-4
 
     auto const explicit_rhs = rp.tensor().apply(dsig_deps);
     auto const coupling_rhs = rp.tensor().apply(coupling);
@@ -1216,7 +1216,7 @@ std::vector<EmittedFile> emit_residual_material(ConstitutiveModel const &model) 
   // of every output. NOTE: outputs/residual/tangent can reference ONLY an
   // internal variable's `_old` value (bound above), never its post-update value
   // — there is no binding for `<iv>` current. This is LOAD-BEARING for the
-  // consistent tangent: cas::diff(σ, ε) and cas::diff(R, ε) hold `<iv>_old` fixed
+  // consistent tangent: tenscas::diff(σ, ε) and tenscas::diff(R, ε) hold `<iv>_old` fixed
   // (it is a distinct symbol, history from the previous step), which is exactly
   // the algorithmic tangent. Exposing the post-update value to outputs would make
   // it strain-dependent and silently drop the ∂σ/∂εᵖ·dεᵖ/dε term — do NOT relax
@@ -1365,7 +1365,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
 
   struct StatelessOutput {
     std::string name;
-    cas::expression_holder<cas::tensor_expression> expr;
+    tenscas::expression_holder<tenscas::tensor_expression> expr;
     std::size_t dim = 0, rank = 0;
     bool unsymmetric = false;
   };
@@ -1374,15 +1374,15 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   for (auto const &o : model.outputs()) {
     if (o.kind == OutputDecl::Kind::Scalar) {
       LeafCollector lc;
-      if (auto const *e = std::get_if<cas::expression_holder<cas::tensor_to_scalar_expression>>(&o.expr))
+      if (auto const *e = std::get_if<tenscas::expression_holder<tenscas::tensor_to_scalar_expression>>(&o.expr))
         lc.collect_t2s(*e);
-      else lc.collect_scalar(std::get<cas::expression_holder<cas::scalar_expression>>(o.expr));
+      else lc.collect_scalar(std::get<tenscas::expression_holder<tenscas::scalar_expression>>(o.expr));
       check_leaves("output '" + o.name + "'", lc, scalar_rule, tensor_rule);
       scalar_outputs.push_back(&o);
       continue;
     }
     auto const &e =
-        std::get<cas::expression_holder<cas::tensor_expression>>(o.expr);
+        std::get<tenscas::expression_holder<tenscas::tensor_expression>>(o.expr);
     LeafCollector lc;
     lc.collect_tensor(e);
     check_leaves("output '" + o.name + "'", lc, scalar_rule, tensor_rule);
@@ -1397,7 +1397,7 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
         partials.emplace(t.of_output, t.wrt_input).second)
       partial_values.emplace_back(&t, outputs.size());
     outputs.push_back(
-        {t.name, cas::diff(op.stress, op.strain), op.dim, op.rank,
+        {t.name, tenscas::diff(op.stress, op.strain), op.dim, op.rank,
          (op.rank == 2 || op.rank == 4) && op.unsymmetric});
   }
 
@@ -1423,9 +1423,9 @@ std::vector<EmittedFile> emit_stateless_material(ConstitutiveModel const &model)
   for (auto const &o : outputs) rhs.push_back(pipeline.tensor().apply(o.expr));
   std::vector<std::string> scalar_rhs;
   for (auto const *o : scalar_outputs) {
-    if (auto const *e = std::get_if<cas::expression_holder<cas::tensor_to_scalar_expression>>(&o->expr))
+    if (auto const *e = std::get_if<tenscas::expression_holder<tenscas::tensor_to_scalar_expression>>(&o->expr))
       scalar_rhs.push_back(pipeline.t2s().apply(*e));
-    else scalar_rhs.push_back(pipeline.scalar().apply(std::get<cas::expression_holder<cas::scalar_expression>>(o->expr)));
+    else scalar_rhs.push_back(pipeline.scalar().apply(std::get<tenscas::expression_holder<tenscas::scalar_expression>>(o->expr)));
   }
   MaterialConstants constants(model);
   auto const renames = constants.pool().hoist(ctx);
@@ -1623,7 +1623,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
 
   // Resolve the current-state scalar holder (the diff variable), mirroring
   // detail::build_backward_euler_residual's single symbol-map walk.
-  cas::expression_holder<cas::scalar_expression> cur_expr;
+  tenscas::expression_holder<tenscas::scalar_expression> cur_expr;
   for (auto const &[name, h] : model.scalar_symbol_map()) {
     if (name == cur_name) cur_expr = h;
   }
@@ -1651,7 +1651,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     return ConstantPool::rename(rhs, constants.pool().hoist(c));
   };
   auto rate_rhs = pipeline.scalar().apply(eq.rate);
-  auto drate_rhs = pipeline.scalar().apply(cas::diff(eq.rate, cur_expr));
+  auto drate_rhs = pipeline.scalar().apply(tenscas::diff(eq.rate, cur_expr));
   {
     auto const renames = constants.pool().hoist(ctx);
     rate_rhs = ConstantPool::rename(rate_rhs, renames);
@@ -1692,7 +1692,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
     // Kind::Scalar but holds the t2s alternative; reject loudly rather than
     // bad_variant_access in the scalar arm below.
     if (std::holds_alternative<
-            cas::expression_holder<cas::tensor_to_scalar_expression>>(
+            tenscas::expression_holder<tenscas::tensor_to_scalar_expression>>(
             o.expr)) {
       throw std::runtime_error(
           "NumSimMaterialTarget: output '" + o.name +
@@ -1707,7 +1707,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
 
     if (o.kind == OutputDecl::Kind::Scalar) {
       auto const &oexpr =
-          std::get<cas::expression_holder<cas::scalar_expression>>(o.expr);
+          std::get<tenscas::expression_holder<tenscas::scalar_expression>>(o.expr);
       LeafCollector olc;
       olc.collect_scalar(oexpr);
       for (auto const &n : olc.scalar_names()) {
@@ -1723,7 +1723,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
       outputs.push_back({o.name, oc.render_statements("    "), orhs, false, 0, 0});
     } else {
       auto const &oexpr =
-          std::get<cas::expression_holder<cas::tensor_expression>>(o.expr);
+          std::get<tenscas::expression_holder<tenscas::tensor_expression>>(o.expr);
       // Tensor-output leaf guard: scalar leaves (coefficients like α) must be
       // the state or a parameter; tensor leaves must be declared tensor inputs.
       LeafCollector olc;
@@ -1750,14 +1750,14 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   }
 
   // Consistent tangents dσ/dε: a tensor property of rank (σ + ε) =
-  // cas::diff(stress, strain). Folded into `outputs` as tensor outputs, so the
+  // tenscas::diff(stress, strain). Folded into `outputs` as tensor outputs, so the
   // ctor/callback/member emission below handles them uniformly. The strain's
   // roles::Strain symmetric space makes diff return the minor-symmetric rank-4
   // identity (P_sym), so the tangent is minor-symmetric as a stress-strain
   // tangent must be.
   for (auto const &t : model.tangents()) {
     auto const op = resolve_tangent_operands(model, t);
-    auto const tangent_expr = cas::diff(op.stress, op.strain); // ∂σ/∂ε
+    auto const tangent_expr = tenscas::diff(op.stress, op.strain); // ∂σ/∂ε
 
     CodeGenContext tc;
     CodeEmitPipeline tp(tc);
@@ -1883,7 +1883,7 @@ auto NumSimMaterialTarget::emit(ConstitutiveModel const &model) const
   // compute()
   h << "  // " << contract::rate_property << " = f(" << cur_name << "); "
     << contract::rate_derivative_property << " = df/d" << cur_name
-    << " (cas::diff).\n";
+    << " (tenscas::diff).\n";
   h << "  void compute() {\n";
   // [[maybe_unused]]: a state-independent rate (e.g. dx/dt = const) never reads
   // the state local — keep the binding uniform but suppress -Wunused-variable in

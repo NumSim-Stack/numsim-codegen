@@ -1,12 +1,12 @@
 // Emission of a full contraction of two tensors to a scalar
-// (cas::tensor_inner_product_to_scalar, written dot_product in a recipe).
+// (tenscas::tensor_inner_product_to_scalar, written dot_product in a recipe).
 // The compiled check is tests/generated/dot_product_check_driver.cpp.
 
 #include <numsim_codegen/code_emit/code_emit_pipeline.h>
 #include <numsim_codegen/code_emit/codegen_context.h>
 
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
 
 #include <gtest/gtest.h>
 
@@ -17,15 +17,15 @@ namespace numsim::codegen {
 
 namespace {
 
-std::string emitted(std::size_t rank, cas::sequence lhs, cas::sequence rhs) {
+std::string emitted(std::size_t rank, tenscas::sequence lhs, tenscas::sequence rhs) {
   CodeGenContext ctx;
   CodeEmitPipeline pipeline(ctx);
-  auto A = cas::make_expression<cas::tensor>("A", 3, rank);
-  auto B = cas::make_expression<cas::tensor>("B", 3, rank);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, rank);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, rank);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
   auto const name = pipeline.t2s().apply(
-      cas::dot_product(A, std::move(lhs), B, std::move(rhs)));
+      tenscas::dot_product(A, std::move(lhs), B, std::move(rhs)));
   EXPECT_FALSE(name.empty());
   return ctx.render_statements();
 }
@@ -51,7 +51,7 @@ TEST(DotProductEmit, VectorsUseDot) {
   EXPECT_NE(text.find("tmech::dot(A, B)"), std::string::npos) << text;
 }
 
-// Neither the emitter nor the numsim-cas evaluator contracts rank 4 to a
+// Neither the emitter nor the TensCAS evaluator contracts rank 4 to a
 // scalar; the refusal names the ranks.
 TEST(DotProductEmit, HigherRanksAreRefused) {
   try {
@@ -68,9 +68,9 @@ TEST(DotProductEmit, HigherRanksAreRefused) {
 TEST(DotProductEmit, SharedNodeIsEmittedOnce) {
   CodeGenContext ctx;
   CodeEmitPipeline pipeline(ctx);
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
   ctx.register_symbol_tensor(A, "A");
-  auto const node = cas::dot_product(A, {1, 2}, A, {2, 1});
+  auto const node = tenscas::dot_product(A, {1, 2}, A, {2, 1});
   auto const first = pipeline.t2s().apply(node);
   auto const second = pipeline.t2s().apply(node);
   EXPECT_EQ(first, second);

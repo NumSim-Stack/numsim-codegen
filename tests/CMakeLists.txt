@@ -112,7 +112,7 @@ add_custom_command(
 # runners don't ship libeigen3-dev, so fetch Eigen (header-only — DOWNLOAD_ONLY,
 # no Eigen CMake configure) and expose just its include dir to the driver.
 # Commit-SHA pin (issue #141); SHA = tag 3.4.0. CPM auto-disables shallow
-# clones for commit-hash tags (see the numsim-cas pin comment in the
+# clones for commit-hash tags (see the TensCAS pin comment in the
 # top-level CMakeLists.txt), so no GIT_SHALLOW here.
 CPMAddPackage(
     NAME eigen3
@@ -290,7 +290,7 @@ gtest_discover_tests(svk_check_driver)
 
 # ─── #108 material-compiler front-end end-to-end gate ────────────────────────
 # Emit the ENERGY-DERIVED St. Venant–Kirchhoff material (S=∂ψ/∂E, tangent
-# ∂²ψ/∂E², both derived by cas::diff of the potential), compile it, and verify
+# ∂²ψ/∂E², both derived by tenscas::diff of the potential), compile it, and verify
 # the derived stress against the independently hand-written closed form plus the
 # derived tangent against FD. Proves the material compiler produces the material
 # a human would have written by hand.
@@ -724,13 +724,13 @@ add_test(
         -P ${CMAKE_SOURCE_DIR}/cmake/check_pin_drift.cmake
 )
 
-# ─── numsim-cas parser linkage ───────────────────────────────────────────────
+# ─── TensCAS parser linkage ───────────────────────────────────────────────
 if(NUMSIM_CODEGEN_BUILD_CAS_PARSER)
-    add_executable(numsim_cas_parser_test CasParserTest.cpp main.cpp)
-    target_link_libraries(numsim_cas_parser_test
-        PRIVATE numsim::codegen NumSim_CAS::Parser
+    add_executable(numsim_tenscas_parser_test CasParserTest.cpp main.cpp)
+    target_link_libraries(numsim_tenscas_parser_test
+        PRIVATE numsim::codegen NumSim_TensCAS::Parser
                 numsim_codegen_warnings GTest::gtest)
-    gtest_discover_tests(numsim_cas_parser_test)
+    gtest_discover_tests(numsim_tenscas_parser_test)
 endif()
 
 if(NUMSIM_CODEGEN_BUILD_MATLAW)
