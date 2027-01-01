@@ -7,11 +7,11 @@
 
 #include "recipe_registry.h"
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
 
 #include <gtest/gtest.h>
 
@@ -25,7 +25,7 @@
 namespace numsim::codegen {
 namespace {
 
-using namespace numsim::cas;
+using namespace numsim::tenscas;
 
 // σ = 2μ ε — in scope for StandaloneCxx and MOOSE; out of scope for
 // NumSimMaterial, whose stateless scope needs a tangent for every stress.

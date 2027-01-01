@@ -8,13 +8,13 @@
 #include <numsim_codegen/code_emit/tensor_code_emit.h>
 #include <numsim_codegen/code_emit/tensor_to_scalar_code_emit.h>
 
-#include <numsim_cas/tensor/isotropic_kind.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/wrappers/tensor_eigenprojection.h>
-#include <numsim_cas/tensor/wrappers/tensor_eigenvector.h>
-#include <numsim_cas/tensor/wrappers/tensor_isotropic_function.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_divided_difference.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_eigenvalue.h>
+#include <numsim_tenscas/tensor/isotropic_kind.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/wrappers/tensor_eigenprojection.h>
+#include <numsim_tenscas/tensor/wrappers/tensor_eigenvector.h>
+#include <numsim_tenscas/tensor/wrappers/tensor_isotropic_function.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_divided_difference.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_eigenvalue.h>
 
 #include <tmech/tmech.h>
 
@@ -50,15 +50,15 @@ struct Fixture {
   ScalarCodeEmit scalar{ctx};
   TensorCodeEmit tensor{ctx, scalar, throwing_t2s_apply()};
   TensorToScalarCodeEmit t2s{ctx, scalar, tensor};
-  cas::expression_holder<cas::tensor_expression> A =
-      cas::make_expression<cas::tensor>("A", 3, 2);
+  tenscas::expression_holder<tenscas::tensor_expression> A =
+      tenscas::make_expression<tenscas::tensor>("A", 3, 2);
   Fixture() { ctx.register_symbol_tensor(A, "A"); }
 };
 
 // ─── Eigenvalue: reads .eigenvalues[i] off a shared decomposition ──────
 TEST(SpectralCodeEmit, EigenvalueReadsSharedDecomposition) {
   Fixture f;
-  auto ev = cas::make_expression<cas::tensor_to_scalar_eigenvalue>(f.A, 1);
+  auto ev = tenscas::make_expression<tenscas::tensor_to_scalar_eigenvalue>(f.A, 1);
   f.t2s.apply(ev);
   auto r = f.ctx.render_statements();
 
@@ -72,7 +72,7 @@ TEST(SpectralCodeEmit, EigenvalueReadsSharedDecomposition) {
 // ─── Eigenprojection: E_i = n_i ⊗ n_i ──────────────────────────────────
 TEST(SpectralCodeEmit, EigenprojectionEmitsOtimesOfEigenvector) {
   Fixture f;
-  auto E = cas::make_expression<cas::tensor_eigenprojection>(f.A, 0);
+  auto E = tenscas::make_expression<tenscas::tensor_eigenprojection>(f.A, 0);
   f.tensor.apply(E);
   auto r = f.ctx.render_statements();
 
@@ -85,7 +85,7 @@ TEST(SpectralCodeEmit, EigenprojectionEmitsOtimesOfEigenvector) {
 // ─── Eigenvector: n_i ───────────────────────────────────────────────────
 TEST(SpectralCodeEmit, EigenvectorReadsEigenvectorsSlot) {
   Fixture f;
-  auto n = cas::make_expression<cas::tensor_eigenvector>(f.A, 2);
+  auto n = tenscas::make_expression<tenscas::tensor_eigenvector>(f.A, 2);
   f.tensor.apply(n);
   auto r = f.ctx.render_statements();
   EXPECT_NE(r.find(".eigenvectors[2]"), std::string::npos) << r;
@@ -96,9 +96,9 @@ TEST(SpectralCodeEmit, SharedDecompositionEmittedOncePerArgument) {
   Fixture f;
   // Same tensor A, one t2s spectral quantity and two tensor spectral
   // quantities — all must reference a single spectral_decompose(A).
-  f.t2s.apply(cas::make_expression<cas::tensor_to_scalar_eigenvalue>(f.A, 0));
-  f.tensor.apply(cas::make_expression<cas::tensor_eigenprojection>(f.A, 1));
-  f.tensor.apply(cas::make_expression<cas::tensor_eigenvector>(f.A, 2));
+  f.t2s.apply(tenscas::make_expression<tenscas::tensor_to_scalar_eigenvalue>(f.A, 0));
+  f.tensor.apply(tenscas::make_expression<tenscas::tensor_eigenprojection>(f.A, 1));
+  f.tensor.apply(tenscas::make_expression<tenscas::tensor_eigenvector>(f.A, 2));
   auto r = f.ctx.render_statements();
 
   EXPECT_EQ(count(r, ".decompose_ascending()"), 1u)
@@ -110,11 +110,11 @@ TEST(SpectralCodeEmit, SharedDecompositionEmittedOncePerArgument) {
 // ─── Distinct arguments get distinct decompositions ────────────────────
 TEST(SpectralCodeEmit, DistinctArgumentsGetDistinctDecompositions) {
   Fixture f;
-  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
   f.ctx.register_symbol_tensor(B, "B");
   // Two eigenvalue nodes over different arguments are different values.
-  auto eA = cas::make_expression<cas::tensor_to_scalar_eigenvalue>(f.A, 0);
-  auto eB = cas::make_expression<cas::tensor_to_scalar_eigenvalue>(B, 0);
+  auto eA = tenscas::make_expression<tenscas::tensor_to_scalar_eigenvalue>(f.A, 0);
+  auto eB = tenscas::make_expression<tenscas::tensor_to_scalar_eigenvalue>(B, 0);
   f.t2s.apply(eA);
   f.t2s.apply(eB);
   auto r = f.ctx.render_statements();
@@ -124,13 +124,13 @@ TEST(SpectralCodeEmit, DistinctArgumentsGetDistinctDecompositions) {
 // ─── Divided difference: emits a direct tmech call ─────────
 TEST(SpectralCodeEmit, DividedDifferenceEmitsHelperCall) {
   Fixture f;
-  auto dd = cas::make_expression<cas::tensor_to_scalar_divided_difference>(
-      f.A, cas::isotropic_kind::log, std::vector<std::size_t>{0, 1});
+  auto dd = tenscas::make_expression<tenscas::tensor_to_scalar_divided_difference>(
+      f.A, tenscas::isotropic_kind::log, std::vector<std::size_t>{0, 1});
   f.t2s.apply(dd);
   auto r = f.ctx.render_statements();
   EXPECT_EQ(count(r, ".decompose_ascending()"), 1u) << r;
   EXPECT_NE(r.find("tmech::confluent_divided_difference("
-                   "tmech::isotropic_function_kind::log, "
+                   "tmech::isotropic_log{}, "
                    "std::array<double, 2>{"),
             std::string::npos)
       << r;
@@ -142,19 +142,19 @@ TEST(SpectralCodeEmit, DividedDifferenceEmitsHelperCall) {
 // collapses them to the derivative form at runtime.
 TEST(SpectralCodeEmit, DividedDifferenceConfluentIndices) {
   Fixture f;
-  auto dd = cas::make_expression<cas::tensor_to_scalar_divided_difference>(
-      f.A, cas::isotropic_kind::sqrt, std::vector<std::size_t>{1, 1, 2});
+  auto dd = tenscas::make_expression<tenscas::tensor_to_scalar_divided_difference>(
+      f.A, tenscas::isotropic_kind::sqrt, std::vector<std::size_t>{1, 1, 2});
   f.t2s.apply(dd);
   auto r = f.ctx.render_statements();
-  EXPECT_NE(r.find("isotropic_function_kind::sqrt"), std::string::npos) << r;
+  EXPECT_NE(r.find("tmech::isotropic_sqrt{}"), std::string::npos) << r;
   EXPECT_NE(r.find("std::array<double, 3>{"), std::string::npos) << r;
 }
 
 // ─── Isotropic value f(A) = Σ f(λ_i) E_i (slice 3) ─────────────────────
 TEST(SpectralCodeEmit, IsotropicValueEmitsSpectralSum) {
   Fixture f;
-  auto L = cas::make_expression<cas::tensor_isotropic_function>(
-      f.A, cas::isotropic_kind::log);
+  auto L = tenscas::make_expression<tenscas::tensor_isotropic_function>(
+      f.A, tenscas::isotropic_kind::log);
   f.tensor.apply(L);
   auto r = f.ctx.render_statements();
 
@@ -169,8 +169,8 @@ TEST(SpectralCodeEmit, IsotropicValueEmitsSpectralSum) {
 
 TEST(SpectralCodeEmit, IsotropicValueUsesRequestedKind) {
   Fixture f;
-  auto S = cas::make_expression<cas::tensor_isotropic_function>(
-      f.A, cas::isotropic_kind::sqrt);
+  auto S = tenscas::make_expression<tenscas::tensor_isotropic_function>(
+      f.A, tenscas::isotropic_kind::sqrt);
   f.tensor.apply(S);
   auto r = f.ctx.render_statements();
   EXPECT_NE(r.find("std::sqrt("), std::string::npos) << r;
@@ -198,27 +198,26 @@ TEST(SpectralRuntime, IsotropicLogExpRoundTrips) {
 // ─── Shared divided-difference API ──
 TEST(SpectralRuntime, DividedDifferenceValues) {
   using tmech::confluent_divided_difference;
-  using tmech::isotropic_function_kind;
   // Distinct pair: (log b − log a)/(b − a).
-  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::log,
+  EXPECT_NEAR(confluent_divided_difference(tmech::isotropic_log{},
                                            std::array{2.0, 5.0}),
               (std::log(5.0) - std::log(2.0)) / (5.0 - 2.0), 1e-12);
   // Coincident pair → f'(λ): log'(2) = 1/2.
-  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::log,
+  EXPECT_NEAR(confluent_divided_difference(tmech::isotropic_log{},
                                            std::array{2.0, 2.0}),
               0.5, 1e-12);
   // Triple coincident → f''(λ)/2!: log''(2)/2 = (−1/4)/2 = −1/8.
-  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::log,
+  EXPECT_NEAR(confluent_divided_difference(tmech::isotropic_log{},
                                            std::array{2.0, 2.0, 2.0}),
               -0.125, 1e-12);
   // exp is its own derivative at all orders → [exp;x,x] = exp(x).
-  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::exp,
+  EXPECT_NEAR(confluent_divided_difference(tmech::isotropic_exp{},
                                            std::array{1.5, 1.5}),
               std::exp(1.5), 1e-12);
   // Order-independence (helper sorts): [f;a,b] == [f;b,a].
-  EXPECT_NEAR(confluent_divided_difference(isotropic_function_kind::sqrt,
+  EXPECT_NEAR(confluent_divided_difference(tmech::isotropic_sqrt{},
                                            std::array{4.0, 9.0}),
-              confluent_divided_difference(isotropic_function_kind::sqrt,
+              confluent_divided_difference(tmech::isotropic_sqrt{},
                                            std::array{9.0, 4.0}),
               1e-15);
 }
@@ -244,8 +243,8 @@ TEST(SpectralCodeEmit, InvalidDividedDifferenceIndicesFailBeforeEmission) {
                        std::vector<std::size_t>{0, 3}}) {
     Fixture fixture;
     auto invalid =
-        cas::make_expression<cas::tensor_to_scalar_divided_difference>(
-            fixture.A, cas::isotropic_kind::log, std::move(indices));
+        tenscas::make_expression<tenscas::tensor_to_scalar_divided_difference>(
+            fixture.A, tenscas::isotropic_kind::log, std::move(indices));
     EXPECT_THROW(fixture.t2s.apply(invalid), std::runtime_error);
     EXPECT_TRUE(fixture.ctx.render_statements().empty());
   }

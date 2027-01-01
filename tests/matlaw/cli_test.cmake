@@ -321,20 +321,25 @@ elseif(CASE STREQUAL "generation_error")
     # The diagnostics file cannot be written.
     run(3 "${neo}" --check --diagnostics-json no/such/dir/diag.json)
 
-    # A law that passes the checks and has no derivative: det(skew(F)) is zero
-    # whatever F is. The failure is a diagnostic, --check finds it as well,
-    # and nothing is written.
+    # The determinant of the odd-dimensional skew tensor is identically zero.
+    # TensCAS differentiates it without an inverse.
     file(WRITE "${dir}/singular.matlaw"
         "matlaw 1\nname S\nkinematics finite_strain\nenergy = det(skew(F)) + tr(F)\n")
-    run(3 singular.matlaw --check)
-    expect_match("${err}" "\\[generation-failed\\]\n$")
-    run(3 singular.matlaw --out singular --diagnostics-json diag.json)
-    if(EXISTS "${dir}/singular")
+    run(0 singular.matlaw --check)
+
+    # A finite energy can still produce a non-finite folded derivative
+    # coefficient. Both generation paths diagnose it before writing output.
+    file(WRITE "${dir}/nonfinite.matlaw"
+        "matlaw 1\nname S\nkinematics finite_strain\nenergy = 1e308*dot(F)\n")
+    run(2 nonfinite.matlaw --check)
+    expect_match("${err}" "\\[non-finite-constant\\]\n$")
+    run(2 nonfinite.matlaw --out nonfinite --diagnostics-json diag.json)
+    if(EXISTS "${dir}/nonfinite")
         message(FATAL_ERROR "a failed generation left files")
     endif()
     file(READ "${dir}/diag.json" diag)
     expect_json("${diag}" "OFF" ok)
-    expect_json("${diag}" "generation-failed" diagnostics 0 code)
+    expect_json("${diag}" "non-finite-constant" diagnostics 0 code)
 
     # A file that differs from an output file only in case is never replaced.
     file(MAKE_DIRECTORY "${dir}/twin")

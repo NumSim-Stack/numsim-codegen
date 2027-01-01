@@ -1,10 +1,10 @@
 cmake_minimum_required(VERSION 3.25)
 # 3.25: numsim-cmake adds dependencies with FetchContent_Declare(SYSTEM), so
-# numsim-cas's headers are system includes and do not trip our warnings.
+# TensCAS's headers are system includes and do not trip our warnings.
 
 project(NumSim_CodeGen
     VERSION 0.1.0
-    DESCRIPTION "Code generation from numsim-cas symbolic expressions for MOOSE constitutive models"
+    DESCRIPTION "Code generation from TensCAS symbolic expressions for MOOSE constitutive models"
     HOMEPAGE_URL "https://github.com/NumSim-Stack/numsim-codegen"
     LANGUAGES CXX)
 
@@ -23,9 +23,9 @@ include(NumSimWarnings)
 
 option(NUMSIM_CODEGEN_BUILD_TESTS "Build numsim-codegen tests" ON)
 option(NUMSIM_CODEGEN_BUILD_EXAMPLES "Build numsim-codegen examples" ON)
-option(NUMSIM_CODEGEN_USE_LOCAL_CAS "Use a local numsim-cas checkout (set NUMSIM_CAS_SOURCE_DIR)" OFF)
-option(NUMSIM_CODEGEN_BUILD_CAS_PARSER "Build numsim-cas with its string parser and the parser test" OFF)
-option(NUMSIM_CODEGEN_BUILD_MATLAW "Build the material-law front-end (.matlaw reader and numsim_matlaw); turns the numsim-cas string parser on" ${PROJECT_IS_TOP_LEVEL})
+option(NUMSIM_CODEGEN_USE_LOCAL_CAS "Use a local TensCAS checkout (set NUMSIM_TENSCAS_SOURCE_DIR)" OFF)
+option(NUMSIM_CODEGEN_BUILD_CAS_PARSER "Build TensCAS with its string parser and the parser test" OFF)
+option(NUMSIM_CODEGEN_BUILD_MATLAW "Build the material-law front-end (.matlaw reader and numsim_matlaw); turns the TensCAS string parser on" ${PROJECT_IS_TOP_LEVEL})
 if(NUMSIM_CODEGEN_BUILD_MATLAW)
     set(NUMSIM_CODEGEN_BUILD_CAS_PARSER ON)
 endif()
@@ -105,44 +105,44 @@ endif()
 
 include("${CPM_DOWNLOAD_LOCATION}")
 
-# ─── numsim-cas dependency ──────────────────────────────────────────────────
+# ─── TensCAS dependency ──────────────────────────────────────────────────
 #
 # Pinned to a commit: bump it deliberately (issues #13, #21). numsim_dependency
-# never uses an installed copy here; -DFETCHCONTENT_SOURCE_DIR_NUMSIM_CAS=<dir>
+# never uses an installed copy here; -DFETCHCONTENT_SOURCE_DIR_NUMSIM_TENSCAS=<dir>
 # or NUMSIM_CODEGEN_USE_LOCAL_CAS builds against a local checkout instead.
 if(NUMSIM_CODEGEN_USE_LOCAL_CAS)
-    if(NOT NUMSIM_CAS_SOURCE_DIR)
-        message(FATAL_ERROR "NUMSIM_CODEGEN_USE_LOCAL_CAS=ON requires NUMSIM_CAS_SOURCE_DIR to be set")
+    if(NOT NUMSIM_TENSCAS_SOURCE_DIR)
+        message(FATAL_ERROR "NUMSIM_CODEGEN_USE_LOCAL_CAS=ON requires NUMSIM_TENSCAS_SOURCE_DIR to be set")
     endif()
-    message(STATUS "Using local numsim-cas at ${NUMSIM_CAS_SOURCE_DIR}")
-    set(FETCHCONTENT_SOURCE_DIR_NUMSIM_CAS "${NUMSIM_CAS_SOURCE_DIR}")
+    message(STATUS "Using local TensCAS at ${NUMSIM_TENSCAS_SOURCE_DIR}")
+    set(FETCHCONTENT_SOURCE_DIR_NUMSIM_TENSCAS "${NUMSIM_TENSCAS_SOURCE_DIR}")
 endif()
-include(cmake/numsim_cas_pin.cmake)
+include(cmake/numsim_tenscas_pin.cmake)
 # numsim_dependency keeps the value an earlier configure cached: a parser that
-# is turned on later must still reach numsim-cas.
+# is turned on later must still reach TensCAS.
 if(NUMSIM_CODEGEN_BUILD_CAS_PARSER)
-    set(NUMSIM_CAS_BUILD_PARSER ON CACHE STRING "numsim_cas: set by numsim_dependency" FORCE)
+    set(NUMSIM_TENSCAS_BUILD_PARSER ON CACHE STRING "numsim_tenscas: set by numsim_dependency" FORCE)
 endif()
-numsim_dependency(numsim_cas
-    TARGET NumSim_CAS
-    GIT_REPOSITORY https://github.com/NumSim-Stack/numsim-cas.git
-    GIT_TAG ${NUMSIM_CODEGEN_CAS_PIN}
+numsim_dependency(numsim_tenscas
+    TARGET NumSim_TensCAS
+    GIT_REPOSITORY https://github.com/NumSim-Stack/NumSim-TensCAS.git
+    GIT_TAG ${NUMSIM_CODEGEN_TENSCAS_PIN}
     NO_FIND_PACKAGE
-    OPTIONS NUMSIM_CAS_BUILD_TESTS=OFF NUMSIM_CAS_BUILD_EXAMPLES=OFF
-            NUMSIM_CAS_BUILD_BENCHMARK=OFF NUMSIM_CAS_INSTALL_LIBRARY=OFF
-            NUMSIM_CAS_BUILD_PARSER=${NUMSIM_CODEGEN_BUILD_CAS_PARSER})
-# A parent project may have added numsim-cas before, without its parser.
-if(NUMSIM_CODEGEN_BUILD_CAS_PARSER AND NOT TARGET NumSim_CAS::Parser)
-    message(FATAL_ERROR "numsim-cas was added without its string parser "
-                        "(NumSim_CAS::Parser); configure it with "
-                        "-DNUMSIM_CAS_BUILD_PARSER=ON")
+    OPTIONS NUMSIM_TENSCAS_BUILD_TESTS=OFF NUMSIM_TENSCAS_BUILD_EXAMPLES=OFF
+            NUMSIM_TENSCAS_BUILD_BENCHMARK=OFF NUMSIM_TENSCAS_INSTALL_LIBRARY=OFF
+            NUMSIM_TENSCAS_BUILD_PARSER=${NUMSIM_CODEGEN_BUILD_CAS_PARSER})
+# A parent project may have added TensCAS before, without its parser.
+if(NUMSIM_CODEGEN_BUILD_CAS_PARSER AND NOT TARGET NumSim_TensCAS::Parser)
+    message(FATAL_ERROR "TensCAS was added without its string parser "
+                        "(NumSim_TensCAS::Parser); configure it with "
+                        "-DNUMSIM_TENSCAS_BUILD_PARSER=ON")
 endif()
 
 # ─── Library ────────────────────────────────────────────────────────────────
 #
 # Two-target layout:
 #   numsim_codegen_headers — INTERFACE façade. Public recipe/role/codegen-emit
-#                            headers. Pulls only lightweight deps (numsim-cas,
+#                            headers. Pulls only lightweight deps (TensCAS,
 #                            tmech). Safe for any consuming TU to include.
 #   numsim_codegen         — STATIC core. Backend implementations live here as
 #                            .cpp translation units. Future heavy deps (inja,
@@ -164,10 +164,10 @@ target_include_directories(numsim_codegen_headers
         $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
         $<INSTALL_INTERFACE:include>
 )
-target_link_libraries(numsim_codegen_headers INTERFACE NumSim_CAS)
+target_link_libraries(numsim_codegen_headers INTERFACE NumSim_TensCAS)
 target_compile_features(numsim_codegen_headers INTERFACE cxx_std_23)
 
-# NOTE: the ∂(tensor)/∂(scalar) seam (detail::diff_tensor_wrt_scalar, cas#275)
+# NOTE: the ∂(tensor)/∂(scalar) seam (detail::diff_tensor_wrt_scalar, TensCAS#275)
 # self-detects the overload via __has_include of the CAS visitor header — see
 # include/numsim_codegen/passes/internal/algorithmic_tangent.h. No compile
 # definition is set here: an unconditional macro would make that inline
@@ -203,7 +203,7 @@ set_target_properties(numsim_codegen PROPERTIES
 # ─── Material-law front-end ─────────────────────────────────────────────────
 #
 # Reader, checker and writer of `.matlaw` documents and their translation into
-# a recipe (docs/matlaw.md). The numsim-cas string parser stays a PRIVATE
+# a recipe (docs/matlaw.md). The TensCAS string parser stays a PRIVATE
 # dependency.
 if(NUMSIM_CODEGEN_BUILD_MATLAW)
     add_library(numsim_codegen_matlaw STATIC
@@ -221,7 +221,7 @@ if(NUMSIM_CODEGEN_BUILD_MATLAW)
     add_library(numsim::codegen_matlaw ALIAS numsim_codegen_matlaw)
     target_link_libraries(numsim_codegen_matlaw
         PUBLIC numsim_codegen
-        PRIVATE NumSim_CAS::Parser numsim_codegen_warnings)
+        PRIVATE NumSim_TensCAS::Parser numsim_codegen_warnings)
     set_target_properties(numsim_codegen_matlaw PROPERTIES
         POSITION_INDEPENDENT_CODE ON)
     add_subdirectory(tools)
@@ -241,22 +241,12 @@ if(NUMSIM_CODEGEN_BUILD_EXAMPLES)
 endif()
 
 # ─── Install ────────────────────────────────────────────────────────────────
-# CMake package config / export targets are deferred until numsim-cas itself
-# exports installable targets (currently it does not expose NumSim_CAS in an
-# export set, which blocks install(EXPORT) here). When that lands, switch
-# to install(TARGETS ... EXPORT NumSimCodegenTargets) and emit a config file.
-
-# issue #133: the installed tree is NOT consumer-ready — no export set /
-# package config (blocked upstream, see above), and the dependency headers
-# (numsim-cas, tmech) are not installed alongside, so the tree cannot be
-# consumed even by hand. Shipping that unconditionally was worse than not
-# installing: `make install` of a superproject embedding this repo via
-# add_subdirectory also picked these rules up with no opt-out. Gate them
-# behind an explicitly experimental option until the find_package story
-# lands; supported consumption is add_subdirectory / FetchContent / CPM.
+# issue #133: this experimental install provides no CodeGen package config
+# or export set, and does not install dependency headers (TensCAS, tmech).
+# Supported consumption is add_subdirectory / FetchContent / CPM.
 option(NUMSIM_CODEGEN_INSTALL
     "Install headers + static lib (EXPERIMENTAL: no CMake package config \
-yet; installed headers still require numsim-cas/tmech includes)" OFF)
+yet; installed headers still require TensCAS/tmech includes)" OFF)
 
 if(NUMSIM_CODEGEN_INSTALL)
     include(GNUInstallDirs)

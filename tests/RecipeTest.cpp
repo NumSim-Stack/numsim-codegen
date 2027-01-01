@@ -1,11 +1,11 @@
 #include <numsim_codegen/recipe.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/scalar/scalar_std.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_std.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
 
 #include <gtest/gtest.h>
 
@@ -55,7 +55,7 @@ TEST(Recipe, TensorRecipeProducesTemplatedSignature) {
 
 TEST(Recipe, LinearElasticityShearTermEmitsSomething) {
   // Phase-A smoke test: σ = 2μ ε (shear term only). Full LE needs the
-  // `t2s * tensor` operator that numsim-cas hasn't exposed yet.
+  // `t2s * tensor` operator that TensCAS hasn't exposed yet.
   ConstitutiveModel m("LinearElasticShear");
   auto mu = m.add_parameter("mu", 0.5);
   auto eps = m.add_tensor_input("eps", 3, 2);
@@ -148,7 +148,7 @@ TEST(Recipe, TensorToScalarOutputRoleRankCheck) {
 // outputs have — the new variant alternative must not bypass it).
 TEST(Recipe, TensorToScalarOutputValidatesLeaves) {
   ConstitutiveModel m("T2sLeaves");
-  auto bogus = cas::make_expression<cas::tensor>("undeclared_eps", 3, 2);
+  auto bogus = tenscas::make_expression<tenscas::tensor>("undeclared_eps", 3, 2);
   m.add_output("tr", trace(bogus));
   try {
     m.validate();
@@ -168,7 +168,7 @@ TEST(Recipe, AddScalarResidualEquationStoresStrainCoupledResidual) {
   auto c = m.add_parameter("c", 2.0);
   auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.0));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   m.add_scalar_residual_equation(z, z.current - c * trace(eps)); // R = z - c·tr(ε)
   ASSERT_EQ(m.residual_equations().size(), 1u);
   EXPECT_TRUE(m.residual_equations()[0].residual.is_valid());
@@ -180,8 +180,8 @@ TEST(Recipe, ResidualRejectsUndeclaredLeaf) {
   ConstitutiveModel m("Bad");
   auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.0));
-  auto bogus = cas::make_expression<cas::scalar>("T_bogus");
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.0));
+  auto bogus = tenscas::make_expression<tenscas::scalar>("T_bogus");
   try {
     m.add_scalar_residual_equation(z, z.current - bogus * trace(eps));
     FAIL() << "expected throw on undeclared leaf";
@@ -197,7 +197,7 @@ TEST(Recipe, ResidualMustReferenceOwnState) {
   auto c = m.add_parameter("c", 2.0);
   auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.0));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   try {
     m.add_scalar_residual_equation(z, c * trace(eps)); // no z
     FAIL() << "expected throw on state-independent residual";
@@ -214,7 +214,7 @@ TEST(Recipe, StateCannotHaveRateThenResidual) {
   auto c = m.add_parameter("c", 2.0);
   auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.0));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   m.add_scalar_evolution_equation(z, c * z.current);
   try {
     m.add_scalar_residual_equation(z, z.current - c * trace(eps));
@@ -232,7 +232,7 @@ TEST(Recipe, StateCannotHaveResidualThenRate) {
   auto c = m.add_parameter("c", 2.0);
   auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.0));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   m.add_scalar_residual_equation(z, z.current - c * trace(eps));
   try {
     m.add_scalar_evolution_equation(z, c * z.current);
@@ -252,7 +252,7 @@ TEST(Recipe, ResidualStateMayAppearAsTensorCoefficient) {
   auto c = m.add_parameter("c", 2.0);
   auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.0));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   m.add_scalar_residual_equation(z, trace(z.current * eps) - c);
   EXPECT_EQ(m.residual_equations().size(), 1u);
 }
@@ -263,7 +263,7 @@ TEST(Recipe, ResidualMayReferenceScalarInput) {
   auto temp = m.add_scalar_input("temperature");
   auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.0));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   m.add_scalar_residual_equation(z, z.current - temp * trace(eps));
   EXPECT_EQ(m.residual_equations().size(), 1u);
 }
@@ -274,7 +274,7 @@ TEST(Recipe, StateRejectsSecondRate) {
   ConstitutiveModel m("TwoRates");
   auto c = m.add_parameter("c", 2.0);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.0));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   m.add_scalar_evolution_equation(z, c * z.current);
   try {
     m.add_scalar_evolution_equation(z, c * z.current);
@@ -296,7 +296,7 @@ TEST(Recipe, EmitComputeFunctionRejectsResidualRecipe) {
   auto c = m.add_parameter("c", 2.0);
   auto eps = m.add_tensor_input("strain", 3, 2, roles::Strain);
   auto z = m.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.0));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   m.add_scalar_residual_equation(z, z.current - c * trace(eps));
   try {
     [[maybe_unused]] auto const discarded = m.emit_compute_function();
@@ -362,7 +362,7 @@ TEST(Recipe, ResidualRejectsForeignHandle) {
   auto c = m2.add_parameter("c", 2.0);
   auto eps = m2.add_tensor_input("strain", 3, 2, roles::Strain);
   auto z1 = m1.add_scalar_state_variable(
-      "z", cas::make_expression<cas::scalar_constant>(0.0));
+      "z", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   try {
     m2.add_scalar_residual_equation(z1, z1.current - c * trace(eps)); // m1 handle
     FAIL() << "expected throw on foreign handle";
@@ -410,7 +410,7 @@ TEST(Recipe, EmitRejectsSynthesisedResidualOutParamCollision) {
   // `alpha_residual` → renderer emits out-param `alpha_residual_out`.
   auto bad = m.add_scalar_input("alpha_residual_out");
   auto alpha = m.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   m.add_scalar_evolution_equation(alpha, bad); // rate references the input
   try {
     [[maybe_unused]] auto const discarded = m.emit_compute_function();
@@ -448,9 +448,9 @@ TEST(Recipe, LegitimateResidualSynthesisStillEmits) {
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
   m.add_output("stress", eps, roles::Stress);
   auto alpha = m.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   m.add_scalar_evolution_equation(
-      alpha, cas::make_expression<cas::scalar_constant>(0.5));
+      alpha, tenscas::make_expression<tenscas::scalar_constant>(0.5));
   std::string src;
   EXPECT_NO_THROW(src = m.emit_compute_function());
   EXPECT_NE(src.find("alpha_residual_out"), std::string::npos) << src;
@@ -465,7 +465,7 @@ TEST(Recipe, StateVarWithoutEvolutionAllowsResidualNamedOutput) {
   ConstitutiveModel m("NoEvoResidualName");
   auto x = m.add_scalar_input("x");
   [[maybe_unused]] auto const alpha = m.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   m.add_output("alpha_residual", 2 * x); // no synthesis for this state var
   EXPECT_NO_THROW(m.validate());
 }
@@ -473,7 +473,7 @@ TEST(Recipe, StateVarWithoutEvolutionAllowsResidualNamedOutput) {
 // ── #108 add_hyperelastic_potential guards ──────────────────────────────────
 
 TEST(Recipe, HyperelasticPotentialDerivesStressAndTangent) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Hyper");
   auto mu = m.add_parameter("mu", 0.5);
   auto E = m.add_tensor_input("E", 3, 2, roles::Strain);
@@ -484,7 +484,7 @@ TEST(Recipe, HyperelasticPotentialDerivesStressAndTangent) {
 }
 
 TEST(Recipe, HyperelasticPotentialRejectsNonInputStrain) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Hyper");
   auto mu = m.add_parameter("mu", 0.5);
   auto E = m.add_tensor_input("E", 3, 2, roles::Strain);
@@ -494,7 +494,7 @@ TEST(Recipe, HyperelasticPotentialRejectsNonInputStrain) {
 }
 
 TEST(Recipe, HyperelasticPotentialRejectsStrainIndependentEnergy) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Hyper");
   auto mu = m.add_parameter("mu", 0.5);
   auto E = m.add_tensor_input("E", 3, 2, roles::Strain);
@@ -505,7 +505,7 @@ TEST(Recipe, HyperelasticPotentialRejectsStrainIndependentEnergy) {
 }
 
 TEST(Recipe, HyperelasticPotentialRejectsStateVariableStrain) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Hyper");
   auto mu = m.add_parameter("mu", 0.5);
   auto ep = m.add_tensor_state_variable(
@@ -518,7 +518,7 @@ TEST(Recipe, HyperelasticPotentialRejectsStateVariableStrain) {
 }
 
 TEST(Recipe, HyperelasticPotentialRollsBackStressOutputOnBadTangentName) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Hyper");
   auto mu = m.add_parameter("mu", 0.5);
   auto E = m.add_tensor_input("E", 3, 2, roles::Strain);
@@ -538,15 +538,15 @@ namespace {
 // Build a well-formed J2 recipe up to (but not including) the helper call.
 struct J2Fixture {
   ConstitutiveModel m{"J2"};
-  cas::expression_holder<cas::scalar_expression> G = m.add_parameter("G", 80.0);
-  cas::expression_holder<cas::scalar_expression> sy = m.add_parameter("sy", 1.0);
-  cas::expression_holder<cas::tensor_expression> eps =
+  tenscas::expression_holder<tenscas::scalar_expression> G = m.add_parameter("G", 80.0);
+  tenscas::expression_holder<tenscas::scalar_expression> sy = m.add_parameter("sy", 1.0);
+  tenscas::expression_holder<tenscas::tensor_expression> eps =
       m.add_tensor_input("strain", 3, 2, roles::Strain);
   ConstitutiveModel::ScalarStateVariableHandle dg = m.add_scalar_state_variable(
-      "dgamma", cas::make_expression<cas::scalar_constant>(0.0));
-  cas::expression_holder<cas::tensor_expression> sig =
-      cas::make_expression<cas::tensor>("sigma", 3, 2);
-  cas::expression_holder<cas::tensor_expression> s_trial = 2.0 * G * dev(eps);
+      "dgamma", tenscas::make_expression<tenscas::scalar_constant>(0.0));
+  tenscas::expression_holder<tenscas::tensor_expression> sig =
+      tenscas::make_expression<tenscas::tensor>("sigma", 3, 2);
+  tenscas::expression_holder<tenscas::tensor_expression> s_trial = 2.0 * G * dev(eps);
 };
 } // namespace
 
@@ -566,7 +566,7 @@ void expect_runtime_error_containing(F &&call, std::string_view needle) {
 } // namespace
 
 TEST(Recipe, J2RadialReturnDerivesResidualStressAndTangent) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   J2Fixture f;
   auto yield = norm(dev(f.sig)) - f.sy; // f = ‖dev σ‖ − σy
   EXPECT_NO_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield,
@@ -577,7 +577,7 @@ TEST(Recipe, J2RadialReturnDerivesResidualStressAndTangent) {
 }
 
 TEST(Recipe, J2RadialReturnRejectsRegisteredPlaceholder) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   J2Fixture f;
   auto reg = f.m.add_tensor_input("sigma_in", 3, 2, roles::Other); // registered
   auto yield = norm(dev(reg)) - f.sy;
@@ -587,7 +587,7 @@ TEST(Recipe, J2RadialReturnRejectsRegisteredPlaceholder) {
 }
 
 TEST(Recipe, J2RadialReturnRejectsStressIndependentYield) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   J2Fixture f;
   // Depends on an UNREGISTERED leaf, not on the placeholder σ — so the only
   // guard that can fire is the stress-dependence one (a registered ε here would
@@ -605,7 +605,7 @@ TEST(Recipe, J2RadialReturnRejectsStressIndependentYield) {
 // P3: a back-stress / second tensor input in the yield is not J2-reducible and
 // its coupling would be dropped from the single-input tangent — reject loudly.
 TEST(Recipe, J2RadialReturnRejectsBackStressInYield) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   J2Fixture f;
   auto beta = f.m.add_tensor_input("beta", 3, 2, roles::Other); // back-stress
   auto yield = norm(dev(f.sig) - beta) - f.sy; // kinematic-hardening form
@@ -615,7 +615,7 @@ TEST(Recipe, J2RadialReturnRejectsBackStressInYield) {
 }
 
 TEST(Recipe, J2RadialReturnRollsBackOnBadTangentName) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   J2Fixture f;
   auto yield = norm(dev(f.sig)) - f.sy;
   EXPECT_THROW(f.m.add_j2_radial_return(f.dg, f.s_trial, f.sig, yield, 2.0 * f.G,
@@ -633,7 +633,7 @@ TEST(Recipe, J2RadialReturnRollsBackOnBadTangentName) {
 // leaf name: with `dev(sigma)` cas differentiates w.r.t. a non-leaf and the
 // derived flow direction silently collapses to zero (stress == s_trial).
 TEST(Recipe, J2RadialReturnRejectsCompoundPlaceholder) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   J2Fixture f;
   auto compound = dev(f.sig);
   auto yield = norm(compound) - f.sy;
@@ -648,7 +648,7 @@ TEST(Recipe, J2RadialReturnRejectsCompoundPlaceholder) {
 }
 
 TEST(Recipe, J2RadialReturnRejectsPlaceholderDimensionMismatch) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   J2Fixture f; // trial stress is dim 3
   auto sig2 = make_expression<tensor>("sigma", 2, 2);
   auto yield = norm(dev(sig2)) - f.sy;
@@ -664,7 +664,7 @@ TEST(Recipe, J2RadialReturnRejectsPlaceholderDimensionMismatch) {
 // A back-stress held as a TENSOR STATE VARIABLE is a registered tensor symbol
 // but not an input; the guard must catch it as well (kinematic hardening).
 TEST(Recipe, J2RadialReturnRejectsBackStressStateVariableInYield) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   J2Fixture f;
   auto beta = f.m.add_tensor_state_variable(
       "beta", 3, 2, make_expression<tensor_zero>(std::size_t{3}, std::size_t{2}));
@@ -680,7 +680,7 @@ TEST(Recipe, J2RadialReturnRejectsBackStressStateVariableInYield) {
 }
 
 TEST(Recipe, J2RadialReturnRejectsTrialStressWithoutStrainInput) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   J2Fixture f;
   auto yield = norm(dev(f.sig)) - f.sy;
   auto no_strain = make_expression<tensor_zero>(std::size_t{3}, std::size_t{2});
@@ -695,7 +695,7 @@ TEST(Recipe, J2RadialReturnRejectsTrialStressWithoutStrainInput) {
 // The tangent differentiates w.r.t. ONE strain: a trial stress built from two
 // registered tensor inputs is ambiguous and must be rejected.
 TEST(Recipe, J2RadialReturnRejectsTrialStressWithTwoStrainInputs) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   J2Fixture f;
   auto eps2 = f.m.add_tensor_input("strain2", 3, 2, roles::Strain);
   auto yield = norm(dev(f.sig)) - f.sy;
@@ -710,7 +710,7 @@ TEST(Recipe, J2RadialReturnRejectsTrialStressWithTwoStrainInputs) {
 // Outer rollback path: the stress output name is already taken, so
 // add_output throws AFTER the residual equation was committed.
 TEST(Recipe, J2RadialReturnRollsBackResidualOnStressNameClash) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   J2Fixture f;
   f.m.add_output("stress", f.eps);
   auto yield = norm(dev(f.sig)) - f.sy;

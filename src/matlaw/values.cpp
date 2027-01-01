@@ -1,9 +1,9 @@
-// The numbers of a law, judged on its numsim-cas trees.
+// The numbers of a law, judged on its TensCAS trees.
 #include "values.h"
 
-#include <numsim_cas/scalar/visitors/scalar_evaluator.h>
-#include <numsim_cas/tensor/visitors/tensor_evaluator.h>
-#include <numsim_cas/tensor_to_scalar/visitors/tensor_to_scalar_evaluator.h>
+#include <numsim_tenscas/scalar/visitors/scalar_evaluator.h>
+#include <numsim_tenscas/tensor/visitors/tensor_evaluator.h>
+#include <numsim_tenscas/tensor_to_scalar/visitors/tensor_to_scalar_evaluator.h>
 
 #include <array>
 #include <cmath>
@@ -56,7 +56,7 @@ struct value_check::walker {
 
   // One set of values for F and the parameters.
   struct point {
-    std::shared_ptr<cas::tensor_data_base<double>> f;
+    std::shared_ptr<tenscas::tensor_data_base<double>> f;
     std::vector<double> parameters;
   };
 
@@ -78,7 +78,7 @@ struct value_check::walker {
     std::vector<point> with_defaults;
     for (std::size_t k = 0; k < 2 * probes; ++k) {
       point at;
-      auto data = std::make_shared<cas::tensor_data<double, 3, 2>>();
+      auto data = std::make_shared<tenscas::tensor_data<double, 3, 2>>();
       for (std::size_t i = 0; i < 3; ++i)
         for (std::size_t j = 0; j < 3; ++j)
           data->data()(i, j) = k < probes ? 3.0 * entry(gen) : 3.0 * small(gen);
@@ -101,23 +101,23 @@ struct value_check::walker {
         ev.set(m_parameters[i].first, at.parameters[i]);
     }
     if (at.f && m_input.is_valid()) {
-      if constexpr (!std::is_same_v<Evaluator, cas::scalar_evaluator<double>>)
+      if constexpr (!std::is_same_v<Evaluator, tenscas::scalar_evaluator<double>>)
         ev.set(m_input, at.f);
     }
   }
 
   numbers evaluate(scalar_h const &e, point const &at) {
-    cas::scalar_evaluator<double> ev;
+    tenscas::scalar_evaluator<double> ev;
     bind(ev, at);
     return {ev.apply(e)};
   }
   numbers evaluate(t2s_h const &e, point const &at) {
-    cas::tensor_to_scalar_evaluator<double> ev;
+    tenscas::tensor_to_scalar_evaluator<double> ev;
     bind(ev, at);
     return {ev.apply(e)};
   }
   numbers evaluate(tensor_h const &e, point const &at) {
-    cas::tensor_evaluator<double> ev;
+    tenscas::tensor_evaluator<double> ev;
     bind(ev, at);
     auto const data = ev.apply(e);
     if (!data) return {std::nan("")};
@@ -181,15 +181,15 @@ struct value_check::walker {
     if (auto const it = m_seen.find(key); it != m_seen.end())
       return it->second.what;
     using expr = std::remove_cvref_t<decltype(e.get())>;
-    if constexpr (std::is_same_v<expr, cas::scalar_expression>) {
+    if constexpr (std::is_same_v<expr, tenscas::scalar_expression>) {
       scalar_visitor v(*this, e);
-      e.template get<cas::scalar_visitable_t>().accept(v);
-    } else if constexpr (std::is_same_v<expr, cas::tensor_expression>) {
+      e.template get<tenscas::scalar_visitable_t>().accept(v);
+    } else if constexpr (std::is_same_v<expr, tenscas::tensor_expression>) {
       tensor_visitor v(*this, e);
-      e.template get<cas::tensor_visitable_t>().accept(v);
+      e.template get<tenscas::tensor_visitable_t>().accept(v);
     } else {
       t2s_visitor v(*this, e);
-      e.template get<cas::tensor_to_scalar_visitable_t>().accept(v);
+      e.template get<tenscas::tensor_to_scalar_visitable_t>().accept(v);
     }
     info const result = m_last;
     // A walk cut short by a problem has not seen all of the node.
@@ -206,15 +206,19 @@ struct value_check::walker {
       here.parameters = here.parameters || i.parameters;
       here.singular |= i.singular;
     };
-    if constexpr (std::is_same_v<Node, cas::scalar>) {
+    if constexpr (std::is_same_v<Node, tenscas::scalar>) {
       here.parameters = true;
-    } else if constexpr (std::is_same_v<Node, cas::tensor>) {
+    } else if constexpr (std::is_same_v<Node, tenscas::tensor>) {
       here.input = true;
     } else {
       if constexpr (requires { v.symbol_map(); }) {
         add(v.coeff());
         for (auto const &child : v.symbol_map() | std::views::values)
           add(child);
+      }
+      if constexpr (std::is_same_v<Node, tenscas::tensor_mul> ||
+                    std::is_same_v<Node, tenscas::simple_outer_product>) {
+        for (auto const &child : v.data()) add(child);
       }
       if constexpr (requires { v.expr(); }) add(v.expr());
       if constexpr (requires {
@@ -238,15 +242,15 @@ struct value_check::walker {
   // What a node computes that is not finite, given that its operands are.
   template <class Node, class Holder>
   void judge(Node const &v, Holder const &self, info const &here) {
-    if constexpr (std::is_same_v<Node, cas::scalar> ||
-                  std::is_same_v<Node, cas::tensor> ||
-                  std::is_same_v<Node, cas::scalar_zero> ||
-                  std::is_same_v<Node, cas::scalar_one> ||
-                  std::is_same_v<Node, cas::tensor_zero> ||
-                  std::is_same_v<Node, cas::identity_tensor> ||
-                  std::is_same_v<Node, cas::tensor_projector> ||
-                  std::is_same_v<Node, cas::tensor_to_scalar_zero> ||
-                  std::is_same_v<Node, cas::tensor_to_scalar_one>) {
+    if constexpr (std::is_same_v<Node, tenscas::scalar> ||
+                  std::is_same_v<Node, tenscas::tensor> ||
+                  std::is_same_v<Node, tenscas::scalar_zero> ||
+                  std::is_same_v<Node, tenscas::scalar_one> ||
+                  std::is_same_v<Node, tenscas::tensor_zero> ||
+                  std::is_same_v<Node, tenscas::identity_tensor> ||
+                  std::is_same_v<Node, tenscas::tensor_projector> ||
+                  std::is_same_v<Node, tenscas::tensor_to_scalar_zero> ||
+                  std::is_same_v<Node, tenscas::tensor_to_scalar_one>) {
       return; // a leaf that is finite by construction
     } else {
       if (!here.input && !here.parameters) {
@@ -271,9 +275,9 @@ struct value_check::walker {
   // singular.
   template <class Node>
   point_set inverted_singular(Node const &v, info const &here) {
-    if constexpr (std::is_same_v<Node, cas::tensor_inv>) {
+    if constexpr (std::is_same_v<Node, tenscas::tensor_inv>) {
       return singular_at(v.expr(), reachable(here, m_all));
-    } else if constexpr (std::is_same_v<Node, cas::tensor_pow>) {
+    } else if constexpr (std::is_same_v<Node, tenscas::tensor_pow>) {
       point_set negative = 0;
       for (std::size_t k = 0; k < m_points.size(); ++k) {
         if ((reachable(here, m_all) >> k & 1U) == 0) continue;
@@ -301,7 +305,7 @@ struct value_check::walker {
 
   // Divisors, logarithms and inverses that depend on F.
   template <class Node> void probe(Node const &v) {
-    if constexpr (std::is_same_v<Node, cas::tensor_to_scalar_pow>) {
+    if constexpr (std::is_same_v<Node, tenscas::tensor_to_scalar_pow>) {
       auto const &exponent = v.expr_rhs();
       auto const e = m_seen.find(&exponent.get());
       if (e == m_seen.end() || e->second.what.input) return;
@@ -311,12 +315,12 @@ struct value_check::walker {
             [&](point_set among) { return zero_at(v.expr_lhs(), among); },
             "division-by-zero",
             "division by an expression that is zero whatever F is");
-    } else if constexpr (std::is_same_v<Node, cas::tensor_to_scalar_log>) {
+    } else if constexpr (std::is_same_v<Node, tenscas::tensor_to_scalar_log>) {
       refuse_whatever_f(
           [&](point_set among) { return zero_at(v.expr(), among); },
           "non-finite-constant",
           "the logarithm of an expression that is zero whatever F is");
-    } else if constexpr (std::is_same_v<Node, cas::tensor_inv>) {
+    } else if constexpr (std::is_same_v<Node, tenscas::tensor_inv>) {
       refuse_whatever_f(
           [&](point_set among) {
             return singular_at(v.expr(), among) == among;
@@ -343,21 +347,21 @@ struct value_check::walker {
                                        "argument is outside {}",
                                        function, number_text(operand()), domain)};
     };
-    using cas::scalar_log, cas::tensor_to_scalar_log;
-    if constexpr (std::is_same_v<Node, cas::scalar_log> ||
-                  std::is_same_v<Node, cas::tensor_to_scalar_log>) {
+    using tenscas::scalar_log, tenscas::tensor_to_scalar_log;
+    if constexpr (std::is_same_v<Node, tenscas::scalar_log> ||
+                  std::is_same_v<Node, tenscas::tensor_to_scalar_log>) {
       if (operand() == 0.0)
         return {"non-finite-constant", "log(0) is not a finite number"};
       return outside("log", "the positive numbers");
-    } else if constexpr (std::is_same_v<Node, cas::scalar_sqrt> ||
-                         std::is_same_v<Node, cas::tensor_to_scalar_sqrt>) {
+    } else if constexpr (std::is_same_v<Node, tenscas::scalar_sqrt> ||
+                         std::is_same_v<Node, tenscas::tensor_to_scalar_sqrt>) {
       return outside("sqrt", "the non-negative numbers");
-    } else if constexpr (std::is_same_v<Node, cas::scalar_asin>) {
+    } else if constexpr (std::is_same_v<Node, tenscas::scalar_asin>) {
       return outside("asin", "[-1, 1]");
-    } else if constexpr (std::is_same_v<Node, cas::scalar_acos>) {
+    } else if constexpr (std::is_same_v<Node, tenscas::scalar_acos>) {
       return outside("acos", "[-1, 1]");
-    } else if constexpr (std::is_same_v<Node, cas::scalar_pow> ||
-                         std::is_same_v<Node, cas::tensor_to_scalar_pow>) {
+    } else if constexpr (std::is_same_v<Node, tenscas::scalar_pow> ||
+                         std::is_same_v<Node, tenscas::tensor_to_scalar_pow>) {
       auto const base = evaluate(v.expr_lhs(), 0);
       auto const exponent = evaluate(v.expr_rhs(), 0);
       if (base.size() == 1 && exponent.size() == 1) {
@@ -376,12 +380,12 @@ struct value_check::walker {
                             number_text(exponent[0]),
                             number_text(result.empty() ? 0.0 : result[0]))};
       }
-    } else if constexpr (std::is_same_v<Node, cas::scalar_exp> ||
-                         std::is_same_v<Node, cas::tensor_to_scalar_exp>) {
+    } else if constexpr (std::is_same_v<Node, tenscas::scalar_exp> ||
+                         std::is_same_v<Node, tenscas::tensor_to_scalar_exp>) {
       return {"non-finite-constant",
               std::format("exp({}) is too large for a double",
                           number_text(operand()))};
-    } else if constexpr (std::is_same_v<Node, cas::tensor_inv>) {
+    } else if constexpr (std::is_same_v<Node, tenscas::tensor_inv>) {
       return {"division-by-zero", "the inverse of a singular constant tensor"};
     }
     std::string what = "a constant subexpression";
@@ -393,23 +397,23 @@ struct value_check::walker {
   // ─── The visitors: every node of the three domains ────────────
 
 #define NCG_VISIT(T)                                                           \
-  void operator()(cas::T const &v) override { m_w.visit(v, m_self); }
+  void operator()(tenscas::T const &v) override { m_w.visit(v, m_self); }
 
-  struct scalar_visitor final : cas::scalar_visitor_const_t {
+  struct scalar_visitor final : tenscas::scalar_visitor_const_t {
     scalar_visitor(walker &w, scalar_h const &self) : m_w(w), m_self(self) {}
-    NUMSIM_CAS_SCALAR_NODE_LIST(NCG_VISIT, NCG_VISIT)
+    NUMSIM_TENSCAS_SCALAR_NODE_LIST(NCG_VISIT, NCG_VISIT)
     walker &m_w;
     scalar_h const &m_self;
   };
-  struct tensor_visitor final : cas::tensor_visitor_const_t {
+  struct tensor_visitor final : tenscas::tensor_visitor_const_t {
     tensor_visitor(walker &w, tensor_h const &self) : m_w(w), m_self(self) {}
-    NUMSIM_CAS_TENSOR_NODE_LIST(NCG_VISIT, NCG_VISIT)
+    NUMSIM_TENSCAS_TENSOR_NODE_LIST(NCG_VISIT, NCG_VISIT)
     walker &m_w;
     tensor_h const &m_self;
   };
-  struct t2s_visitor final : cas::tensor_to_scalar_visitor_const_t {
+  struct t2s_visitor final : tenscas::tensor_to_scalar_visitor_const_t {
     t2s_visitor(walker &w, t2s_h const &self) : m_w(w), m_self(self) {}
-    NUMSIM_CAS_TENSOR_TO_SCALAR_NODE_LIST(NCG_VISIT, NCG_VISIT)
+    NUMSIM_TENSCAS_TENSOR_TO_SCALAR_NODE_LIST(NCG_VISIT, NCG_VISIT)
     walker &m_w;
     t2s_h const &m_self;
   };

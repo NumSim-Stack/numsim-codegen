@@ -3,7 +3,7 @@
 
 // Material laws written as text (`.matlaw`, format version 1): reading and
 // checking a document; see docs/matlaw.md. This header pulls in neither
-// numsim-cas nor the recipe API.
+// TensCAS nor the recipe API.
 
 #include <numsim_codegen/matlaw/document.h>
 

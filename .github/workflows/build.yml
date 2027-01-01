@@ -26,7 +26,7 @@ concurrency:
 # CPM source cache (issue #27): CPM re-clones Eigen and the Phase-B sibling
 # pins on every run without it. The cache key hashes the two files that carry
 # every pin, so a pin bump naturally misses. Sources only — build artifacts
-# are not cached. numsim-cmake, numsim-cas (+ tmech) and gtest go through
+# are not cached. numsim-cmake, TensCAS (+ tmech) and gtest go through
 # FetchContent (numsim-cmake's numsim_dependency) into the build dir and are
 # not covered.
 env:

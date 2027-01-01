@@ -12,25 +12,25 @@
 //                                          floor, α(1) = e^-1 for K = -1.
 //   * NonlinearDecay    dα/dt = K·α²     — NON-constant derivative (2·K·α), so
 //                                          the value-check exercises real
-//                                          cas::diff, not a trivial constant.
+//                                          tenscas::diff, not a trivial constant.
 //                                          α(1) = 0.5 for K = -1, α(0) = 1.
 #include <numsim_codegen/numsim_codegen.h>
 #include <numsim_codegen/physics_ir/integration.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/scalar/scalar_std.h>
-#include <numsim_cas/tensor/identity_tensor.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_functions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_std.h>
+#include <numsim_tenscas/tensor/identity_tensor.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_functions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
 
 #include <fstream>
 #include <iostream>
 #include <string>
 
-using namespace numsim::cas;
+using namespace numsim::tenscas;
 using namespace numsim::codegen;
 
 namespace {
@@ -99,7 +99,7 @@ int main(int argc, char** argv) {
     linear.add_output("twice_state", alpha.current + alpha.current);
   }
 
-  // dα/dt = K·α² — rate = K·α², rate_derivative = 2·K·α (cas::diff power rule).
+  // dα/dt = K·α² — rate = K·α², rate_derivative = 2·K·α (tenscas::diff power rule).
   ConstitutiveModel nonlinear("NonlinearDecay");
   {
     auto K = nonlinear.add_parameter("K", -1.0);
@@ -144,7 +144,7 @@ int main(int argc, char** argv) {
     returnmap.add_algorithmic_tangent("dstress_dstrain", "stress", "strain");
   }
 
-  // NONLINEAR residual to exercise the t2s-wrt-scalar jacobian (∂R/∂z, cas#285).
+  // NONLINEAR residual to exercise the t2s-wrt-scalar jacobian (∂R/∂z, TensCAS#285).
   // R(z, ε) = z + z³ − c·tr(ε), so ∂R/∂z = 1 + 3z² is NON-constant. The linear
   // ReturnMap above has ∂R/∂z ≡ 1, so a wrong jacobian would still converge to
   // the right root — it cannot validate the emitted derivative. Here, with a
@@ -220,7 +220,7 @@ int main(int argc, char** argv) {
   }
 
   // Same J2 return map with NONLINEAR isotropic hardening — σ_y(Δγ) is now a
-  // nonlinear function of the state, so ∂R/∂Δγ is Δγ-dependent and cas::diff must
+  // nonlinear function of the state, so ∂R/∂Δγ is Δγ-dependent and tenscas::diff must
   // differentiate it correctly for the consistent tangent (exercised end-to-end).
   // Voce (saturating):  σ_y = σy0 + Q·(1 − e^{−b·Δγ}).
   ConstitutiveModel j2voce("J2Voce");

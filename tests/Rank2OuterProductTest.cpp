@@ -5,15 +5,15 @@
 #include <numsim_codegen/code_emit/code_emit_pipeline.h>
 #include <numsim_codegen/numsim_codegen.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/identity_tensor.h>
-#include <numsim_cas/tensor/sequence.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_functions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_std.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/identity_tensor.h>
+#include <numsim_tenscas/tensor/sequence.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_functions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_std.h>
 
 #include <tmech/tmech.h>
 
@@ -143,12 +143,12 @@ TEST(Rank2OuterProduct, BasisChangeFoldsIntoTheNamedProduct) {
 TEST(Rank2OuterProduct, EmitterPrintsTheNamedProduct) {
   CodeGenContext ctx;
   CodeEmitPipeline p(ctx);
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
-  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
-  auto const outer = [&](cas::sequence a, cas::sequence b) {
-    return cas::make_expression<cas::outer_product_wrapper>(A, std::move(a), B,
+  auto const outer = [&](tenscas::sequence a, tenscas::sequence b) {
+    return tenscas::make_expression<tenscas::outer_product_wrapper>(A, std::move(a), B,
                                                             std::move(b));
   };
   EXPECT_EQ(p.tensor().apply(outer({1, 3}, {4, 2})), "t0");
@@ -164,20 +164,20 @@ TEST(Rank2OuterProduct, EmitterPrintsTheNamedProduct) {
 TEST(Rank2OuterProduct, EmitterFoldsAFollowingBasisChange) {
   CodeGenContext ctx;
   CodeEmitPipeline p(ctx);
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
-  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
-  auto const AB = cas::make_expression<cas::outer_product_wrapper>(
-      A, cas::sequence{1, 2}, B, cas::sequence{3, 4});
+  auto const AB = tenscas::make_expression<tenscas::outer_product_wrapper>(
+      A, tenscas::sequence{1, 2}, B, tenscas::sequence{3, 4});
   // basis_change<1,3,2,4>(A_ij B_kl) = A_ik B_jl.
-  p.tensor().apply(cas::make_expression<cas::permute_indices_wrapper>(
-      AB, cas::sequence{1, 3, 2, 4}));
+  p.tensor().apply(tenscas::make_expression<tenscas::permute_indices_wrapper>(
+      AB, tenscas::sequence{1, 3, 2, 4}));
   // basis_change<2,1,3,4>(otimesu(I, I)) = otimesl(I, I).
-  auto const I4 = cas::make_expression<cas::identity_tensor>(std::size_t{3},
+  auto const I4 = tenscas::make_expression<tenscas::identity_tensor>(std::size_t{3},
                                                              std::size_t{4});
-  p.tensor().apply(cas::make_expression<cas::permute_indices_wrapper>(
-      I4, cas::sequence{2, 1, 3, 4}));
+  p.tensor().apply(tenscas::make_expression<tenscas::permute_indices_wrapper>(
+      I4, tenscas::sequence{2, 1, 3, 4}));
   auto const src = ctx.render_statements();
   EXPECT_NE(src.find("= tmech::otimesu(A, B);"), std::string::npos) << src;
   EXPECT_NE(src.find("= tmech::otimesl(t1, t1);"), std::string::npos) << src;
@@ -186,7 +186,7 @@ TEST(Rank2OuterProduct, EmitterFoldsAFollowingBasisChange) {
 }
 
 TEST(Rank2OuterProduct, NeoHookeTangentUsesNamedProducts) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("NeoHooke");
   auto mu = m.add_parameter("mu", 4.0);
   auto lambda = m.add_parameter("lambda", 7.5);

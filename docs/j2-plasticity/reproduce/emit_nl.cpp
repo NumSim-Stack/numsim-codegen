@@ -1,15 +1,15 @@
 // Emit J2 return-map materials with NONLINEAR isotropic hardening laws.
 #include <numsim_codegen/numsim_codegen.h>
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/scalar/scalar_std.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor/tensor_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_std.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor/tensor_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
 #include <cstdio>
 #include <fstream>
 using namespace numsim::codegen;
-using namespace numsim::cas;
+using namespace numsim::tenscas;
 
 template <class F>
 static void emit(const char* name, const char* path, F build_yield) {

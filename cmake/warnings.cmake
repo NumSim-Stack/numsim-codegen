@@ -3,7 +3,7 @@
 # Defines an INTERFACE target `numsim_codegen_warnings` carrying a comprehensive
 # warning set. Link it PRIVATE into first-party COMPILED targets only (the
 # library + tests + generators) — never propagate to consumers, and never to
-# fetched deps (numsim-cas / tmech / Eigen / gtest), whose headers are included
+# fetched deps (TensCAS / tmech / Eigen / gtest), whose headers are included
 # with SYSTEM/-isystem so their warnings stay silent.
 #
 # `-Werror` is enabled when building Debug, or when NUMSIM_CODEGEN_WERROR=ON.

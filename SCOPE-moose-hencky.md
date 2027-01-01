@@ -8,8 +8,8 @@
 Generate a **Hencky (logarithmic-strain) hyperelastic material** end to end from a
 numsim-codegen recipe: the stress is a spectral tensor function of the strain and
 the consistent tangent is its exact derivative. This is the constitutive demo for
-the CMAME case study (numsim-cas+codegen vs AceGen) and rides on the spectral
-lowering from PR #107 (numsim-codegen #105) / numsim-cas #326.
+the CMAME case study (TensCAS+codegen vs AceGen) and rides on the spectral
+lowering from PR #107 (numsim-codegen #105) / TensCAS #326.
 
 **Acceptance:** the Hencky recipe generates via both the StandaloneCxx and MOOSE
 targets; the standalone form compiles (tmech only, no Codegen or CAS runtime
@@ -23,7 +23,7 @@ Two facts collapse most of the anticipated work:
 
 1. **The explicit consistent tangent already works.**
    `ConstitutiveModel::add_algorithmic_tangent(name, of_output, wrt_input)`
-   emits `∂σ/∂ε` via `cas::diff(tensor, tensor)` (Phase 3b-1, `elastic_tangent.cpp`).
+   emits `∂σ/∂ε` via `tenscas::diff(tensor, tensor)` (Phase 3b-1, `elastic_tangent.cpp`).
    For Hencky, `add_algorithmic_tangent("dstress_dC", "stress", "C")` differentiates
    a stress that depends on `C` through `log(C)` → the symbolic spectral tangent →
    which **now lowers** (PR #107). No new pass, no `AlgorithmicTangentPass` change.
@@ -41,7 +41,7 @@ Generated spectral materials use the shared tmech API directly:
 ```cpp
 auto decomposition = tmech::eigen_decomposition(tmech::sym(A)).decompose_ascending();
 // Divided differences use tmech::confluent_divided_difference and
-// tmech::confluent_derivative with tmech::isotropic_function_kind.
+// tmech::confluent_derivative with tmech::isotropic_log.
 ```
 
 Standalone and MOOSE output include `<tmech/tmech.h>` and standard headers.

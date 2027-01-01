@@ -12,8 +12,8 @@
 #include <numsim_codegen/passes/tensor_space_consistency_pass.h>
 #include <numsim_codegen/recipe.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
 
 #include <gtest/gtest.h>
 
@@ -383,7 +383,7 @@ TEST(SymbolValidationPass, PreservesMissingSymbolDiagnostic) {
   // The pass framework must preserve that behaviour.
   ConstitutiveModel model("M");
   // Output references a symbol that was never declared on the model.
-  auto x = cas::make_expression<cas::scalar>("undeclared_x");
+  auto x = tenscas::make_expression<tenscas::scalar>("undeclared_x");
   model.add_output("y", x, roles::Other);
 
   try {
@@ -414,9 +414,9 @@ TEST(TensorSpaceConsistencyPass, SymmetricRoleRejectsContradictorySkewSpace) {
 
   // Current CAS makes symbol assumptions monotone: reject the contradiction
   // at mutation rather than letting an invalid symbol reach validation.
-  EXPECT_THROW(eps.get<cas::tensor_expression>().set_space(
-                   cas::tensor_space{cas::Skew{}, cas::AnyTraceTag{}}),
-               cas::invalid_assumption_error);
+  EXPECT_THROW(eps.get<tenscas::tensor_expression>().set_space(
+                   tenscas::tensor_space{tenscas::Skew{}, tenscas::AnyTraceTag{}}),
+               tenscas::invalid_assumption_error);
   EXPECT_NO_THROW(model.validate());
 }
 

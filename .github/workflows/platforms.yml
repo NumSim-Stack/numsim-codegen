@@ -31,7 +31,7 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ninja
 
-      # numsim-cas, tmech, Eigen, GoogleTest and the e2e siblings come in
+      # TensCAS, tmech, Eigen, GoogleTest and the e2e siblings come in
       # through CPM / FetchContent at their pinned commits, as on Linux.
       - name: Configure
         run: |

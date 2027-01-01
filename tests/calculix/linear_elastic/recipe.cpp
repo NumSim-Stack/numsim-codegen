@@ -10,12 +10,12 @@
 #include <numsim_codegen/numsim_codegen.h>
 #include <numsim_codegen/targets/calculix_external.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/identity_tensor.h>
-#include <numsim_cas/tensor/operators/tensor_to_scalar/tensor_to_scalar_with_tensor_mul.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_trace.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/identity_tensor.h>
+#include <numsim_tenscas/tensor/operators/tensor_to_scalar/tensor_to_scalar_with_tensor_mul.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_trace.h>
 
 #include <fstream>
 #include <iostream>
@@ -25,7 +25,7 @@ int main(int argc, char *argv[]) {
     std::cerr << "usage: " << argv[0] << " <LinearElastic_ext.cpp>\n";
     return 1;
   }
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   // NOTE: the default values below are PLACEHOLDERS and are dead at runtime — the

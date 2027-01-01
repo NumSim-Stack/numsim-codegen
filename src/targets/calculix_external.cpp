@@ -121,7 +121,7 @@ auto CalculiXExternalTarget::emit(ConstitutiveModel const &model) const
   os << "// tangent. Constants are read FRESH per call: ccx interpolates them by\n";
   os << "// temperature, so they can vary.\n\n";
   os << "#include <tmech/tmech.h>\n";
-  os << "#include <cmath>\n";
+  os << "#include <cmath>\n#include <limits>\n#include <stdexcept>\n";
   os << "#include <cstdio>\n";
   os << "#include <cstdlib>\n\n";
   // ccx dlsym()s the entry, so it must be exported even under

@@ -73,7 +73,7 @@ std::string binding_fields(matlaw::stateful_result const &law,
       join(model.state_variables(),
            [&](numsim::codegen::StateVariable const &s) {
              auto const &initial = std::get<ir::scalar>(s.initial_value)
-                                       .get<numsim::cas::scalar_constant>()
+                                       .get<numsim::tenscas::scalar_constant>()
                                        .value();
              return R"({"name":)" + json_string(s.name) + R"(,"initial":)" +
                     matlaw::format_number(std::get<double>(initial.raw())) +

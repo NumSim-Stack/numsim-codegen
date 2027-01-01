@@ -17,15 +17,15 @@
 //   stays regular at α = 0 (α^(m−1) does not blow up), which lets the
 //   in-function Newton converge straight from the uncured state without
 //   seeding. General fractional m is fully supported — it is just another
-//   `cas::pow` and `cas::diff` differentiates it — but then the caller
+//   `tenscas::pow` and `tenscas::diff` differentiates it — but then the caller
 //   must seed α_old > 0. The reaction order n is fractional here (1.5), a
-//   representative epoxy value, exercising `cas::pow` in the rate.
+//   representative epoxy value, exercising `tenscas::pow` in the rate.
 //
 //   Backward-Euler discretisation gives the per-step residual
 //       R(α) = (α − α_old)/dt − (K1 + K2·α)·(1 − α)^n = 0
 //   which is NONLINEAR in α, so the generated Newton loop genuinely
 //   iterates. The Jacobian J = ∂R/∂α is produced symbolically by
-//   `cas::diff` — including the d/dα of `(1 − α)^n` — with no finite
+//   `tenscas::diff` — including the d/dα of `(1 − α)^n` — with no finite
 //   differences and no hand-derivation.
 //
 //   `enable_local_newton()` makes the generated function SOLVE for the
@@ -35,13 +35,13 @@
 
 #include <numsim_codegen/numsim_codegen.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/scalar/scalar_std.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_std.h>
 
 #include <iostream>
 
 int main() {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   ConstitutiveModel model("ResinCuring");

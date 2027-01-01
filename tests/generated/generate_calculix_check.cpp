@@ -11,12 +11,12 @@
 #include <numsim_codegen/targets/calculix_external.h>
 #include <numsim_codegen/targets/standalone_cxx.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/identity_tensor.h>
-#include <numsim_cas/tensor/operators/tensor_to_scalar/tensor_to_scalar_with_tensor_mul.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_trace.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/identity_tensor.h>
+#include <numsim_tenscas/tensor/operators/tensor_to_scalar/tensor_to_scalar_with_tensor_mul.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_trace.h>
 
 #include <fstream>
 #include <iostream>
@@ -27,7 +27,7 @@ namespace {
 // Isotropic linear elasticity, Lamé form. λ is declared before μ: that is the
 // order ccx reads *USER MATERIAL, CONSTANTS=2 into MPROPS[0], MPROPS[1].
 auto build_linear_elastic() -> numsim::codegen::ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   ConstitutiveModel m("LinearElastic");
@@ -51,7 +51,7 @@ auto build_linear_elastic() -> numsim::codegen::ConstitutiveModel {
 // Parameters spelled like the names a naive emitter would use for its own
 // locals and ABI arguments. Compile-only: it must simply build.
 auto build_shadow_names() -> numsim::codegen::ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   ConstitutiveModel m("ShadowNames");

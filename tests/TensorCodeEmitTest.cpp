@@ -5,16 +5,17 @@
 
 #include <numsim_codegen/code_emit/code_emit_pipeline.h>
 #include <numsim_codegen/code_emit/codegen_context.h>
+#include <numsim_codegen/code_emit/leaf_collector.h>
 #include <numsim_codegen/code_emit/scalar_code_emit.h>
 #include <numsim_codegen/code_emit/tensor_code_emit.h>
 #include <numsim_codegen/code_emit/tensor_to_scalar_code_emit.h>
 
-#include <numsim_cas/tensor/identity_tensor.h>
-#include <numsim_cas/tensor/levi_civita_tensor.h>
-#include <numsim_cas/tensor/projection_tensor.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor/wrappers/tensor_inv.h>
+#include <numsim_tenscas/tensor/identity_tensor.h>
+#include <numsim_tenscas/tensor/levi_civita_tensor.h>
+#include <numsim_tenscas/tensor/projection_tensor.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor/wrappers/tensor_inv.h>
 
 #include <gtest/gtest.h>
 
@@ -52,8 +53,8 @@ TEST(TensorCodeEmit, LeviCivitaEmitsTmechLeviCivita) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  // dim ∈ {2, 3, 4} is supported by numsim-cas.
-  auto eps3 = cas::make_expression<cas::levi_civita_tensor>(3);
+  // dim ∈ {2, 3, 4} is supported by TensCAS.
+  auto eps3 = tenscas::make_expression<tenscas::levi_civita_tensor>(3);
   emit.apply(eps3);
   auto rendered = ctx.render_statements();
 
@@ -67,7 +68,7 @@ TEST(TensorCodeEmit, LeviCivitaDim2) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto eps2 = cas::make_expression<cas::levi_civita_tensor>(2);
+  auto eps2 = tenscas::make_expression<tenscas::levi_civita_tensor>(2);
   emit.apply(eps2);
   EXPECT_NE(ctx.render_statements().find("tmech::levi_civita<double, 2>"),
             std::string::npos);
@@ -80,7 +81,7 @@ TEST(TensorCodeEmit, IdentityTensorRank2EmitsTmechEye) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto I = cas::make_expression<cas::identity_tensor>(3, 2);
+  auto I = tenscas::make_expression<tenscas::identity_tensor>(3, 2);
   emit.apply(I);
   EXPECT_NE(ctx.render_statements().find("tmech::eye<double, 3, 2>"),
             std::string::npos);
@@ -93,14 +94,14 @@ TEST(TensorCodeEmit, TensorInvEmitsTmechInv) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
   ctx.register_symbol_tensor(A, "A");
 
   // Construct tensor_inv directly via make_expression to avoid the
   // construction-time space-tracking guards in the `inv()` factory
   // (which require the full tensor_functions.h include cycle and
   // duplicate the simplifier rules already verified upstream).
-  emit.apply(cas::make_expression<cas::tensor_inv>(A));
+  emit.apply(tenscas::make_expression<tenscas::tensor_inv>(A));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::inv(A)"), std::string::npos)
       << "got: " << rendered;
@@ -116,12 +117,12 @@ TEST(TensorCodeEmit, TensorInvOnCompoundInputReusesTemp) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
-  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
 
-  emit.apply(cas::make_expression<cas::tensor_inv>(A + B));
+  emit.apply(tenscas::make_expression<tenscas::tensor_inv>(A + B));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::inv(t"), std::string::npos)
       << "got: " << rendered;
@@ -130,13 +131,13 @@ TEST(TensorCodeEmit, TensorInvOnCompoundInputReusesTemp) {
   EXPECT_NE(rendered.find(" + "), std::string::npos) << "got: " << rendered;
 }
 
-// TODO(numsim-cas#248): once upstream lands rank-4 tensor_inv support,
+// TODO(TensCAS#248): once upstream lands rank-4 tensor_inv support,
 // remove this test (and the rank-4 throw branch in TensorCodeEmit), and
 // add a new test asserting the templated `tmech::inv<sequence<...>,
 // sequence<...>>(...)` emit shape. Tracking on the codegen side: #43.
 TEST(TensorCodeEmit, TensorInvRank4ThrowsClearly) {
-  // The numsim-cas `inv()` factory rejects rank-4 inputs (per
-  // numsim-cas#192) so this codepath is unreachable through the normal
+  // The TensCAS `inv()` factory rejects rank-4 inputs (per
+  // TensCAS#192) so this codepath is unreachable through the normal
   // public API. We bypass the factory via `make_expression<tensor_inv>`
   // to exercise the emitter's independent guard — defensive against
   // any future code path that constructs a rank-4 tensor_inv directly
@@ -145,16 +146,16 @@ TEST(TensorCodeEmit, TensorInvRank4ThrowsClearly) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto C = cas::make_expression<cas::tensor>("C", 3, 4);
+  auto C = tenscas::make_expression<tenscas::tensor>("C", 3, 4);
   ctx.register_symbol_tensor(C, "C");
 
   try {
-    emit.apply(cas::make_expression<cas::tensor_inv>(C));
+    emit.apply(tenscas::make_expression<tenscas::tensor_inv>(C));
     FAIL() << "expected std::runtime_error for rank-4 tensor_inv";
   } catch (std::runtime_error const &e) {
     std::string msg(e.what());
     EXPECT_NE(msg.find("rank 4"), std::string::npos) << "msg: " << msg;
-    EXPECT_NE(msg.find("numsim-cas#248"), std::string::npos)
+    EXPECT_NE(msg.find("TensCAS#248"), std::string::npos)
         << "msg: " << msg;
   }
 }
@@ -172,7 +173,7 @@ TEST(TensorCodeEmit, ProjectorSymEmitsSymmetricBuildup) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  emit.apply(cas::P_sym(3));
+  emit.apply(tenscas::P_sym(3));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::otimesu(tmech::eye<double, 3, 2>()"),
             std::string::npos)
@@ -191,7 +192,7 @@ TEST(TensorCodeEmit, ProjectorSkewEmitsSkewBuildup) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  emit.apply(cas::P_skew(3));
+  emit.apply(tenscas::P_skew(3));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::otimesu"), std::string::npos)
       << "got: " << rendered;
@@ -206,7 +207,7 @@ TEST(TensorCodeEmit, ProjectorVolEmitsTraceProjector) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  emit.apply(cas::P_vol(3));
+  emit.apply(tenscas::P_vol(3));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("(1.0 / 3.0)"), std::string::npos)
       << "got: " << rendered;
@@ -223,7 +224,7 @@ TEST(TensorCodeEmit, ProjectorDevEmitsSymMinusVol) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  emit.apply(cas::P_devi(3));
+  emit.apply(tenscas::P_devi(3));
   auto rendered = ctx.render_statements();
   // P_dev = P_sym - P_vol → must include all three of otimesu, otimesl,
   // otimes plus the (1/d) coefficient.
@@ -243,7 +244,7 @@ TEST(TensorCodeEmit, ProjectorDim2UsesCorrectDim) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  emit.apply(cas::P_vol(2));
+  emit.apply(tenscas::P_vol(2));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("(1.0 / 2.0)"), std::string::npos)
       << "got: " << rendered;
@@ -257,7 +258,7 @@ TEST(TensorCodeEmit, ProjectorCSEReusesTemp) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto Psym = cas::P_sym(3);
+  auto Psym = tenscas::P_sym(3);
   emit.apply(Psym);
   emit.apply(Psym);
 
@@ -284,7 +285,7 @@ TEST(TensorCodeEmit, ProjectorHarmonicThrowsClearly) {
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
   try {
-    emit.apply(cas::P_harm(3, 2));
+    emit.apply(tenscas::P_harm(3, 2));
     FAIL() << "expected std::runtime_error for P_harm";
   } catch (std::runtime_error const &e) {
     std::string msg(e.what());
@@ -303,7 +304,7 @@ TEST(TensorCodeEmit, ProjectorActsOnRank1ThrowsClearly) {
   // Build directly via make_projector — the cas P_sym preset hardcodes
   // acts_on_rank=2, so we'd have no way to construct an acts_on_rank=1
   // projector through the high-level API.
-  auto proj = cas::make_projector(3, 1, cas::Symmetric{}, cas::AnyTraceTag{});
+  auto proj = tenscas::make_projector(3, 1, tenscas::Symmetric{}, tenscas::AnyTraceTag{});
   try {
     emit.apply(proj);
     FAIL() << "expected std::runtime_error for acts_on_rank=1";
@@ -323,13 +324,13 @@ TEST(TensorCodeEmit, OuterProductWrapperEmitsOtimes) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
-  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
 
-  emit.apply(cas::make_expression<cas::outer_product_wrapper>(
-      A, cas::sequence{1, 2}, B, cas::sequence{3, 4}));
+  emit.apply(tenscas::make_expression<tenscas::outer_product_wrapper>(
+      A, tenscas::sequence{1, 2}, B, tenscas::sequence{3, 4}));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::otimes(A, B)"), std::string::npos)
       << "got: " << rendered;
@@ -343,13 +344,13 @@ TEST(TensorCodeEmit, OuterProductWrapperPreservesNon1234Indices) {
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
   // A rank-1 ⊗ rank-3 product has no named tmech form.
-  auto A = cas::make_expression<cas::tensor>("A", 3, 1);
-  auto B = cas::make_expression<cas::tensor>("B", 3, 3);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 1);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, 3);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
 
-  emit.apply(cas::make_expression<cas::outer_product_wrapper>(
-      A, cas::sequence{3}, B, cas::sequence{1, 2, 4}));
+  emit.apply(tenscas::make_expression<tenscas::outer_product_wrapper>(
+      A, tenscas::sequence{3}, B, tenscas::sequence{1, 2, 4}));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::outer_product<tmech::sequence<3>, "
                           "tmech::sequence<1, 2, 4>>(A, B)"),
@@ -362,15 +363,19 @@ TEST(TensorCodeEmit, SimpleOuterProductTwoChildrenChains) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
-  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
 
-  cas::simple_outer_product sop(3, 4);
+  tenscas::simple_outer_product sop(3, 4);
   sop.push_back(A);
   sop.push_back(B);
-  emit.apply(cas::make_expression<cas::simple_outer_product>(std::move(sop)));
+  auto expr = tenscas::make_expression<tenscas::simple_outer_product>(std::move(sop));
+  LeafCollector leaves;
+  leaves.collect_tensor(expr);
+  EXPECT_EQ(leaves.tensor_names(), (std::set<std::string>{"A", "B"}));
+  emit.apply(expr);
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::otimes(A, B)"), std::string::npos)
       << "got: " << rendered;
@@ -383,18 +388,18 @@ TEST(TensorCodeEmit, SimpleOuterProductThreeChildrenNests) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
-  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
-  auto C = cas::make_expression<cas::tensor>("C", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
+  auto C = tenscas::make_expression<tenscas::tensor>("C", 3, 2);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
   ctx.register_symbol_tensor(C, "C");
 
-  cas::simple_outer_product sop(3, 6);
+  tenscas::simple_outer_product sop(3, 6);
   sop.push_back(A);
   sop.push_back(B);
   sop.push_back(C);
-  emit.apply(cas::make_expression<cas::simple_outer_product>(std::move(sop)));
+  emit.apply(tenscas::make_expression<tenscas::simple_outer_product>(std::move(sop)));
   auto rendered = ctx.render_statements();
   // Final outer carries the (1..4, 5..6) split, with the inner (A,B) form
   // nested inside.
@@ -410,13 +415,13 @@ TEST(TensorCodeEmit, InnerProductWrapperEmitsTemplateForm) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto C = cas::make_expression<cas::tensor>("C", 3, 4);
-  auto eps = cas::make_expression<cas::tensor>("eps", 3, 2);
+  auto C = tenscas::make_expression<tenscas::tensor>("C", 3, 4);
+  auto eps = tenscas::make_expression<tenscas::tensor>("eps", 3, 2);
   ctx.register_symbol_tensor(C, "C");
   ctx.register_symbol_tensor(eps, "eps");
 
-  emit.apply(cas::make_expression<cas::inner_product_wrapper>(
-      C, cas::sequence{3, 4}, eps, cas::sequence{1, 2}));
+  emit.apply(tenscas::make_expression<tenscas::inner_product_wrapper>(
+      C, tenscas::sequence{3, 4}, eps, tenscas::sequence{1, 2}));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find(
                 "tmech::inner_product<tmech::sequence<3, 4>, "
@@ -433,11 +438,11 @@ TEST(TensorCodeEmit, InnerProductWithPSymEmitsTmechSym) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto eps = cas::make_expression<cas::tensor>("eps", 3, 2);
+  auto eps = tenscas::make_expression<tenscas::tensor>("eps", 3, 2);
   ctx.register_symbol_tensor(eps, "eps");
 
-  emit.apply(cas::make_expression<cas::inner_product_wrapper>(
-      cas::P_sym(3), cas::sequence{3, 4}, eps, cas::sequence{1, 2}));
+  emit.apply(tenscas::make_expression<tenscas::inner_product_wrapper>(
+      tenscas::P_sym(3), tenscas::sequence{3, 4}, eps, tenscas::sequence{1, 2}));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::sym(eps)"), std::string::npos)
       << "got: " << rendered;
@@ -452,11 +457,11 @@ TEST(TensorCodeEmit, InnerProductWithPSkewEmitsTmechSkew) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto eps = cas::make_expression<cas::tensor>("eps", 3, 2);
+  auto eps = tenscas::make_expression<tenscas::tensor>("eps", 3, 2);
   ctx.register_symbol_tensor(eps, "eps");
 
-  emit.apply(cas::make_expression<cas::inner_product_wrapper>(
-      cas::P_skew(3), cas::sequence{3, 4}, eps, cas::sequence{1, 2}));
+  emit.apply(tenscas::make_expression<tenscas::inner_product_wrapper>(
+      tenscas::P_skew(3), tenscas::sequence{3, 4}, eps, tenscas::sequence{1, 2}));
   EXPECT_NE(ctx.render_statements().find("tmech::skew(eps)"), std::string::npos);
 }
 
@@ -465,11 +470,11 @@ TEST(TensorCodeEmit, InnerProductWithPVolEmitsTmechVol) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto eps = cas::make_expression<cas::tensor>("eps", 3, 2);
+  auto eps = tenscas::make_expression<tenscas::tensor>("eps", 3, 2);
   ctx.register_symbol_tensor(eps, "eps");
 
-  emit.apply(cas::make_expression<cas::inner_product_wrapper>(
-      cas::P_vol(3), cas::sequence{3, 4}, eps, cas::sequence{1, 2}));
+  emit.apply(tenscas::make_expression<tenscas::inner_product_wrapper>(
+      tenscas::P_vol(3), tenscas::sequence{3, 4}, eps, tenscas::sequence{1, 2}));
   EXPECT_NE(ctx.render_statements().find("tmech::vol(eps)"), std::string::npos);
 }
 
@@ -478,11 +483,11 @@ TEST(TensorCodeEmit, InnerProductWithPDevEmitsTmechDev) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto eps = cas::make_expression<cas::tensor>("eps", 3, 2);
+  auto eps = tenscas::make_expression<tenscas::tensor>("eps", 3, 2);
   ctx.register_symbol_tensor(eps, "eps");
 
-  emit.apply(cas::make_expression<cas::inner_product_wrapper>(
-      cas::P_devi(3), cas::sequence{3, 4}, eps, cas::sequence{1, 2}));
+  emit.apply(tenscas::make_expression<tenscas::inner_product_wrapper>(
+      tenscas::P_devi(3), tenscas::sequence{3, 4}, eps, tenscas::sequence{1, 2}));
   EXPECT_NE(ctx.render_statements().find("tmech::dev(eps)"), std::string::npos);
 }
 
@@ -493,13 +498,13 @@ TEST(TensorCodeEmit, InnerProductGenericFormUsedWhenLhsIsntKnownProjector) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto C = cas::make_expression<cas::tensor>("C", 3, 4);
-  auto eps = cas::make_expression<cas::tensor>("eps", 3, 2);
+  auto C = tenscas::make_expression<tenscas::tensor>("C", 3, 4);
+  auto eps = tenscas::make_expression<tenscas::tensor>("eps", 3, 2);
   ctx.register_symbol_tensor(C, "C");
   ctx.register_symbol_tensor(eps, "eps");
 
-  emit.apply(cas::make_expression<cas::inner_product_wrapper>(
-      C, cas::sequence{3, 4}, eps, cas::sequence{1, 2}));
+  emit.apply(tenscas::make_expression<tenscas::inner_product_wrapper>(
+      C, tenscas::sequence{3, 4}, eps, tenscas::sequence{1, 2}));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::inner_product<"), std::string::npos)
       << "got: " << rendered;
@@ -516,11 +521,11 @@ TEST(TensorCodeEmit, InnerProductProjectorOnRank4RhsFallsThrough) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto X = cas::make_expression<cas::tensor>("X", 3, 4);
+  auto X = tenscas::make_expression<tenscas::tensor>("X", 3, 4);
   ctx.register_symbol_tensor(X, "X");
 
-  emit.apply(cas::make_expression<cas::inner_product_wrapper>(
-      cas::P_sym(3), cas::sequence{3, 4}, X, cas::sequence{1, 2}));
+  emit.apply(tenscas::make_expression<tenscas::inner_product_wrapper>(
+      tenscas::P_sym(3), tenscas::sequence{3, 4}, X, tenscas::sequence{1, 2}));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::inner_product<"), std::string::npos)
       << "got: " << rendered;
@@ -536,15 +541,19 @@ TEST(TensorCodeEmit, TensorMulTwoChildrenSingleContraction) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
-  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
 
-  cas::tensor_mul m(3, 2);
+  tenscas::tensor_mul m(3, 2);
   m.push_back(A);
   m.push_back(B);
-  emit.apply(cas::make_expression<cas::tensor_mul>(std::move(m)));
+  auto expr = tenscas::make_expression<tenscas::tensor_mul>(std::move(m));
+  LeafCollector leaves;
+  leaves.collect_tensor(expr);
+  EXPECT_EQ(leaves.tensor_names(), (std::set<std::string>{"A", "B"}));
+  emit.apply(expr);
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::inner_product<tmech::sequence<2>, "
                           "tmech::sequence<1>>(A, B)"),
@@ -558,18 +567,18 @@ TEST(TensorCodeEmit, TensorMulThreeChildrenChains) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
-  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
-  auto C = cas::make_expression<cas::tensor>("C", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
+  auto C = tenscas::make_expression<tenscas::tensor>("C", 3, 2);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
   ctx.register_symbol_tensor(C, "C");
 
-  cas::tensor_mul m(3, 2);
+  tenscas::tensor_mul m(3, 2);
   m.push_back(A);
   m.push_back(B);
   m.push_back(C);
-  emit.apply(cas::make_expression<cas::tensor_mul>(std::move(m)));
+  emit.apply(tenscas::make_expression<tenscas::tensor_mul>(std::move(m)));
   auto rendered = ctx.render_statements();
   // Should see two nested inner_products (since accumulator stays rank-2,
   // both levels use sequence<2>/sequence<1>).
@@ -591,13 +600,13 @@ TEST(TensorCodeEmit, TensorPowRank2EmitsTmechPow) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
   ctx.register_symbol_tensor(A, "A");
-  auto two = cas::make_expression<cas::scalar_constant>(2.0);
+  auto two = tenscas::make_expression<tenscas::scalar_constant>(2.0);
 
-  emit.apply(cas::make_expression<cas::tensor_pow>(A, two));
+  emit.apply(tenscas::make_expression<tenscas::tensor_pow>(A, two));
   auto rendered = ctx.render_statements();
-  EXPECT_NE(rendered.find("tmech::pow(A,"), std::string::npos)
+  EXPECT_NE(rendered.find("tmech::pow(matrix, std::abs(power))"), std::string::npos)
       << "got: " << rendered;
 }
 
@@ -606,12 +615,12 @@ TEST(TensorCodeEmit, TensorPowRank4ThrowsClearly) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto C = cas::make_expression<cas::tensor>("C", 3, 4);
+  auto C = tenscas::make_expression<tenscas::tensor>("C", 3, 4);
   ctx.register_symbol_tensor(C, "C");
-  auto two = cas::make_expression<cas::scalar_constant>(2.0);
+  auto two = tenscas::make_expression<tenscas::scalar_constant>(2.0);
 
   try {
-    emit.apply(cas::make_expression<cas::tensor_pow>(C, two));
+    emit.apply(tenscas::make_expression<tenscas::tensor_pow>(C, two));
     FAIL() << "expected std::runtime_error for rank-4 tensor_pow";
   } catch (std::runtime_error const &e) {
     std::string msg(e.what());
@@ -627,11 +636,11 @@ TEST(TensorCodeEmit, PermuteIndicesEmitsBasisChange) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
   ctx.register_symbol_tensor(A, "A");
 
-  emit.apply(cas::make_expression<cas::permute_indices_wrapper>(
-      A, cas::sequence{2, 1}));
+  emit.apply(tenscas::make_expression<tenscas::permute_indices_wrapper>(
+      A, tenscas::sequence{2, 1}));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::basis_change<tmech::sequence<2, 1>>(A)"),
             std::string::npos)
@@ -644,11 +653,11 @@ TEST(TensorCodeEmit, PermuteIndicesPreservesArbitraryRank4Permutation) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto C = cas::make_expression<cas::tensor>("C", 3, 4);
+  auto C = tenscas::make_expression<tenscas::tensor>("C", 3, 4);
   ctx.register_symbol_tensor(C, "C");
 
-  emit.apply(cas::make_expression<cas::permute_indices_wrapper>(
-      C, cas::sequence{3, 4, 1, 2}));
+  emit.apply(tenscas::make_expression<tenscas::permute_indices_wrapper>(
+      C, tenscas::sequence{3, 4, 1, 2}));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::basis_change<tmech::sequence<3, 4, 1, 2>>(C)"),
             std::string::npos)
@@ -667,14 +676,14 @@ TEST(TensorCodeEmit, T2sWithTensorMulMultipliesScalarByTensor) {
   CodeGenContext ctx;
   CodeEmitPipeline pipeline(ctx);
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
-  auto B = cas::make_expression<cas::tensor>("B", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  auto B = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
   ctx.register_symbol_tensor(A, "A");
   ctx.register_symbol_tensor(B, "B");
 
-  auto tr_A = cas::make_expression<cas::tensor_trace>(A);
+  auto tr_A = tenscas::make_expression<tenscas::tensor_trace>(A);
   pipeline.tensor().apply(
-      cas::make_expression<cas::tensor_to_scalar_with_tensor_mul>(B, tr_A));
+      tenscas::make_expression<tenscas::tensor_to_scalar_with_tensor_mul>(B, tr_A));
   auto rendered = ctx.render_statements();
   EXPECT_NE(rendered.find("tmech::trace(A)"), std::string::npos)
       << "got: " << rendered;
@@ -695,7 +704,7 @@ TEST(TensorCodeEmit, T2sWithTensorMulMultipliesScalarByTensor) {
 // `0 - rhs` to `make_expression<*_negative>(rhs)` with no already-negative
 // check (`sub_base::dispatch(*_zero)`), so ordinary subtraction can build
 // a nested negative. Upstream: cas round-7 fixed scalar/t2s post-pin; the
-// tensor domain is cas#422. The guard stays as defense-in-depth. Naive `-` + `-A` concatenation
+// tensor domain is TensCAS#422. The guard stays as defense-in-depth. Naive `-` + `-A` concatenation
 // would emit an invalid `--A` (a decrement). The inner negative of a leaf
 // emits the inline single token `-A`; the outer one must parenthesise.
 // (Direct construction below keeps the tests independent of simplifier
@@ -706,10 +715,10 @@ TEST(TensorCodeEmit, NegationOfLeadingMinusOperandParenthesizes) {
   ScalarCodeEmit scalar_emit(ctx);
   TensorCodeEmit emit(ctx, scalar_emit, throwing_t2s_apply());
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
   ctx.register_symbol_tensor(A, "A");
-  auto inner = cas::make_expression<cas::tensor_negative>(A);
-  auto outer = cas::make_expression<cas::tensor_negative>(inner);
+  auto inner = tenscas::make_expression<tenscas::tensor_negative>(A);
+  auto outer = tenscas::make_expression<tenscas::tensor_negative>(inner);
 
   auto result = emit.apply(outer);
   auto rendered = ctx.render_statements();
@@ -725,17 +734,64 @@ TEST(TensorToScalarCodeEmit, NegationOfLeadingMinusOperandParenthesizes) {
   CodeGenContext ctx;
   CodeEmitPipeline pipeline(ctx);
 
-  auto A = cas::make_expression<cas::tensor>("A", 3, 2);
+  auto A = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
   ctx.register_symbol_tensor(A, "A");
-  auto tr = cas::make_expression<cas::tensor_trace>(A);
-  auto inner = cas::make_expression<cas::tensor_to_scalar_negative>(tr);
-  auto outer = cas::make_expression<cas::tensor_to_scalar_negative>(inner);
+  auto tr = tenscas::make_expression<tenscas::tensor_trace>(A);
+  auto inner = tenscas::make_expression<tenscas::tensor_to_scalar_negative>(tr);
+  auto outer = tenscas::make_expression<tenscas::tensor_to_scalar_negative>(inner);
 
   auto result = pipeline.t2s().apply(outer);
   auto rendered = ctx.render_statements();
   EXPECT_EQ(result.find("--"), std::string::npos) << "got: " << result;
   EXPECT_EQ(rendered.find("--"), std::string::npos) << "got: " << rendered;
   EXPECT_NE(rendered.find("-(-"), std::string::npos) << "got: " << rendered;
+}
+
+TEST(TensorCodeEmit, SpectralGuardVisitsBothOperandsAndEmitsCofactor) {
+  CodeGenContext ctx;
+  CodeEmitPipeline pipeline(ctx);
+  auto a = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  auto b = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
+  ctx.register_symbol_tensor(a, "A");
+  ctx.register_symbol_tensor(b, "B");
+  auto cofactor = tenscas::make_expression<tenscas::tensor_cof>(a);
+  auto expr = tenscas::make_expression<tenscas::tensor_spectral_guard>(
+      cofactor, b, tenscas::isotropic_kind::log);
+  LeafCollector leaves;
+  leaves.collect_tensor(expr);
+  EXPECT_EQ(leaves.tensor_names(), (std::set<std::string>{"A", "B"}));
+
+  pipeline.tensor().apply(expr);
+  auto const code = ctx.render_statements();
+  EXPECT_NE(code.find("tmech::cof(A)"), std::string::npos);
+  EXPECT_NE(code.find("eigenvalues"), std::string::npos);
+  EXPECT_NE(code.find("quiet_NaN()"), std::string::npos);
+
+  // The cofactor declared inside the guarded lambda is out of scope here.
+  auto const before = ctx.temporary_count();
+  pipeline.tensor().apply(cofactor);
+  ASSERT_EQ(ctx.temporary_count(), before + 1);
+  EXPECT_EQ(ctx.statements().back().rhs, "tmech::cof(A)");
+}
+
+TEST(TensorToScalarCodeEmit, HypotAndHyperbolicVisitTensorLeaf) {
+  CodeGenContext ctx;
+  CodeEmitPipeline pipeline(ctx);
+  auto tensor = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  ctx.register_symbol_tensor(tensor, "A");
+  auto trace = tenscas::make_expression<tenscas::tensor_trace>(tensor);
+  auto sinh = tenscas::make_expression<tenscas::tensor_to_scalar_sinh>(trace);
+  auto expr =
+      tenscas::make_expression<tenscas::tensor_to_scalar_hypot1>(sinh);
+  LeafCollector leaves;
+  leaves.collect_t2s(expr);
+  EXPECT_EQ(leaves.tensor_names(), (std::set<std::string>{"A"}));
+
+  pipeline.t2s().apply(expr);
+  auto const code = ctx.render_statements();
+  EXPECT_NE(code.find("tmech::trace(A)"), std::string::npos);
+  EXPECT_NE(code.find("std::sinh("), std::string::npos);
+  EXPECT_NE(code.find("std::hypot("), std::string::npos);
 }
 
 } // namespace numsim::codegen

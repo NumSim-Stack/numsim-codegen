@@ -1,9 +1,9 @@
 #ifndef NUMSIM_CODEGEN_SRC_MATLAW_VALUES_H
 #define NUMSIM_CODEGEN_SRC_MATLAW_VALUES_H
 
-// The numbers a law computes, judged on the numsim-cas trees themselves: what
+// The numbers a law computes, judged on the TensCAS trees themselves: what
 // the generated code would compute whatever F is must be a finite number. The
-// checks on the text see constants as written; numsim-cas reorders, merges and
+// checks on the text see constants as written; TensCAS reorders, merges and
 // cancels afterwards, and only its trees show what is generated.
 
 #include "typing.h"
@@ -22,7 +22,7 @@ struct value_problem {
   std::string message;
 };
 
-// Walks numsim-cas trees and evaluates every subtree without F and without a
+// Walks TensCAS trees and evaluates every subtree without F and without a
 // parameter. A node met in an earlier call is not walked again, so the trees
 // of a law can be checked one expression after the other.
 class value_check {

@@ -11,10 +11,10 @@ namespace {
 
 double initial_value(numsim::codegen::StateVariable const &state) {
   auto const &expression =
-      std::get<numsim::cas::expression_holder<numsim::cas::scalar_expression>>(
+      std::get<numsim::tenscas::expression_holder<numsim::tenscas::scalar_expression>>(
           state.initial_value);
   auto const *constant =
-      dynamic_cast<numsim::cas::scalar_constant const *>(&expression.get());
+      dynamic_cast<numsim::tenscas::scalar_constant const *>(&expression.get());
   if (!constant)
     throw std::invalid_argument(
         "the point target requires a literal initial state");

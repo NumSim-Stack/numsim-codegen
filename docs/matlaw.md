@@ -244,7 +244,7 @@ deformation gradient has a nonpositive determinant. `x^-2` and
 `pow(x, 2.0)` have integer exponents. A divisor that depends on `F` is not
 reported, unless it is zero whatever `F` is (below).
 
-Every number the law computes is checked as numsim-cas computes it, after it
+Every number the law computes is checked as TensCAS computes it, after it
 has brought constants together: a constant that is not a finite number is an
 error (`non-finite-constant`, `division-by-zero`), also when it only appears
 once the definitions are written out (`let a = tr(F) - tr(F) + 1000`, then
@@ -302,7 +302,7 @@ contraction for each projection (`dev`, `sym`, `skew`, `vol`, `trans`, `tr`)
 of a tensor that depends on `F`, with every definition counted where it is
 used. Repeated factors are a power: `x*x*x` costs what `x^3` costs. A law over
 the limit is refused (`law-too-costly`). The weights are fitted to what
-numsim-cas derives for products, quotients, powers, chains of inverses inside
+TensCAS derives for products, quotients, powers, chains of inverses inside
 projections and sums of determinants: the estimate is between one and six
 times the number of distinct operations of the derived stress and tangent. It
 knows nothing of what simplification removes, so it can refuse a law that
@@ -383,7 +383,7 @@ generation.
 | `law-too-large` | the expressions together, or the law with its definitions written out, exceed their limits |
 | `law-too-costly` | the estimated cost of stress and tangent, their size once derived, or the size of a generated file exceeds its limit |
 | `division-by-zero` | a division by a constant zero or by an expression that is zero whatever `F` is; a negative power of such an expression; the inverse of a tensor that is singular whatever `F` is; also in the derived stress and tangent |
-| `non-finite-constant` | a constant sub-expression that is not a finite number, as written or as numsim-cas computes it, also in the derived stress and tangent; the logarithm of an expression that is zero |
+| `non-finite-constant` | a constant sub-expression that is not a finite number, as written or as TensCAS computes it, also in the derived stress and tangent; the logarithm of an expression that is zero |
 | `too-many-parameters`, `too-many-definitions` | more than 256 parameters or definitions |
 | `unknown-function` | a call of a name that is not a function of the version |
 | `unsupported-function` | a function that cannot be generated: `log`, `exp`, `sqrt` of a tensor, `second_invariant` |
@@ -651,7 +651,7 @@ namespace ir = numsim::codegen::physics_ir;
 numsim::codegen::ConstitutiveModel law("Decay");
 auto k = law.add_parameter("k", 1.7);
 auto x = law.add_scalar_state_variable(
-    "x", numsim::cas::make_expression<numsim::cas::scalar_constant>(1.0));
+    "x", numsim::tenscas::make_expression<numsim::tenscas::scalar_constant>(1.0));
 law.add_scalar_evolution_equation(x, -k * x.current);
 
 ir::material_instance a{"matrix", law, {}, "point-0"};

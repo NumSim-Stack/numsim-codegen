@@ -3,8 +3,8 @@
 
 #include <numsim_codegen/code_emit/codegen_context.h>
 
-#include <numsim_cas/scalar/scalar_all.h>
-#include <numsim_cas/scalar/scalar_visitor_typedef.h>
+#include <numsim_tenscas/scalar/scalar_all.h>
+#include <numsim_tenscas/scalar/scalar_visitor_typedef.h>
 
 #include <algorithm>
 #include <cmath>
@@ -24,16 +24,16 @@ namespace numsim::codegen {
 // based CSE (structurally equal subtrees share one temporary).
 //
 // Uses the void-returning visitor pattern (write to m_result, read after
-// accept) because numsim-cas's visitor_return template is fixed to return
+// accept) because TensCAS's visitor_return template is fixed to return
 // expression_holder<Base>, not arbitrary types.
-class ScalarCodeEmit final : public cas::scalar_visitor_const_t {
+class ScalarCodeEmit final : public tenscas::scalar_visitor_const_t {
 public:
   explicit ScalarCodeEmit(CodeGenContext &ctx) : m_ctx(ctx) {}
 
   // Entry point. Returns the C++ expression that evaluates to the value of
   // the input expression. Reuses temporaries from the CSE table when an
   // equal subtree has been emitted already.
-  auto apply(cas::expression_holder<cas::scalar_expression> const &expr)
+  auto apply(tenscas::expression_holder<tenscas::scalar_expression> const &expr)
       -> std::string {
     if (!expr.is_valid()) {
       return "0.0";
@@ -50,14 +50,14 @@ public:
       return hit->text;
     }
     auto const reads = m_ctx.variable_reads();
-    expr.template get<cas::scalar_visitable_t>().accept(*this);
+    expr.template get<tenscas::scalar_visitable_t>().accept(*this);
     m_ctx.remember_value(expr, m_result, m_ctx.variable_reads() == reads);
     return m_result;
   }
 
   // ─── Leaf nodes ──────────────────────────────────────────────────
 
-  void operator()(cas::scalar const &v) override {
+  void operator()(tenscas::scalar const &v) override {
     m_ctx.read_variable();
     if (auto *name = m_ctx.find_named(&v)) {
       m_result = *name;
@@ -66,10 +66,10 @@ public:
     }
   }
 
-  void operator()(cas::scalar_zero const &) override { m_result = "0.0"; }
-  void operator()(cas::scalar_one const &) override { m_result = "1.0"; }
+  void operator()(tenscas::scalar_zero const &) override { m_result = "0.0"; }
+  void operator()(tenscas::scalar_one const &) override { m_result = "1.0"; }
 
-  void operator()(cas::scalar_constant const &v) override {
+  void operator()(tenscas::scalar_constant const &v) override {
     // std::format("{}", double) is shortest-round-trip (issue #131): a
     // FINITE emitted literal parses back to the EXACT double. Default
     // ostream precision (6 significant digits) silently truncated constants
@@ -98,13 +98,25 @@ public:
             return {std::format("std::complex<double>({}, {})", val.real(),
                                 val.imag()),
                     true};
-          } else if constexpr (std::is_same_v<V, cas::rational_t>) {
-            std::ostringstream os;
-            os << "(" << val.num << ".0 / " << val.den << ".0)";
-            return {os.str(), true};
           } else {
-            reject_nonfinite(static_cast<double>(val), "double");
-            auto s = std::format("{}", static_cast<double>(val));
+            if constexpr (std::is_same_v<V, tenscas::rational_t>) {
+              // Keep the readable quotient when both literals are exact. For
+              // larger operands the quotient would round up to three times.
+              constexpr std::int64_t exact_limit = std::int64_t{1} << 53;
+              if (val.num >= -exact_limit && val.num <= exact_limit &&
+                  val.den <= exact_limit) {
+                return {std::format("({}.0 / {}.0)", val.num, val.den), true};
+              }
+            }
+            double const number = [&] {
+              if constexpr (std::is_same_v<V, tenscas::rational_t> ||
+                            std::is_same_v<V, tenscas::big_exact>)
+                return val.to_double();
+              else
+                return static_cast<double>(val);
+            }();
+            reject_nonfinite(number, "double");
+            auto s = std::format("{}", number);
             if (s.find('.') == std::string::npos &&
                 s.find('e') == std::string::npos &&
                 s.find('E') == std::string::npos) {
@@ -128,7 +140,7 @@ public:
 
   // ─── Unary / function nodes ──────────────────────────────────────
 
-  void operator()(cas::scalar_negative const &v) override {
+  void operator()(tenscas::scalar_negative const &v) override {
     auto inner = apply(v.expr());
     // If the inner result is a single token (named leaf, temp, or literal)
     // emit `-x` inline without allocating a temporary. If it has structure,
@@ -142,66 +154,82 @@ public:
     }
   }
 
-  void operator()(cas::scalar_sign const &v) override {
+  void operator()(tenscas::scalar_sign const &v) override {
     m_result = register_temp("std::copysign(1.0, " + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_abs const &v) override {
+  void operator()(tenscas::scalar_abs const &v) override {
     m_result = register_temp("std::abs(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_sqrt const &v) override {
+  void operator()(tenscas::scalar_sqrt const &v) override {
     m_result = register_temp("std::sqrt(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_log const &v) override {
+  void operator()(tenscas::scalar_log const &v) override {
     m_result = register_temp("std::log(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_exp const &v) override {
+  void operator()(tenscas::scalar_exp const &v) override {
     m_result = register_temp("std::exp(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_sin const &v) override {
+  void operator()(tenscas::scalar_sin const &v) override {
     m_result = register_temp("std::sin(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_cos const &v) override {
+  void operator()(tenscas::scalar_cos const &v) override {
     m_result = register_temp("std::cos(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_tan const &v) override {
+  void operator()(tenscas::scalar_tan const &v) override {
     m_result = register_temp("std::tan(" + apply(v.expr()) + ")");
   }
 
   // Required by the scalar visitor interface of the updated CAS dependency.
-  void operator()(cas::scalar_sinh const &v) override {
+  void operator()(tenscas::scalar_sinh const &v) override {
     m_result = register_temp("std::sinh(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_cosh const &v) override {
+  void operator()(tenscas::scalar_cosh const &v) override {
     m_result = register_temp("std::cosh(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_tanh const &v) override {
+  void operator()(tenscas::scalar_tanh const &v) override {
     m_result = register_temp("std::tanh(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_asin const &v) override {
+  void operator()(tenscas::scalar_asin const &v) override {
     m_result = register_temp("std::asin(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_acos const &v) override {
+  void operator()(tenscas::scalar_acos const &v) override {
     m_result = register_temp("std::acos(" + apply(v.expr()) + ")");
   }
 
-  void operator()(cas::scalar_atan const &v) override {
+  void operator()(tenscas::scalar_atan const &v) override {
     m_result = register_temp("std::atan(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::scalar_asinh const &v) override {
+    m_result = register_temp("std::asinh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::scalar_acosh const &v) override {
+    m_result = register_temp("std::acosh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::scalar_atanh const &v) override {
+    m_result = register_temp("std::atanh(" + apply(v.expr()) + ")");
+  }
+
+  void operator()(tenscas::scalar_hypot1 const &v) override {
+    m_result = register_temp("std::hypot(" + apply(v.expr()) + ", 1.0)");
   }
 
   // ─── Binary nodes ────────────────────────────────────────────────
 
-  void operator()(cas::scalar_pow const &v) override {
+  void operator()(tenscas::scalar_pow const &v) override {
     auto lhs = apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
     m_result = register_temp("std::pow(" + lhs + ", " + rhs + ")");
@@ -209,7 +237,7 @@ public:
 
   // ─── N-ary nodes ─────────────────────────────────────────────────
 
-  void operator()(cas::scalar_add const &v) override {
+  void operator()(tenscas::scalar_add const &v) override {
     std::ostringstream os;
     bool first = true;
     if (v.coeff().is_valid()) {
@@ -231,7 +259,7 @@ public:
     }
   }
 
-  void operator()(cas::scalar_mul const &v) override {
+  void operator()(tenscas::scalar_mul const &v) override {
     std::ostringstream os;
     bool first = true;
     if (v.coeff().is_valid()) {
@@ -253,18 +281,18 @@ public:
     }
   }
 
-  void operator()(cas::scalar_named_expression const &v) override {
+  void operator()(tenscas::scalar_named_expression const &v) override {
     // Inline the body — named-expression is a documentation wrapper.
     m_result = apply(v.expr());
   }
 
   // ─── Comparisons — emit C++ operator, cast to indicator double ───
   //
-  // numsim-cas comparison nodes evaluate to 1.0 / 0.0 (per scalar_ne.h);
+  // TensCAS comparison nodes evaluate to 1.0 / 0.0 (per scalar_ne.h);
   // emit `static_cast<double>(lhs OP rhs)` to preserve that semantics.
 
 #define NUMSIM_CODEGEN_SCALAR_CMP(T, OP)                                       \
-  void operator()(cas::T const &v) override {                                  \
+  void operator()(tenscas::T const &v) override {                                  \
     auto lhs = apply(v.expr_lhs());                                            \
     auto rhs = apply(v.expr_rhs());                                            \
     m_result = register_temp("static_cast<double>(" + wrap_if_compound(lhs) +  \
@@ -282,19 +310,19 @@ public:
 
   // ─── Piecewise nodes ─────────────────────────────────────────────
 
-  void operator()(cas::scalar_max const &v) override {
+  void operator()(tenscas::scalar_max const &v) override {
     auto lhs = apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
     m_result = register_temp("std::max(" + lhs + ", " + rhs + ")");
   }
 
-  void operator()(cas::scalar_min const &v) override {
+  void operator()(tenscas::scalar_min const &v) override {
     auto lhs = apply(v.expr_lhs());
     auto rhs = apply(v.expr_rhs());
     m_result = register_temp("std::min(" + lhs + ", " + rhs + ")");
   }
 
-  void operator()(cas::scalar_if_then_else const &v) override {
+  void operator()(tenscas::scalar_if_then_else const &v) override {
     auto cond = apply(v.expr_cond());
     auto then_branch = apply(v.expr_then());
     auto else_branch = apply(v.expr_else());

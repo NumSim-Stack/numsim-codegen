@@ -14,7 +14,7 @@
 //
 // This is the same material as the hand-written St. Venant–Kirchhoff example —
 // the e2e checks the derived S against that closed form — but here the stress
-// and tangent fall out of `cas::diff` of ψ, the AceGen "differentiate the
+// and tangent fall out of `tenscas::diff` of ψ, the AceGen "differentiate the
 // potential" paradigm.
 //
 // STRESS/STRAIN MEASURE: (S, Green–Lagrange E), 2nd Piola–Kirchhoff conjugate
@@ -29,16 +29,16 @@
 
 #include <numsim_codegen/recipe.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_functions.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_functions.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
 
 namespace numsim::codegen::examples {
 
 inline ConstitutiveModel make_svk_from_energy() {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
 
   ConstitutiveModel model("SvkFromEnergy");
 
@@ -66,7 +66,7 @@ inline ConstitutiveModel make_svk_from_energy() {
 //   S = ∂ψ/∂E = λ tr(E) I + 2μ E + 4c (E:E) E      (cubic in E)
 //   dS/dE = ∂²ψ/∂E²                                 (non-constant)
 inline ConstitutiveModel make_nonlinear_from_energy() {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
 
   ConstitutiveModel model("NonlinearFromEnergy");
 
@@ -92,7 +92,7 @@ inline ConstitutiveModel make_nonlinear_from_energy() {
 //
 //   ψ = ½μ (F:F) + c (F:F)²   →   P = ∂ψ/∂F,   dP/dF = ∂²ψ/∂F²  (minor-asymmetric)
 inline ConstitutiveModel make_nonsymmetric_from_energy() {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
 
   ConstitutiveModel model("NonsymmetricFromEnergy");
 

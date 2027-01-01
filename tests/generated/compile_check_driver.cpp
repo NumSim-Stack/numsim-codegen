@@ -74,7 +74,7 @@ TEST(CompileCheckGenerated, AdaptorArgumentsAvoidCopy) {
 }
 
 // End-to-end check that `LocalJacobianPass` emits a numerically-correct
-// Jacobian via `cas::diff`. Substring-matching in
+// Jacobian via `tenscas::diff`. Substring-matching in
 // `tests/LocalJacobianTest.cpp` cannot catch a regression that emits a
 // plausible-but-wrong expression — this test compiles + calls the
 // generated hardening function and verifies both the residual and the
@@ -107,7 +107,7 @@ TEST(CompileCheckGenerated, HardeningResidualAndJacobianAreNumericallyCorrect) {
 }
 
 TEST(CompileCheckGenerated, HardeningJacobianIndependentOfAlphaOld) {
-  // PR #71 round-1 #2 invariant: cas::diff must treat the `alpha_old`
+  // PR #71 round-1 #2 invariant: tenscas::diff must treat the `alpha_old`
   // leaf as independent of `alpha`. The Jacobian must be unchanged
   // when alpha_old varies (only the residual changes).
   double const K = 3.0;
@@ -367,10 +367,10 @@ TEST(CompileCheckGenerated, TensorToScalarOutputsOnZeroStrain) {
 }
 
 // Verification spine (numsim-codegen#90, item 1). SCOPE: this verifies the
-// EXPLICIT tangent term ∂σ/∂ε (= cas::diff(tensor,tensor)) only. TangentCheck
+// EXPLICIT tangent term ∂σ/∂ε (= tenscas::diff(tensor,tensor)) only. TangentCheck
 // has no state variable / no local Newton, so the strain-coupled implicit
 // correction (∂σ/∂x·dx/dε) — the genuinely risky path, still gated on
-// numsim-cas#275 and not yet emitted — is structurally absent and NOT verified
+// TensCAS#275 and not yet emitted — is structurally absent and NOT verified
 // here. The reusable artifact is `NumericalTangentVerifier`; coupled-tangent FD
 // coverage is a later #90 item. Within that scope this is the first NUMERICAL
 // tangent check (prior tests were structural — they only asserted the emitted

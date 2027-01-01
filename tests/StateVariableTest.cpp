@@ -23,9 +23,9 @@
 // comment for the ODR rationale (PR #66 round-3 review #7).
 #include "internal/state_variable_alignment_access.h"
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
 
 #include <gtest/gtest.h>
 
@@ -37,7 +37,7 @@ namespace numsim::codegen {
 
 TEST(StateVariable, AddScalarReturnsCurrentAndPreviousHandles) {
   ConstitutiveModel model("J2Trial");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto alpha = model.add_scalar_state_variable("alpha", zero,
                                                "equivalent plastic strain");
 
@@ -51,7 +51,7 @@ TEST(StateVariable, AddScalarReturnsCurrentAndPreviousHandles) {
 
 TEST(StateVariable, AddScalarRegistersBothSymbolsInModel) {
   ConstitutiveModel model("M");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   model.add_scalar_state_variable("alpha", zero);
 
   // symbols() now contains alpha + alpha_old.
@@ -70,7 +70,7 @@ TEST(StateVariable, AddScalarRegistersBothSymbolsInModel) {
 
 TEST(StateVariable, ScalarStateVarAppearsInScalarSymbolMap) {
   ConstitutiveModel model("M");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   model.add_scalar_state_variable("alpha", zero);
 
   // Both alpha and alpha_old must be in the scalar symbol map so the
@@ -84,7 +84,7 @@ TEST(StateVariable, ScalarStateVarAppearsInScalarSymbolMap) {
 
 TEST(StateVariable, AddTensorReturnsCurrentAndPreviousHandles) {
   ConstitutiveModel model("Damage");
-  auto eps_p_init = cas::make_expression<cas::tensor_zero>(3, 2);
+  auto eps_p_init = tenscas::make_expression<tenscas::tensor_zero>(3, 2);
   auto eps_p =
       model.add_tensor_state_variable("eps_p", 3, 2, eps_p_init,
                                       "plastic strain tensor");
@@ -96,7 +96,7 @@ TEST(StateVariable, AddTensorReturnsCurrentAndPreviousHandles) {
 
 TEST(StateVariable, AddTensorRegistersBothSymbolsAndPreservesRank) {
   ConstitutiveModel model("M");
-  auto init = cas::make_expression<cas::tensor_zero>(3, 2);
+  auto init = tenscas::make_expression<tenscas::tensor_zero>(3, 2);
   model.add_tensor_state_variable("eps_p", 3, 2, init);
 
   ASSERT_EQ(model.symbols().size(), 2u);
@@ -112,8 +112,8 @@ TEST(StateVariable, AddTensorRegistersBothSymbolsAndPreservesRank) {
 
 TEST(StateVariable, StateVariablesAccessorExposesDeclarations) {
   ConstitutiveModel model("M");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
-  auto init = cas::make_expression<cas::tensor_zero>(3, 2);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
+  auto init = tenscas::make_expression<tenscas::tensor_zero>(3, 2);
 
   model.add_scalar_state_variable("alpha", zero, "scalar SV");
   model.add_tensor_state_variable("eps_p", 3, 2, init, "tensor SV");
@@ -136,7 +136,7 @@ TEST(StateVariable, EmptyRecipeHasNoStateVariables) {
 
 TEST(StateVariable, RecipeViewDelegatesStateVariables) {
   ConstitutiveModel model("M");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   model.add_scalar_state_variable("alpha", zero);
 
   RecipeView view(model);
@@ -152,7 +152,7 @@ TEST(StateVariable, SymbolValidationPassDiscoversStateVarSymbols) {
   // consume this for expression rewrites (e.g. TimeIntegrationPass
   // lowering Dt(α) → (α − α_old) / dt needs to resolve both names).
   ConstitutiveModel model("M");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   model.add_scalar_state_variable("alpha", zero);
 
   PassContext pctx{RecipeView{model}, CodeGenContext{}, std::nullopt, {}};
@@ -164,7 +164,7 @@ TEST(StateVariable, SymbolValidationPassDiscoversStateVarSymbols) {
 
 TEST(StateVariable, FindTensorSymbolResolvesTensorStateVarBothHandles) {
   ConstitutiveModel model("M");
-  auto init = cas::make_expression<cas::tensor_zero>(3, 2);
+  auto init = tenscas::make_expression<tenscas::tensor_zero>(3, 2);
   model.add_tensor_state_variable("eps_p", 3, 2, init);
 
   PassContext pctx{RecipeView{model}, CodeGenContext{}, std::nullopt, {}};
@@ -183,7 +183,7 @@ TEST(StateVariable, FindTensorSymbolResolvesTensorStateVarBothHandles) {
 
 TEST(StateVariable, DuplicateScalarStateVarNameThrows) {
   ConstitutiveModel model("M");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   model.add_scalar_state_variable("alpha", zero);
 
   try {
@@ -201,7 +201,7 @@ TEST(StateVariable, InputThenStateVarWithOldCollisionThrows) {
   // for `alpha` would auto-generate the same `alpha_old` symbol.
   ConstitutiveModel model("M");
   model.add_scalar_input("alpha_old");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
 
   try {
     model.add_scalar_state_variable("alpha", zero);
@@ -217,7 +217,7 @@ TEST(StateVariable, StateVarThenInputWithOldCollisionThrows) {
   // Reverse order of the previous test: declare state var first,
   // then try to add an input with the reserved `_old` suffix.
   ConstitutiveModel model("M");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   model.add_scalar_state_variable("alpha", zero);
 
   try {
@@ -244,7 +244,7 @@ TEST(StateVariable, StateVarsOnlyNoOutputsRecipeBuilds) {
   // and emit (the compute function will be a no-op body with state-var
   // arguments — fine until Phase 2.2's lowering populates the body).
   ConstitutiveModel model("StateOnly");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   model.add_scalar_state_variable("alpha", zero);
   EXPECT_NO_THROW(model.validate());
   EXPECT_NO_THROW([[maybe_unused]] auto const discarded = model.emit_compute_function());
@@ -258,7 +258,7 @@ TEST(StateVariable, MixedInputAndStateVarInOutput) {
   ConstitutiveModel model("HardeningWithStrain");
   auto eps = model.add_scalar_input("eps");
   auto K = model.add_parameter("K", 1.0);
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto alpha = model.add_scalar_state_variable("alpha", zero);
 
   // sigma = K * (eps + alpha.current) — uses input + parameter +
@@ -274,7 +274,7 @@ TEST(StateVariable, StoresSymbolIndicesForLowering) {
   // and `old_symbol_idx`. Phase 2.2's TimeIntegrationPass uses these
   // instead of re-deriving via `name + state_variable_old_suffix`.
   ConstitutiveModel model("M");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   model.add_scalar_state_variable("alpha", zero);
 
   ASSERT_EQ(model.state_variables().size(), 1u);
@@ -296,7 +296,7 @@ TEST(StateVariable, StateVarUsableInOutputExpression) {
   // undeclared-symbol error from SymbolValidationPass).
   ConstitutiveModel model("Hardening");
   auto K = model.add_parameter("K", 1.0, "hardening modulus");
-  auto zero = cas::make_expression<cas::scalar_constant>(0.0);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.0);
   auto alpha = model.add_scalar_state_variable("alpha", zero);
 
   // sigma_y = K * alpha (linear hardening on the current step's alpha)
@@ -333,8 +333,8 @@ TEST(StateVariablePhase22Prep, AlignmentInvariantValidatesScalarAndTensor) {
   [[maybe_unused]] auto K = model.add_parameter("K", 1.0);
   [[maybe_unused]] auto const eps_v = model.add_scalar_input("eps_v");
   [[maybe_unused]] auto alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
-  auto eps_p_init = cas::make_expression<cas::tensor_zero>(3, 2);
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
+  auto eps_p_init = tenscas::make_expression<tenscas::tensor_zero>(3, 2);
   [[maybe_unused]] auto const eps_p =
       model.add_tensor_state_variable("eps_p", 3, 2, eps_p_init);
 
@@ -404,7 +404,7 @@ TEST(StateVariablePhase22Prep, SymbolValidationPassAdvertisesStateVarTags) {
   {
     ConstitutiveModel hardening("H");
     [[maybe_unused]] auto const alpha = hardening.add_scalar_state_variable(
-        "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+        "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
     PassContext pctx{RecipeView{hardening}, CodeGenContext{},
                      std::nullopt, {}};
     SymbolValidationPass pass;
@@ -424,7 +424,7 @@ TEST(StateVariablePhase22Prep, SymbolValidationPassAdvertisesStateVarTags) {
 
     ConstitutiveModel with_sv("S");
     [[maybe_unused]] auto const alpha = with_sv.add_scalar_state_variable(
-        "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+        "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
     ConstitutiveModel pure("P");
     [[maybe_unused]] auto const k = pure.add_parameter("k", 1.0);
 
@@ -475,8 +475,8 @@ TEST(StateVariablePhase22Prep, FindStateVariableByName) {
   // a name to its StateVariable record. Returns nullptr on miss.
   ConstitutiveModel model("M");
   [[maybe_unused]] auto const alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
-  auto eps_p_init = cas::make_expression<cas::tensor_zero>(3, 2);
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
+  auto eps_p_init = tenscas::make_expression<tenscas::tensor_zero>(3, 2);
   [[maybe_unused]] auto const eps_p =
       model.add_tensor_state_variable("eps_p", 3, 2, eps_p_init);
 
@@ -527,7 +527,7 @@ TEST(StateVariablePhase22Prep, AlignmentDetectsCorruptionOutOfBoundsIdx) {
   // fires (round-2 #8).
   ConstitutiveModel model("M");
   [[maybe_unused]] auto const alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   sv_align_poison::poison_state_var_current_idx(model, 0, 999);
   try {
     model.validate();
@@ -546,7 +546,7 @@ TEST(StateVariablePhase22Prep, AlignmentDetectsCorruptionOutOfBoundsIdx) {
 TEST(StateVariablePhase22Prep, AlignmentDetectsCorruptionRenamedSymbol) {
   ConstitutiveModel model("M");
   [[maybe_unused]] auto const alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   auto const cur_idx = model.state_variables()[0].current_symbol_idx;
   sv_align_poison::poison_symbol_name(model, cur_idx, "beta");
   try {
@@ -566,7 +566,7 @@ TEST(StateVariablePhase22Prep, AlignmentDetectsCorruptionRenamedSymbol) {
 TEST(StateVariablePhase22Prep, AlignmentDetectsCorruptionWrongCategory) {
   ConstitutiveModel model("M");
   [[maybe_unused]] auto const alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   auto const cur_idx = model.state_variables()[0].current_symbol_idx;
   sv_align_poison::poison_symbol_category(model, cur_idx,
                                  SymbolDecl::Category::Input);
@@ -589,7 +589,7 @@ TEST(StateVariablePhase22Prep, AlignmentDetectsCorruptionWrongCategory) {
 TEST(StateVariablePhase22Prep, AlignmentDetectsCorruptionWrongKind) {
   ConstitutiveModel model("M");
   [[maybe_unused]] auto const alpha = model.add_scalar_state_variable(
-      "alpha", cas::make_expression<cas::scalar_constant>(0.0));
+      "alpha", tenscas::make_expression<tenscas::scalar_constant>(0.0));
   auto const cur_idx = model.state_variables()[0].current_symbol_idx;
   sv_align_poison::poison_symbol_kind(model, cur_idx, SymbolDecl::Kind::Tensor);
   try {
@@ -611,7 +611,7 @@ TEST(StateVariablePhase22Prep, AlignmentDetectsCorruptionWrongKind) {
 
 TEST(StateVariablePhase22Prep, AlignmentDetectsCorruptionWrongDim) {
   ConstitutiveModel model("M");
-  auto eps_p_init = cas::make_expression<cas::tensor_zero>(3, 2);
+  auto eps_p_init = tenscas::make_expression<tenscas::tensor_zero>(3, 2);
   [[maybe_unused]] auto const eps_p =
       model.add_tensor_state_variable("eps_p", 3, 2, eps_p_init);
   auto const cur_idx = model.state_variables()[0].current_symbol_idx;

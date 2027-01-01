@@ -10,7 +10,7 @@
 Lower the CAS **spectral node set** to generated tmech C++ so finite-strain,
 spectrally-defined constitutive models (`log(A)`, `sqrt(A)`, `exp(A)` of a
 symmetric tensor and their derivatives to arbitrary order) generate as MOOSE
-and standalone materials. This is the codegen half of numsim-cas #326 (the
+and standalone materials. This is the codegen half of TensCAS #326 (the
 symbolic spectral tangent + divided-difference primitive).
 
 **Acceptance:** a Hencky (log-strain) elasticity material — `σ = ℂ : log(b)` /
@@ -36,7 +36,7 @@ at ~100 deformation states, **including coalesced eigenvalues** (undeformed
   silent wrong output.
 
 ### What already lowers (so is NOT in scope)
-The differentiated tangent numsim-cas emits is
+The differentiated tangent TensCAS emits is
 `I : Σ_{i,j} ½·dd_f[i,j](A)·(otimesu(E_i,E_j)+otimesl(E_i,E_j))`. Of that tree:
 - `otimesu`/`otimesl` → `outer_product_wrapper` — **already emitted**
   (`tensor_code_emit.h:286`, `→ tmech::outer_product<seq,seq>`).
@@ -119,7 +119,7 @@ runtime evaluator bit-for-bit. Silent-cap rule: if a model hits an unsupported
 ---
 
 ## Gating dependencies
-- **numsim-cas #326 merged** (the dd node + symbolic tangent + facade). On the
+- **TensCAS #326 merged** (the dd node + symbolic tangent + facade). On the
   `326-isotropic-node` branch now; CI green. Bump the codegen CAS pin to the
   merge commit before starting.
 - No new CAS upstream work — verified: every node in the emitted tangent is
@@ -141,10 +141,10 @@ runtime evaluator bit-for-bit. Silent-cap rule: if a model hits an unsupported
    `dd_log[i,j]` distinct + coincident + triple, vs `confluent_dd`.
 5. **End-to-end Hencky material** — generate, compile, FD-verify stress +
    consistent tangent at ~100 states incl. `b=I`. The acceptance gate. Wire the
-   CMAME case-study comparison harness (numsim-cas+codegen vs AceGen) here.
+   CMAME case-study comparison harness (TensCAS+codegen vs AceGen) here.
 
-## Parser surface (numsim-cas — separate follow-up, not this branch)
-Grounded in a source audit of `src/numsim_cas/parser/` (PEGTL grammar → actions
+## Parser surface (TensCAS — separate follow-up, not this branch)
+Grounded in a source audit of `src/numsim_tenscas/parser/` (PEGTL grammar → actions
 → a name→dispatch `function_registry`; `parsed_expression` is
 `variant<scalar, tensor, tensor_to_scalar>`).
 
@@ -189,13 +189,13 @@ codegen and differentiation reach them without the parser.
 - Non-symmetric argument spectral (all constitutive use is `sym`).
 - dim-2 plane-strain spectral (dim-3 first; dim-2 is a trivial follow-up).
 - The MOOSE demo material *project wiring* (separate repo task once #5 lands).
-- **Parser work itself** — lives in numsim-cas, tracked above as a follow-up;
+- **Parser work itself** — lives in TensCAS, tracked above as a follow-up;
   not gated by and does not gate the codegen handlers on this branch.
 
 ## Risks / watch-items
 - **Sort stability at coalescence:** the perm of equal eigenvalues is arbitrary,
   but the *value* tangent is perm-invariant there (this is exactly the
-  `LogTangentCoincidentClosedForm` lesson from cas #326 — validate against the
+  `LogTangentCoincidentClosedForm` lesson from TensCAS#326 — validate against the
   invariant-projector closed form, **not** FD, at exact degeneracy).
 - **Repeated decompositions across outputs:** ensure the cache survives across
   the stress and tangent emission passes (same `CodeGenContext` lifetime) so `A`

@@ -1,7 +1,7 @@
 #ifndef NUMSIM_CODEGEN_PHYSICS_IR_MATERIAL_H
 #define NUMSIM_CODEGEN_PHYSICS_IR_MATERIAL_H
 
-#include <numsim_cas/numsim_cas.h>
+#include <numsim_tenscas/numsim_tenscas.h>
 
 #include <array>
 #include <compare>
@@ -21,9 +21,9 @@ struct symbol_id {
   auto operator<=>(symbol_id const &) const = default;
 };
 
-using scalar = cas::expression_holder<cas::scalar_expression>;
-using tensor = cas::expression_holder<cas::tensor_expression>;
-using potential = cas::expression_holder<cas::tensor_to_scalar_expression>;
+using scalar = tenscas::expression_holder<tenscas::scalar_expression>;
+using tensor = tenscas::expression_holder<tenscas::tensor_expression>;
+using potential = tenscas::expression_holder<tenscas::tensor_to_scalar_expression>;
 using expression = std::variant<scalar, tensor, potential>;
 
 // SI exponents (kg, m, s, A, K, mol, cd). Absence means unspecified.

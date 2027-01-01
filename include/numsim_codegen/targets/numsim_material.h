@@ -17,7 +17,7 @@ namespace numsim::codegen {
 // First increment scope: a recipe with exactly ONE scalar state variable and
 // ONE scalar evolution equation `dx/dt = f(x, params)`. Emits a rate-function
 // material conforming to the `rk_integrator` contract — `rate` (= f) and
-// `rate_derivative` (= ∂f/∂x, via cas::diff) as Local-edge properties, reading
+// `rate_derivative` (= ∂f/∂x, via tenscas::diff) as Local-edge properties, reading
 // `x` from the integrator's `state`. The compute() body is filled by the
 // existing scalar code emitter; this target adds only the material boilerplate
 // + property/parameter mapping + a JSON config. Anything this increment does

@@ -6,20 +6,20 @@
 //
 // `add_algorithmic_tangent(name, of_output, wrt_input)` requests it; the
 // AlgorithmicTangentPass synthesises it as a rank-4 tensor output via
-// `cas::diff(tensor, tensor)` — no upstream dependency. (The strain-coupled
+// `tenscas::diff(tensor, tensor)` — no upstream dependency. (The strain-coupled
 // case, where σ depends on a solved internal variable, additionally needs
-// numsim-cas#275's diff(tensor, scalar); see the pass header.)
+// TensCAS#275's diff(tensor, scalar); see the pass header.)
 
 #include <numsim_codegen/numsim_codegen.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
 
 #include <iostream>
 
 int main() {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   ConstitutiveModel model("ElasticTangent");

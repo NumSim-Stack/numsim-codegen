@@ -1,4 +1,4 @@
-// The numbers a law computes, judged on what numsim-cas makes of it: constants
+// The numbers a law computes, judged on what TensCAS makes of it: constants
 // it merges, divisors it keeps, and what the derivatives add.
 #include "matlaw_test.h"
 
@@ -43,9 +43,9 @@ std::string generate(std::string const &body) {
 
 } // namespace
 
-// Constants that only numsim-cas brings together, and functions of numbers
+// Constants that only TensCAS brings together, and functions of numbers
 // outside their domain.
-TEST(MatlawValues, ConstantsAsNumsimCasComputesThem) {
+TEST(MatlawValues, ConstantsAsTensCASComputesThem) {
   expect_refused("energy = tr(F)*exp(709)*exp(709)\n", "non-finite-constant", 4);
   expect_refused("let a = tr(F) - tr(F) + 1000\nenergy = tr(F) + exp(a)\n",
                  "non-finite-constant", 5);
@@ -72,7 +72,7 @@ TEST(MatlawValues, ConstantsAsNumsimCasComputesThem) {
 }
 
 // A divisor or the argument of a logarithm that is zero whatever F is, also
-// when numsim-cas does not see it: they are evaluated at integer-valued F,
+// when TensCAS does not see it: they are evaluated at integer-valued F,
 // where such an expression comes out as exactly 0.
 TEST(MatlawValues, ZeroWhateverFIs) {
   expect_refused("energy = tr(F)/tr(skew(F))\n", "division-by-zero", 4);
@@ -146,7 +146,9 @@ TEST(MatlawValues, DerivativesHaveFiniteConstants) {
             "non-finite-constant"},
            {"energy = tr(F) + pow(tr(identity_tensor(3, 2)) - 5, det(F))\n",
             "non-finite-constant"},
-           {"energy = 1e308*dot(F)\n", "non-finite-constant"}}) {
+           {"energy = 1e308*dot(F)\n", "non-finite-constant"},
+           {"energy = tr(F)^1e200 + exp(1e200*tr(F)) + 1e308*det(F)^3\n",
+            "non-finite-constant"}}) {
     SCOPED_TRACE(body);
     auto const r = parse_matlaw(with_body(std::string(body)), "doc.matlaw");
     ASSERT_TRUE(r.ok());
@@ -182,16 +184,16 @@ TEST(MatlawValues, ZeroSkewTraceDoesNotChangeDerivedStressAndTangent) {
   ASSERT_EQ(zero_term_model.model->tensor_symbol_map().size(), 1u);
   ASSERT_EQ(baseline_model.model->tensor_symbol_map().front().first, input_name);
   ASSERT_EQ(zero_term_model.model->tensor_symbol_map().front().first, input_name);
-  using tensor_h = cas::expression_holder<cas::tensor_expression>;
+  using tensor_h = tenscas::expression_holder<tenscas::tensor_expression>;
   auto const baseline_stress =
       std::get<tensor_h>(baseline_model.model->outputs()[1].expr);
   auto const zero_term_stress =
       std::get<tensor_h>(zero_term_model.model->outputs()[1].expr);
   EXPECT_TRUE(baseline_stress == zero_term_stress);
   EXPECT_TRUE(
-      cas::diff(baseline_stress,
+      tenscas::diff(baseline_stress,
                 baseline_model.model->tensor_symbol_map().front().second) ==
-      cas::diff(zero_term_stress,
+      tenscas::diff(zero_term_stress,
                 zero_term_model.model->tensor_symbol_map().front().second));
   EXPECT_FALSE(NumSimMaterialTarget{}.emit(*zero_term_model.model).empty());
 }
@@ -227,7 +229,9 @@ TEST(MatlawValues, WhatPassesHasFiniteNumbers) {
         "energy = tr(F) + log(tr(identity_tensor(3, 2)) - 2)\n",
         "energy = tr(F)*tr(identity_tensor(3, 2))^600\n",
         "parameter p = 1\nenergy = tr(F)/p + asin(p/2)*det(F)\n",
-        "energy = tr(F)^1e200 + exp(1e200*tr(F)) + 1e308*det(F)^3\n",
+        // The large primal terms can overflow for some inputs, but the
+        // coefficients folded into their derivatives must remain finite.
+        "energy = tr(F)^1e150 + exp(1e150*tr(F)) + 1e300*det(F)^3\n",
         // At the larger probes the power swallows the small term.
         "let q0 = 2 - pow(2*det(F), 6) - (3 - tr(F))\n"
         "let q1 = dot_product(F, [1, 2], sym(F), [2, 1]) - q0\n"

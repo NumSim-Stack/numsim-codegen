@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <utility>
 
 TEST(SpectralE2E, GeneratedMatchesEvaluator) {
@@ -127,4 +128,37 @@ TEST(SpectralE2E,
       EXPECT_NEAR(value, expected, 1e-12);
     }
   }
+}
+
+
+TEST(SpectralE2E, UndefinedGuardDoesNotEvaluateSingularInverse) {
+  using Tensor = tmech::tensor<double, 3, 2>;
+  Tensor const zero{};
+  Tensor const identity{1, 0, 0, 0, 1, 0, 0, 0, 1};
+  double const subnormal = std::numeric_limits<double>::denorm_min();
+  Tensor const edge{subnormal, 0, 0, 0, 1, 0, 0, 0, 1};
+  for (Tensor const &argument : {zero, edge}) {
+    auto const result = spectral_check::guarded_inverse(zero, argument);
+    for (std::size_t i = 0; i < 9; ++i)
+      EXPECT_TRUE(std::isnan(result.raw_data()[i]));
+  }
+  auto const valid = spectral_check::guarded_inverse(identity, identity);
+  EXPECT_TRUE(tmech::almost_equal(valid, tmech::eval(3.0 * identity), 1e-12));
+}
+
+
+TEST(SpectralE2E, MatrixPowerMatchesIntegerAndSingularSemantics) {
+  using Tensor = tmech::tensor<double, 3, 2>;
+  auto const &power = spectral_check::matrix_power;
+  Tensor const diagonal{2, 0, 0, 0, 3, 0, 0, 0, 4};
+  Tensor const id{1, 0, 0, 0, 1, 0, 0, 0, 1};
+  Tensor const inverse_square{0.25, 0, 0, 0, 1.0 / 9.0, 0, 0, 0, 0.0625};
+  EXPECT_TRUE(tmech::almost_equal(power(diagonal, 0), id, 1e-12));
+  EXPECT_TRUE(tmech::almost_equal(power(diagonal, -2), inverse_square, 1e-12));
+  EXPECT_THROW(power(diagonal, 0.5), std::domain_error);
+
+  Tensor const tiny{1e-100, 0, 0, 0, 1e-100, 0, 0, 0, 1e-100};
+  auto const undefined = power(tiny, -2);
+  for (std::size_t i = 0; i < 9; ++i)
+    EXPECT_TRUE(std::isnan(undefined.raw_data()[i]));
 }

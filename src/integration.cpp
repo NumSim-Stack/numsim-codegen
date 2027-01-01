@@ -1,5 +1,5 @@
-#include <numsim_cas/scalar/scalar_assume.h>
-#include <numsim_cas/scalar/visitors/scalar_rebuild_visitor.h>
+#include <numsim_tenscas/scalar/scalar_assume.h>
+#include <numsim_tenscas/scalar/visitors/scalar_rebuild_visitor.h>
 #include <numsim_codegen/physics_ir/integration.h>
 
 #include <algorithm>
@@ -22,7 +22,7 @@ namespace {
 // the registered CAS holders, including inside residuals and updates.
 void validate_expressions(material_instance const &i) {
   auto const &m = i.model;
-  LeafCollector leaves([&](cas::tensor const &t) {
+  LeafCollector leaves([&](tenscas::tensor const &t) {
     for (auto const &[name, x] : m.tensor_symbol_map())
       if (name == t.name() && &x.get() == &t)
         return;
@@ -77,10 +77,10 @@ void validate_inputs(material_instance const &i) {
       auto const &space = t->get().space();
       if (!d.dim || !d.rank ||
           (space &&
-           (!std::holds_alternative<cas::AnyTraceTag>(space->trace) ||
+           (!std::holds_alternative<tenscas::AnyTraceTag>(space->trace) ||
             !(d.symmetric
-                  ? std::holds_alternative<cas::Symmetric>(space->perm)
-                  : std::holds_alternative<cas::General>(space->perm)))))
+                  ? std::holds_alternative<tenscas::Symmetric>(space->perm)
+                  : std::holds_alternative<tenscas::General>(space->perm)))))
         reject(i, "unsupported tensor space for " + s.name);
     }
     if (!seen.insert(d.name).second)
@@ -90,27 +90,27 @@ void validate_inputs(material_instance const &i) {
 
 // CAS rebuild walks nested calls too. Explicit switching requires event
 // localization, which is outside the smooth scalar method.
-struct smooth_rate final : cas::scalar_rebuild_visitor {
-  using cas::scalar_rebuild_visitor::operator();
+struct smooth_rate final : tenscas::scalar_rebuild_visitor {
+  using tenscas::scalar_rebuild_visitor::operator();
   void stop() {
     throw std::invalid_argument("forward Euler requires a smooth rate");
   }
-  void operator()(cas::scalar_pow const &v) override {
-    if (cas::is_constant_zero(v.expr_lhs()) && cas::is_negative(v.expr_rhs()))
+  void operator()(tenscas::scalar_pow const &v) override {
+    if (tenscas::is_constant_zero(v.expr_lhs()) && tenscas::is_negative(v.expr_rhs()))
       throw std::invalid_argument("division by zero in forward Euler rate");
-    cas::scalar_rebuild_visitor::operator()(v);
+    tenscas::scalar_rebuild_visitor::operator()(v);
   }
-  void operator()(cas::scalar_if_then_else const &) override { stop(); }
-  void operator()(cas::scalar_abs const &) override { stop(); }
-  void operator()(cas::scalar_sign const &) override { stop(); }
-  void operator()(cas::scalar_max const &) override { stop(); }
-  void operator()(cas::scalar_min const &) override { stop(); }
-  void operator()(cas::scalar_eq const &) override { stop(); }
-  void operator()(cas::scalar_ne const &) override { stop(); }
-  void operator()(cas::scalar_lt const &) override { stop(); }
-  void operator()(cas::scalar_gt const &) override { stop(); }
-  void operator()(cas::scalar_le const &) override { stop(); }
-  void operator()(cas::scalar_ge const &) override { stop(); }
+  void operator()(tenscas::scalar_if_then_else const &) override { stop(); }
+  void operator()(tenscas::scalar_abs const &) override { stop(); }
+  void operator()(tenscas::scalar_sign const &) override { stop(); }
+  void operator()(tenscas::scalar_max const &) override { stop(); }
+  void operator()(tenscas::scalar_min const &) override { stop(); }
+  void operator()(tenscas::scalar_eq const &) override { stop(); }
+  void operator()(tenscas::scalar_ne const &) override { stop(); }
+  void operator()(tenscas::scalar_lt const &) override { stop(); }
+  void operator()(tenscas::scalar_gt const &) override { stop(); }
+  void operator()(tenscas::scalar_le const &) override { stop(); }
+  void operator()(tenscas::scalar_ge const &) override { stop(); }
 };
 
 using methods = std::map<std::string, std::string>;
@@ -177,7 +177,7 @@ scalar forward_step(material_instance const &i, EvolutionEquation const &eq) {
   collector.collect_scalar(rate);
   for (auto const &sv : m.state_variables()) {
     if (collector.scalar_names().contains(sv.name))
-      rate = cas::substitute(rate, symbol(sv.name),
+      rate = tenscas::substitute(rate, symbol(sv.name),
                              symbol(m.symbols()[sv.old_symbol_idx].name));
   }
   // Substitution can make a denominator identically zero, e.g. q-old(q).

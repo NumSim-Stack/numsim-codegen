@@ -21,7 +21,7 @@ TEST(StatefulParity, RelaxationMatchesHandwrittenEulerKernels) {
   auto strain = model.add_scalar_input("strain");
   auto tau = model.add_parameter("tau", 2.);
   auto stiffness = model.add_parameter("E", 10.);
-  auto initial = cas::make_expression<cas::scalar_constant>(0.125);
+  auto initial = tenscas::make_expression<tenscas::scalar_constant>(0.125);
   auto q = model.add_scalar_state_variable("q", initial);
   model.add_scalar_evolution_equation(q, (strain - q.current) / tau);
   model.add_output("stress", stiffness * (strain - q.current));
@@ -58,8 +58,8 @@ TEST(StatefulParity, CommittedStateDoesNotCoupleRateSchemes) {
   ConstitutiveModel model("Coupled");
   auto strain = model.add_scalar_input("strain");
   auto tau = model.add_parameter("tau", 2.);
-  auto initial = cas::make_expression<cas::scalar_constant>(0.125);
-  auto zero = cas::make_expression<cas::scalar_constant>(0.);
+  auto initial = tenscas::make_expression<tenscas::scalar_constant>(0.125);
+  auto zero = tenscas::make_expression<tenscas::scalar_constant>(0.);
   auto q = model.add_scalar_state_variable("q", initial);
   auto r = model.add_scalar_state_variable("r", zero);
   auto s = model.add_scalar_state_variable("s", zero);

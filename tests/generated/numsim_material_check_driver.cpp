@@ -212,7 +212,7 @@ TEST(NumSimMaterialEndToEnd, NonlinearRK4ConvergesToClosedForm) {
       T{0.5}, 1e-6);
 }
 
-// Verifies cas::diff produced a NON-constant derivative: at α=3, rate = K·9,
+// Verifies tenscas::diff produced a NON-constant derivative: at α=3, rate = K·9,
 // rate_derivative = 2·K·3 — distinct values, so a constant/swapped derivative
 // is caught.
 TEST(NumSimMaterialEndToEnd, NonlinearEmittedValuesAreCorrect) {
@@ -974,7 +974,7 @@ TEST(NumSimMaterialEndToEnd, ResidualReturnMapRootAtZeroKeepsCouplingTerm) {
 
 // Same J2 golden with NONLINEAR isotropic hardening. Now σ_y(Δγ) is nonlinear, so
 // ∂R/∂Δγ is Δγ-dependent — the emitted jacobian AND the dΔγ/dε = −∂R/∂ε/∂R/∂Δγ
-// division in the tangent both exercise cas::diff of the hardening law (exp / pow).
+// division in the tangent both exercise tenscas::diff of the hardening law (exp / pow).
 // The FD check would fail if either were wrong. Params are gentle so the
 // Newton stays well-conditioned on the plastic branch.
 static void run_nonlinear_j2_golden(

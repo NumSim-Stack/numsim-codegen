@@ -28,7 +28,7 @@ namespace numsim::codegen {
 // **Newton iteration body is out of scope.** This pass synthesises the
 // residual outputs only. Phase 3a-1's `LocalJacobianPass` (issue #70)
 // consumes the `backward_euler_residual_emitted` postcondition and adds
-// paired `<sv>_jacobian` outputs via `cas::diff`. Phase 3a-2 (issue #34)
+// paired `<sv>_jacobian` outputs via `tenscas::diff`. Phase 3a-2 (issue #34)
 // will add `LocalNewtonLoweringPass` on top to emit the actual Newton
 // iteration body once the control-flow emit infrastructure lands.
 //

@@ -2,7 +2,7 @@
 // and consistent tangent numerically. dstress/dC : δC is checked against
 // central finite differences of stress(C) where eigenvalues are DISTINCT (FD is
 // unreliable at exact coalescence — log(C±tδC) carries an ill-conditioned
-// E_i−E_j term, the cas #329 lesson), and finiteness is asserted at exact
+// E_i−E_j term, the TensCAS#329 lesson), and finiteness is asserted at exact
 // degeneracy (where the divided-difference guard must take the analytic-limit
 // branch; correctness there is validated against the evaluator in the spectral
 // e2e). The material is emitted by generate_hencky_check at build time.
@@ -70,6 +70,15 @@ TEST(HenckyE2E, TangentMatchesFDNearIdentity) {
 TEST(HenckyE2E, FiniteAtCoalescedEigenvalues) {
   expect_finite(T2{3, 1, 1, 1, 3, 1, 1, 1, 3}); // {2,2,5}
   expect_finite(T2{1, 0, 0, 0, 1, 0, 0, 0, 1}); // {1,1,1} = C=I
+}
+
+TEST(HenckyE2E, TangentIsUndefinedOutsideLogDomain) {
+  T2 const C{-1, 0, 0, 0, 2, 0, 0, 0, 3};
+  T2 sig;
+  T4 dsig;
+  HenckyHyperelastic_compute(kLambda, kMu, C, sig, dsig);
+  for (int i = 0; i < 81; ++i)
+    EXPECT_TRUE(std::isnan(dsig.raw_data()[i])) << "tangent[" << i << "]";
 }
 
 } // namespace

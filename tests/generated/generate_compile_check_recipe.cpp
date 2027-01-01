@@ -23,17 +23,17 @@
 #include <numsim_codegen/numsim_codegen.h>
 #include <numsim_codegen/physics_ir/integration.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/scalar/scalar_std.h>
-#include <numsim_cas/tensor/operators/tensor_to_scalar/tensor_to_scalar_with_tensor_mul.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
-#include <numsim_cas/tensor/tensor_std.h>
-#include <numsim_cas/tensor_to_scalar/tensor_dot.h>
-#include <numsim_cas/tensor_to_scalar/tensor_norm.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_operators.h>
-#include <numsim_cas/tensor_to_scalar/tensor_to_scalar_std.h>
-#include <numsim_cas/tensor_to_scalar/tensor_trace.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/scalar/scalar_std.h>
+#include <numsim_tenscas/tensor/operators/tensor_to_scalar/tensor_to_scalar_with_tensor_mul.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
+#include <numsim_tenscas/tensor/tensor_std.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_dot.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_norm.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_operators.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_to_scalar_std.h>
+#include <numsim_tenscas/tensor_to_scalar/tensor_trace.h>
 
 #include <fstream>
 #include <iostream>
@@ -70,7 +70,7 @@ int main(int argc, char *argv[]) {
     return 1;
   }
 
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   // ── Recipe 1: elastic compile-check (existing) ──────────────────────
@@ -88,9 +88,9 @@ int main(int argc, char *argv[]) {
   // ── Recipe 2: hardening compile-check (Phase 3a-1) ──────────────────
   //
   // Linear hardening: rate = K·α. Backward-Euler residual then
-  // discretises to `R = (α − α_old)/dt − K·α`. cas::diff produces the
+  // discretises to `R = (α − α_old)/dt − K·α`. tenscas::diff produces the
   // Jacobian `J = ∂R/∂α = 1/dt − K`. The driver evaluates both at
-  // concrete inputs to catch any cas::diff regression.
+  // concrete inputs to catch any tenscas::diff regression.
   {
     ConstitutiveModel model("HardeningCheck");
     auto K = model.add_parameter("K", 1.0);
@@ -212,15 +212,15 @@ int main(int argc, char *argv[]) {
   //
   // Nonlinear hyperelastic stress σ = 2μ·ε + c·(ε:ε)·ε, so the consistent
   // tangent dσ/dε is NON-constant (a linear σ would make FD trivially exact
-  // and test nothing). `add_algorithmic_tangent` emits dσ/dε via cas::diff.
+  // and test nothing). `add_algorithmic_tangent` emits dσ/dε via tenscas::diff.
   // SCOPE: no state variable / no local Newton, so only the EXPLICIT term
   // ∂σ/∂ε is exercised — the strain-coupled implicit correction (gated on
-  // numsim-cas#275) is absent and not verified here. See the driver test.
+  // TensCAS#275) is absent and not verified here. See the driver test.
   {
     ConstitutiveModel model("TangentCheck");
     auto mu = model.add_parameter("mu", 0.7);
     auto c = model.add_parameter("c", 1.5);
-    // roles::Strain marks eps SYMMETRIC, so cas::diff returns the minor-
+    // roles::Strain marks eps SYMMETRIC, so tenscas::diff returns the minor-
     // symmetric rank-4 identity and the tangent is minor-symmetric (C_ijkl =
     // C_ijlk) — as a stress-strain tangent must be, and as the symmetric FD
     // reference (num_diff_sym_central) expects. (A plain input would give the

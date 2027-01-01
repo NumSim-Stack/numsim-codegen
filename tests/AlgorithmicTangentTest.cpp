@@ -2,8 +2,8 @@
 //
 // These cover the consistent-tangent machinery that ships in 3b-1: the IR
 // opt-in (`add_algorithmic_tangent`), the pass plumbing/ordering, the EXPLICIT
-// tangent `∂σ/∂ε` (computed today via cas::diff(tensor,tensor) — no upstream
-// dependency), and the `∂σ/∂x` stub seam that is blocked on numsim-cas#275.
+// tangent `∂σ/∂ε` (computed today via tenscas::diff(tensor,tensor) — no upstream
+// dependency), and the `∂σ/∂x` stub seam that is blocked on TensCAS#275.
 //
 // The strain-coupled implicit correction (`∂σ/∂x · dx/dε`) is intentionally
 // NOT exercised through the pass: with the current scalar-residual Newton
@@ -13,8 +13,8 @@
 
 #include <numsim_codegen/numsim_codegen.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
 
 #include <gtest/gtest.h>
 
@@ -29,7 +29,7 @@ namespace {
 // σ = 2μ ε — a representable tensor stress. Its consistent tangent
 // dσ/dε = 2μ I⁴ˢ is strain-independent, so it is fully computable today.
 auto build_elastic_with_tangent() -> ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("ElasticTangent");
   auto mu = m.add_parameter("mu", 0.5, "Shear modulus");
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
@@ -39,7 +39,7 @@ auto build_elastic_with_tangent() -> ConstitutiveModel {
 }
 
 TEST(AlgorithmicTangent, OptInReflectsState) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   auto eps = m.add_tensor_input("eps", 3, 2);
   m.add_output("stress", eps);
@@ -58,7 +58,7 @@ TEST(AlgorithmicTangent, OptInReflectsState) {
 // validated at the API. A name with a statement separator / space / empty must
 // be rejected at request time, not injected into the generated signature.
 TEST(AlgorithmicTangent, TangentNameMustBeValidIdentifier) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Inj");
   auto mu = m.add_parameter("mu", 0.5);
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
@@ -145,7 +145,7 @@ TEST(AlgorithmicTangent, MooseWiresTangentToJacobianMult) {
 // A recipe with no tangent emits no _Jacobian_mult (regression: the wiring is
 // opt-in and doesn't leak into ordinary materials).
 TEST(AlgorithmicTangent, MooseWithoutTangentHasNoJacobianMult) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Plain");
   auto mu = m.add_parameter("mu", 0.5);
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
@@ -172,7 +172,7 @@ TEST(AlgorithmicTangent, StandaloneEmitsTangentAsPlainOutParam) {
 // invisible — a hardcoded `3` would ship green. A plane-strain (dim=2) recipe
 // must carry dim=2 through to both.
 TEST(AlgorithmicTangent, TangentDimFollowsStrainDimNotHardcoded3) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("PlaneStrain");
   auto mu = m.add_parameter("mu", 0.5);
   auto eps = m.add_tensor_input("eps", 2, 2, roles::Strain); // dim = 2
@@ -207,7 +207,7 @@ TEST(AlgorithmicTangent, TangentDimFollowsStrainDimNotHardcoded3) {
 // local-Newton state variable (the other combo tests only exercised the Layer-2
 // compute function, not MooseMaterialTarget::emit).
 TEST(AlgorithmicTangent, MooseTangentCoexistsWithLocalNewton) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("MooseNewtonTan");
   auto mu = m.add_parameter("mu", 0.5);
   auto K = m.add_parameter("K", 1.0);
@@ -230,7 +230,7 @@ TEST(AlgorithmicTangent, MooseTangentCoexistsWithLocalNewton) {
 // PR #82 review: a regular output named "Jacobian_mult" collides with the MOOSE
 // backend's hardcoded consistent-tangent member when a tangent is present.
 TEST(AlgorithmicTangent, MooseRejectsOutputNamedJacobianMultWithTangent) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("Clash");
   auto mu = m.add_parameter("mu", 0.5);
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
@@ -248,7 +248,7 @@ TEST(AlgorithmicTangent, MooseRejectsOutputNamedJacobianMultWithTangent) {
 
 // MOOSE has a single consistent-tangent slot; more than one tangent is rejected.
 TEST(AlgorithmicTangent, MooseRejectsMultipleTangents) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("MultiTan");
   auto mu = m.add_parameter("mu", 0.5);
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
@@ -301,8 +301,8 @@ TEST(AlgorithmicTangent, TangentValueIsScaledRank4IdentityDistinctFromStress) {
 }
 
 TEST(AlgorithmicTangent, ExplicitTangentEmitsWithoutStub) {
-  // σ = 2μ ε is strain-only ⇒ dσ/dε is computed via cas::diff(tensor,tensor).
-  // No ∂σ/∂x term is needed, so emit must NOT hit the numsim-cas#275 seam.
+  // σ = 2μ ε is strain-only ⇒ dσ/dε is computed via tenscas::diff(tensor,tensor).
+  // No ∂σ/∂x term is needed, so emit must NOT hit the TensCAS#275 seam.
   EXPECT_NO_THROW([[maybe_unused]] auto const discarded = build_elastic_with_tangent().emit_compute_function());
 }
 
@@ -317,7 +317,7 @@ TEST(AlgorithmicTangent, RegistersAfterValidationOnlyForElasticRecipe) {
 }
 
 TEST(AlgorithmicTangent, DuplicateTangentNameThrows) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   auto eps = m.add_tensor_input("eps", 3, 2);
   m.add_output("stress", eps);
@@ -327,7 +327,7 @@ TEST(AlgorithmicTangent, DuplicateTangentNameThrows) {
 }
 
 TEST(AlgorithmicTangent, TangentNameCollidingWithExistingOutputThrows) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   auto eps = m.add_tensor_input("eps", 3, 2);
   m.add_output("stress", eps);
@@ -337,7 +337,7 @@ TEST(AlgorithmicTangent, TangentNameCollidingWithExistingOutputThrows) {
 }
 
 TEST(AlgorithmicTangent, UnknownStressOutputThrowsAtEmit) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   auto eps = m.add_tensor_input("eps", 3, 2);
   m.add_output("stress", eps);
@@ -346,7 +346,7 @@ TEST(AlgorithmicTangent, UnknownStressOutputThrowsAtEmit) {
 }
 
 TEST(AlgorithmicTangent, ScalarStressOutputRejectedAtEmit) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   auto k = m.add_parameter("k", 1.0);
   auto eps = m.add_tensor_input("eps", 3, 2);
@@ -369,7 +369,7 @@ auto emit_error_message(ConstitutiveModel &m) -> std::string {
 }
 
 TEST(AlgorithmicTangent, UnknownStrainInputThrowsAtEmit) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   auto eps = m.add_tensor_input("eps", 3, 2);
   m.add_output("stress", eps);
@@ -385,7 +385,7 @@ TEST(AlgorithmicTangent, UnknownStrainInputThrowsAtEmit) {
 // resolve), but it is NOT a kinematic input — differentiating a consistent
 // tangent w.r.t. it is meaningless and must be rejected, not silently emitted.
 TEST(AlgorithmicTangent, StateVariableStrainInputRejectedAtEmit) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
   auto h = m.add_tensor_state_variable(
@@ -401,7 +401,7 @@ TEST(AlgorithmicTangent, StateVariableStrainInputRejectedAtEmit) {
 // `tensor_symbol_map()` too (add_tensor_state_variable emits both handles), so
 // it is the same #118 hole under a different name — cover it explicitly.
 TEST(AlgorithmicTangent, StateVariableOldStrainInputRejectedAtEmit) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
   auto h = m.add_tensor_state_variable(
@@ -415,7 +415,7 @@ TEST(AlgorithmicTangent, StateVariableOldStrainInputRejectedAtEmit) {
 // The third failure mode: the name resolves, but to a SCALAR symbol. Reported
 // distinctly from "undeclared" so the author is not sent hunting for a typo.
 TEST(AlgorithmicTangent, ScalarWrtInputRejectedAtEmit) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("M");
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
   m.add_scalar_input("temperature");
@@ -432,7 +432,7 @@ TEST(AlgorithmicTangent, ScalarWrtInputRejectedAtEmit) {
 // planned symmetric-tensor-space fix (→ P_sym / otimesu+otimesl) is a
 // deliberate, reviewed change rather than a silent shift.
 // A consistent stress-strain tangent must have minor symmetry C_ijkl = C_ijlk.
-// Because the strain is declared roles::Strain (symmetric), `cas::diff` returns
+// Because the strain is declared roles::Strain (symmetric), `tenscas::diff` returns
 // the symmetric rank-4 identity P_sym = ½(I⊗ᵘI + I⊗ˡI), so dσ/dε for σ = 2μ ε
 // emits 2μ·½(otimesu + otimesl). (Superseded the earlier non-symmetrized lock.)
 TEST(AlgorithmicTangent, ElasticTangentIsMinorSymmetric) {
@@ -441,7 +441,7 @@ TEST(AlgorithmicTangent, ElasticTangentIsMinorSymmetric) {
   EXPECT_NE(src.find("tmech::otimesu"), std::string::npos) << src;
   EXPECT_NE(src.find("tmech::otimesl"), std::string::npos)
       << "tangent lost minor symmetry — the symmetric tensor space on the "
-         "strain input is not reaching cas::diff.\n"
+         "strain input is not reaching tenscas::diff.\n"
       << src;
   EXPECT_NE(src.find("0.5 *"), std::string::npos) << src;
   // The 2μ factor is shared with the stress via CSE (no recomputation).
@@ -452,7 +452,7 @@ TEST(AlgorithmicTangent, ElasticTangentIsMinorSymmetric) {
 // tangent stays the non-symmetrized identity — confirms the change is
 // opt-in via the symmetric role, not a blanket behavior shift.
 TEST(AlgorithmicTangent, PlainInputTangentStaysNonSymmetrized) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("PlainTangent");
   auto mu = m.add_parameter("mu", 0.5);
   auto eps = m.add_tensor_input("eps", 3, 2); // no role → unconstrained
@@ -463,13 +463,13 @@ TEST(AlgorithmicTangent, PlainInputTangentStaysNonSymmetrized) {
   EXPECT_EQ(src.find("tmech::otimesl"), std::string::npos) << src;
 }
 
-// Flip-on point (PR 2b): cas#275 — diff(tensor_expression, scalar_expression) —
+// Flip-on point (PR 2b): TensCAS#275 — diff(tensor_expression, scalar_expression) —
 // is in the pin, and the seam is enabled via
 // NUMSIM_CODEGEN_HAVE_DIFF_TENSOR_WRT_SCALAR. The seam now RETURNS the real
 // ∂(tensor)/∂(scalar), including the scalar-coefficient product-rule term the
 // stub could not compute: ∂(x·ε)/∂x = ε.
 TEST(AlgorithmicTangent, DiffTensorWrtScalarSeamComputesProductRuleTerm) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   auto eps = make_expression<tensor>("eps", 3, std::size_t{2});
   auto x = make_expression<scalar>("x");
 
@@ -511,7 +511,7 @@ TEST(AlgorithmicTangent, DiffTensorWrtScalarSeamComputesProductRuleTerm) {
 // is about. The evolution is strain-independent so dx/dε ≡ 0 and the explicit
 // tangent stays exact.
 TEST(AlgorithmicTangent, TangentCoexistsWithLocalNewtonStateVariable) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("HardeningTangent");
   auto mu = m.add_parameter("mu", 0.5);
   auto K = m.add_parameter("K", 1.0);
@@ -535,7 +535,7 @@ TEST(AlgorithmicTangent, TangentCoexistsWithLocalNewtonStateVariable) {
 // reserves N outputs, but only N=1 was ever tested. Two tangents off the same
 // stress (e.g. dσ/dε and a second alias) exercise the loop + reserve.
 TEST(AlgorithmicTangent, MultipleTangentsAllEmit) {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   ConstitutiveModel m("MultiTangent");
   auto mu = m.add_parameter("mu", 0.5);
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);

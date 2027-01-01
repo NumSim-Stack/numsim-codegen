@@ -4,7 +4,7 @@
 #include <numsim_codegen/numsim_codegen.h>
 #include <numsim_codegen/targets/standalone_cxx.h>
 
-#include <numsim_cas/numsim_cas.h>
+#include <numsim_tenscas/numsim_tenscas.h>
 
 #include <fstream>
 #include <iostream>
@@ -12,7 +12,7 @@
 
 namespace {
 
-using namespace numsim::cas;
+using namespace numsim::tenscas;
 using numsim::codegen::ConstitutiveModel;
 using tensor_h = expression_holder<tensor_expression>;
 using t2s_h = expression_holder<tensor_to_scalar_expression>;

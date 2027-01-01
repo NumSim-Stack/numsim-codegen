@@ -12,9 +12,9 @@
 
 #include <numsim_codegen/numsim_codegen.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
 
 #include <functional>
 #include <string_view>
@@ -31,7 +31,7 @@ struct RecipeEntry {
 // recipe; serves as the smoke test for any new target.
 inline auto build_linear_elastic_shear()
     -> numsim::codegen::ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   ConstitutiveModel m("LinearElasticShear");
@@ -45,7 +45,7 @@ inline auto build_linear_elastic_shear()
 // (temperature) coupled multiplicatively with a tensor input.
 inline auto build_thermo_elastic_shear()
     -> numsim::codegen::ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   ConstitutiveModel m("ThermoElasticShear");
@@ -64,7 +64,7 @@ inline auto build_thermo_elastic_shear()
 // route this on its attributes (is_driving), not the catalogue identity.
 inline auto build_phase_coupled_shear()
     -> numsim::codegen::ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   ConstitutiveModel m("PhaseCoupledShear");
@@ -86,14 +86,14 @@ inline auto build_phase_coupled_shear()
 // PHASE A LIMITATION: the full Hookean form σ = K · tr(ε) · I + 2G · dev(ε)
 // requires a `tensor_to_scalar × tensor` operator producing the volumetric
 // stress K · tr(ε) · I from the identity tensor. That operator is not yet
-// exposed by numsim-cas (see the limitation note at the top of
+// exposed by TensCAS (see the limitation note at the top of
 // examples/linear_elasticity.cpp). This recipe emits only the shear-only
 // approximation σ = 2G · ε; K is declared in the API surface so callers
 // already pass both moduli — when the missing operator lands, just swap
 // in the full expression and the signature stays stable.
 inline auto build_linear_elasticity_KG()
     -> numsim::codegen::ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   ConstitutiveModel m("LinearElasticityKG");
@@ -101,7 +101,7 @@ inline auto build_linear_elasticity_KG()
   auto G   = m.add_parameter("G", 0.5, "Shear modulus");
   auto eps = m.add_tensor_input("eps", 3, 2, roles::Strain);
 
-  // TODO(numsim-cas): when t2s × tensor lands, replace with
+  // TODO(TensCAS): when t2s × tensor lands, replace with
   //   auto sigma = K * trace(eps) * Identity{3,2} + 2 * G * eps;
   auto sigma = 2 * G * eps;
   m.add_output("stress", sigma, roles::Stress);
@@ -118,7 +118,7 @@ inline auto build_linear_elasticity_KG()
 // the constitutive emission and lets users plug in any D-update law.
 inline auto build_strain_based_damage()
     -> numsim::codegen::ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   ConstitutiveModel m("StrainBasedDamage");
@@ -166,7 +166,7 @@ inline auto build_strain_based_damage()
 // `roles::History` and the backend will allocate the stateful pair.
 inline auto build_j2_plasticity_trial()
     -> numsim::codegen::ConstitutiveModel {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   ConstitutiveModel m("J2PlasticityTrial");

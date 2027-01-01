@@ -10,7 +10,7 @@ namespace numsim::codegen::matlaw::detail {
 namespace {
 
 // u*v: u'v + uv', and u''v + 2u'v' + uv''. The weights are fitted to the
-// size of what numsim-cas derives, which shares u'v' with the other terms.
+// size of what TensCAS derives, which shares u'v' with the other terms.
 cost product(cost const &a, cost const &b) {
   cost r;
   r.size = a.size + b.size + 1.0;

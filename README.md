@@ -1,11 +1,11 @@
 # numsim-codegen
 
-C++ code generation from [numsim-cas](https://github.com/NumSim-Stack/numsim-cas) symbolic
+C++ code generation from [TensCAS](https://github.com/NumSim-Stack/NumSim-TensCAS) symbolic
 expressions, targeting MOOSE constitutive Material classes.
 
 ## What it does
 
-Takes a constitutive model declared symbolically via numsim-cas (strain energy potential,
+Takes a constitutive model declared symbolically via TensCAS (strain energy potential,
 yield function, stress recipe, etc.) and emits target-specific C++ source files. The
 architecture is layered:
 
@@ -53,7 +53,7 @@ numsim-materials solver.
 
 Generated spectral materials use tmech directly for ascending symmetric
 eigendecomposition and confluent divided differences. They need tmech and the
-standard library at run time, with no numsim-codegen or numsim-cas runtime
+standard library at run time, with no numsim-codegen or TensCAS runtime
 headers. Regenerate previously emitted spectral sources to replace calls to the
 removed Codegen runtime helpers. The CAS retains symbolic nodes and its
 evaluation cache; tmech owns the shared numerical algorithms and coincidence
@@ -80,12 +80,12 @@ Abaqus/ANSYS/LS-DYNA targets.
 // Adapted from examples/moose_linear_elastic.cpp (compiled in CI).
 #include <numsim_codegen/numsim_codegen.h>
 
-#include <numsim_cas/scalar/scalar_operators.h>
-#include <numsim_cas/tensor/tensor_definitions.h>
-#include <numsim_cas/tensor/tensor_operators.h>
+#include <numsim_tenscas/scalar/scalar_operators.h>
+#include <numsim_tenscas/tensor/tensor_definitions.h>
+#include <numsim_tenscas/tensor/tensor_operators.h>
 
 int main() {
-  using namespace numsim::cas;
+  using namespace numsim::tenscas;
   using namespace numsim::codegen;
 
   ConstitutiveModel model("LinearElasticShear");
@@ -161,8 +161,8 @@ Supported consumption is **`add_subdirectory` / FetchContent / CPM** — the
 example pattern is exactly how the tests and examples link
 (`target_link_libraries(app PRIVATE numsim::codegen)`). `cmake --install` +
 `find_package` is **not supported yet**: no CMake package config is
-generated, and the dependency headers (numsim-cas, tmech) are not installed
-alongside — blocked on numsim-cas exporting installable targets.
+generated, and the dependency headers (TensCAS, tmech) are not installed
+alongside.
 
 Clang 18 (and older) **cannot build this project at all**: libstdc++'s
 `std::expected` is guarded by `__cpp_concepts >= 202002L`, which clang
@@ -193,13 +193,14 @@ ctest --test-dir build
 The build uses the shared NumSim CMake modules of
 [numsim-cmake](https://github.com/NumSim-Stack/numsim-cmake), taken from a
 sibling checkout `../numsim-cmake` when present, else fetched at the tag pinned
-in `cmake/numsim_bootstrap.cmake`. numsim-cas (commit pinned in `cmake/numsim_cas_pin.cmake`) and GoogleTest
-come in through its `numsim_dependency`; `-DFETCHCONTENT_SOURCE_DIR_NUMSIM_CAS=<dir>`
-builds against a local numsim-cas checkout instead.
-`-DNUMSIM_CODEGEN_BUILD_CAS_PARSER=ON` builds numsim-cas with its string parser
+in `cmake/numsim_bootstrap.cmake`. TensCAS (commit pinned in
+`cmake/numsim_tenscas_pin.cmake`) and GoogleTest come in through its
+`numsim_dependency`. Set `-DFETCHCONTENT_SOURCE_DIR_NUMSIM_TENSCAS=<dir>`
+to build against a local TensCAS checkout.
+`-DNUMSIM_CODEGEN_BUILD_CAS_PARSER=ON` builds TensCAS with its string parser
 (fetches PEGTL) and the parser linkage test.
 `NUMSIM_CODEGEN_BUILD_MATLAW` builds the material-law reader and its tool
-`numsim_matlaw`, and with them numsim-cas with its string parser. It is on
+`numsim_matlaw`, and with them TensCAS with its string parser. It is on
 when numsim-codegen is the top-level project and off when it is added to
 another build; `-DNUMSIM_CODEGEN_BUILD_MATLAW=OFF` leaves them out.
 
@@ -240,4 +241,4 @@ absolute path.
 
 ## License
 
-GPL-3.0. Matches numsim-cas.
+GPL-3.0. Matches TensCAS.

@@ -47,7 +47,7 @@ The reference is never used; the lambda at line 635-637 captures `t2s_emit_stora
 **File:** `include/numsim_codegen/recipe.h:601-606`, `:611-616`
 **Source:** code-reviewer Major.
 
-The throws diagnose the contradiction but never tell the user *where the bad annotation came from* or *how to fix it*. In practice the `Skew` annotation lands via `cas::assume_skew()` (`numsim-cas/include/numsim_cas/tensor/tensor_assume.h:15`).
+The throws diagnose the contradiction but never tell the user *where the bad annotation came from* or *how to fix it*. In practice the `Skew` annotation lands via `tenscas::assume_skew()` (`TensCAS/include/numsim_tenscas/tensor/tensor_assume.h:15`).
 
 **Fix:** rewrite both messages to name the upstream cause. E.g. for symmetric-vs-skew:
 > *"...has Skew perm. A symmetric role can't accept a skew-symmetric tensor. Check the cas `assume_skew()` / `assume_symmetric()` annotation on this symbol, or pick a Role whose `is_symmetric=false` (see the `roles::` catalogue in recipe.h)."*
@@ -92,9 +92,9 @@ Also: `PassManager::run` should log the satisfied-set after each pass in debug b
 **File:** `tests/PassFrameworkTest.cpp:306`
 **Source:** cpp-pro m-2.
 
-`eps` is a non-const `expression_holder<tensor_expression>`, so `eps.get<cas::tensor_expression>()` already resolves to the non-const overload returning `T&`. The `const_cast` casts `T&` to `T&` — a no-op the reader trips over.
+`eps` is a non-const `expression_holder<tensor_expression>`, so `eps.get<tenscas::tensor_expression>()` already resolves to the non-const overload returning `T&`. The `const_cast` casts `T&` to `T&` — a no-op the reader trips over.
 
-**Fix:** `eps.get<cas::tensor_expression>().set_space(...)` directly. Drop the cast and the explanatory comment.
+**Fix:** `eps.get<tenscas::tensor_expression>().set_space(...)` directly. Drop the cast and the explanatory comment.
 
 ### m2 — TensorSpaceConsistencyPass O(N·M) symbol-to-decl join
 **File:** `include/numsim_codegen/recipe.h:585-617`
@@ -152,7 +152,7 @@ The Majors and Minors small enough to land before review:
 
 1. **M51:** drop `(void) t2s_emit;` and the named-but-unused reference at `recipe.h:640-641`.
 2. **M52:** add `TensorSpaceConsistencyPass.RejectsRankMismatch` test.
-3. **M53:** rewrite both `TensorSpaceConsistencyPass::run` throws to name `cas::assume_*()` / `roles::` catalogue.
+3. **M53:** rewrite both `TensorSpaceConsistencyPass::run` throws to name `tenscas::assume_*()` / `roles::` catalogue.
 4. **m1:** drop the unnecessary `const_cast` in `ThrowsOnSymmetricRoleWithSkewSpace`.
 5. **n2:** add `"identifiers-valid"` to `TensorSpaceConsistencyPass::preconditions()`.
 6. **n1:** one-line doc on `throwing_t2s_apply()`.
