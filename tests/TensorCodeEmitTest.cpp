@@ -5,6 +5,7 @@
 
 #include <numsim_codegen/code_emit/code_emit_pipeline.h>
 #include <numsim_codegen/code_emit/codegen_context.h>
+#include <numsim_codegen/code_emit/leaf_collector.h>
 #include <numsim_codegen/code_emit/scalar_code_emit.h>
 #include <numsim_codegen/code_emit/tensor_code_emit.h>
 #include <numsim_codegen/code_emit/tensor_to_scalar_code_emit.h>
@@ -736,6 +737,47 @@ TEST(TensorToScalarCodeEmit, NegationOfLeadingMinusOperandParenthesizes) {
   EXPECT_EQ(result.find("--"), std::string::npos) << "got: " << result;
   EXPECT_EQ(rendered.find("--"), std::string::npos) << "got: " << rendered;
   EXPECT_NE(rendered.find("-(-"), std::string::npos) << "got: " << rendered;
+}
+
+TEST(TensorCodeEmit, SpectralGuardVisitsBothOperandsAndEmitsCofactor) {
+  CodeGenContext ctx;
+  CodeEmitPipeline pipeline(ctx);
+  auto a = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  auto b = tenscas::make_expression<tenscas::tensor>("B", 3, 2);
+  ctx.register_symbol_tensor(a, "A");
+  ctx.register_symbol_tensor(b, "B");
+  auto cofactor = tenscas::make_expression<tenscas::tensor_cof>(a);
+  auto expr = tenscas::make_expression<tenscas::tensor_spectral_guard>(
+      cofactor, b, tenscas::isotropic_kind::log);
+  LeafCollector leaves;
+  leaves.collect_tensor(expr);
+  EXPECT_EQ(leaves.tensor_names(), (std::set<std::string>{"A", "B"}));
+
+  pipeline.tensor().apply(expr);
+  auto const code = ctx.render_statements();
+  EXPECT_NE(code.find("tmech::cof(A)"), std::string::npos);
+  EXPECT_NE(code.find("eigenvalues"), std::string::npos);
+  EXPECT_NE(code.find("quiet_NaN()"), std::string::npos);
+}
+
+TEST(TensorToScalarCodeEmit, HypotAndHyperbolicVisitTensorLeaf) {
+  CodeGenContext ctx;
+  CodeEmitPipeline pipeline(ctx);
+  auto tensor = tenscas::make_expression<tenscas::tensor>("A", 3, 2);
+  ctx.register_symbol_tensor(tensor, "A");
+  auto trace = tenscas::make_expression<tenscas::tensor_trace>(tensor);
+  auto sinh = tenscas::make_expression<tenscas::tensor_to_scalar_sinh>(trace);
+  auto expr =
+      tenscas::make_expression<tenscas::tensor_to_scalar_hypot1>(sinh);
+  LeafCollector leaves;
+  leaves.collect_t2s(expr);
+  EXPECT_EQ(leaves.tensor_names(), (std::set<std::string>{"A"}));
+
+  pipeline.t2s().apply(expr);
+  auto const code = ctx.render_statements();
+  EXPECT_NE(code.find("tmech::trace(A)"), std::string::npos);
+  EXPECT_NE(code.find("std::sinh("), std::string::npos);
+  EXPECT_NE(code.find("std::hypot("), std::string::npos);
 }
 
 } // namespace numsim::codegen

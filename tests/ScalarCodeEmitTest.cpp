@@ -32,6 +32,22 @@ TEST(ScalarCodeEmit, ScalarZeroEmitsLiteralWithoutTemporary) {
   EXPECT_EQ(ctx.temporary_count(), 0u);
 }
 
+TEST(ScalarCodeEmit, HypotAndInverseHyperbolicVisitTheirSymbol) {
+  CodeGenContext ctx;
+  ScalarCodeEmit emit(ctx);
+  auto x = tenscas::make_expression<tenscas::scalar>("x");
+  auto inverse = tenscas::make_expression<tenscas::scalar_asinh>(x);
+  auto expr = tenscas::make_expression<tenscas::scalar_hypot1>(inverse);
+  LeafCollector leaves;
+  leaves.collect_scalar(expr);
+  EXPECT_EQ(leaves.scalar_names(), (std::set<std::string>{"x"}));
+
+  emit.apply(expr);
+  auto const code = ctx.render_statements();
+  EXPECT_NE(code.find("std::asinh(x)"), std::string::npos);
+  EXPECT_NE(code.find("std::hypot("), std::string::npos);
+}
+
 TEST(ScalarCodeEmit, ArbitraryPrecisionConstantEmitsDoubleLiteral) {
   auto const two_to_62 = tenscas::scalar_number{std::int64_t{1} << 62};
   auto const exact = two_to_62 + two_to_62;
