@@ -687,10 +687,9 @@ TEST(NumSimMaterialTarget, EmitsConsistentTangentForResidualMaterial) {
   EXPECT_NE(h.find("tmech::otimes(strain,"),
             std::string::npos)
       << h;
-  // dz/dε = −∂R/∂ε/∂R/∂z carries a negation — pin the sign (a dropped/flipped
-  // sign flips the coupling term, which the compiler-independent layer must
-  // catch, not only the gcc-gated numeric e2e).
-  EXPECT_NE(h.find("-1.0 *"), std::string::npos) << h;
+  // Here dz/dε = −(−c I)/1 = c I. TensCAS folds the two negatives, so
+  // the correction must carry +c, even when the explicit term is zero.
+  EXPECT_NE(h.find(" = 1.0 * m_c;"), std::string::npos) << h;
   // The explicit base term ∂σ/∂ε = z·I⁴ˢ: minor-symmetric identity (BOTH otimesu
   // AND otimesl — mirroring the rate-path tangent test) scaled by the state z.
   EXPECT_NE(h.find("tmech::otimesu(tmech::eye<double, 3, 2>()"),

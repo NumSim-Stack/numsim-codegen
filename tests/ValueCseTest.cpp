@@ -201,7 +201,10 @@ TEST(ValueCse, ResetForgetsValues) {
 
 TEST(ValueCse, StatelessMaterialSharesStressAndTangentTemporaries) {
   auto const h = header_of(NumSimMaterialTarget{}.emit(make_neo_hooke()));
-  EXPECT_EQ(count(h, "tmech::inv("), 1u) << h;
+  // TensCAS differentiates the determinant through a cofactor. Stress and
+  // tangent share that cofactor and the determinant used in their expressions.
+  EXPECT_EQ(count(h, " = tmech::cof("), 1u) << h;
+  EXPECT_EQ(count(h, " = tmech::det("), 1u) << h;
   EXPECT_EQ(count(h, "tmech::basis_change<tmech::sequence<2, 1>>("), 1u) << h;
   EXPECT_EQ(count(h, "tmech::otimesu(tmech::eye<double, 3, 2>(), "
                     "tmech::eye<double, 3, 2>())"),
